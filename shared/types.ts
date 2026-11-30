@@ -48,6 +48,8 @@ export interface LiveState {
   updatedAt: number;
 }
 
+export type AugmentTier = 'S+' | 'S' | 'A' | 'B' | 'C';
+
 export interface HeroAugmentStat {
   id: string;
   name: string;
@@ -56,6 +58,9 @@ export interface HeroAugmentStat {
   delta: number;
   games: number;
   lowSample: boolean;
+  tier: AugmentTier;
+  isMustPick: boolean;
+  isTrap: boolean;
 }
 
 export interface CoreBuildItem {
@@ -71,6 +76,28 @@ export interface CoreBuildStat {
   games: number;
 }
 
+export interface SpellInfo {
+  id: string;
+  name: string;
+  iconUrl: string;
+}
+
+export interface SpellComboStat {
+  spells: SpellInfo[];
+  winRate: number;
+  games: number;
+}
+
+export interface SingleItemStat {
+  id: string;
+  name: string;
+  iconUrl: string;
+  winRate: number;
+  delta: number;
+  games: number;
+  lowSample: boolean;
+}
+
 export interface HeroHexDetail {
   championId: number;
   patch: string;
@@ -83,6 +110,8 @@ export interface HeroHexDetail {
     silver: HeroAugmentStat[];
   };
   coreBuilds: CoreBuildStat[];
+  spells: SpellComboStat[];
+  topItems: SingleItemStat[];
 }
 
 export interface NetworkInfo {

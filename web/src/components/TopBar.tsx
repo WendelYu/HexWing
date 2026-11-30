@@ -1,6 +1,7 @@
 import {
   Download,
   FlaskConical,
+  Maximize2,
   MonitorSmartphone,
   QrCode,
   RotateCw,
@@ -23,7 +24,9 @@ interface TopBarProps {
   wakeLockSupported: boolean;
   layoutMode: LayoutMode;
   isLandscape: boolean;
+  canImmersive: boolean;
   onCycleLayoutMode: () => void;
+  onToggleImmersive: () => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
   onOpenSimulator: () => void;
@@ -42,7 +45,9 @@ export function TopBar({
   wakeLockSupported,
   layoutMode,
   isLandscape,
+  canImmersive,
   onCycleLayoutMode,
+  onToggleImmersive,
   onToggleWakeLock,
   onOpenSearch,
   onOpenSimulator,
@@ -111,6 +116,16 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
+        {canImmersive && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleImmersive}
+            title="沉浸全屏查看内嵌网页"
+          >
+            <Maximize2 size={16} />
+          </button>
+        )}
         <button
           type="button"
           className={`icon-btn ${layoutMode !== 'auto' ? 'active' : ''}`}

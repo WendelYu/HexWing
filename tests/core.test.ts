@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { ChampionInfo, SiteConfig } from '../shared/types.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
 import { ChampionRegistry } from '../server/champions.js';
+import { computeAugmentTier } from '../server/hexData.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
@@ -245,4 +246,16 @@ test('LiveStateManager tracks activeRarity, autoDetect flag, and resets rarity o
   assert.equal(manager.getState().phase, 'Idle');
   assert.equal(manager.getState().activeRarity, null);
   assert.equal(manager.getState().raritySource, 'none');
+});
+
+test('computeAugmentTier maps win-rate deltas to S+/S/A/B/C tiers', () => {
+  assert.equal(computeAugmentTier(0.05), 'S+');
+  assert.equal(computeAugmentTier(0.04), 'S+');
+  assert.equal(computeAugmentTier(0.025), 'S');
+  assert.equal(computeAugmentTier(0.02), 'S');
+  assert.equal(computeAugmentTier(0.005), 'A');
+  assert.equal(computeAugmentTier(0), 'A');
+  assert.equal(computeAugmentTier(-0.015), 'B');
+  assert.equal(computeAugmentTier(-0.025), 'B');
+  assert.equal(computeAugmentTier(-0.03), 'C');
 });

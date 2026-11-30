@@ -2,13 +2,37 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   AugmentRarity,
+  AugmentTier,
   ChampionInfo,
   CoreBuildStat,
   HeroAugmentStat,
   HeroHexDetail,
+  SingleItemStat,
+  SpellComboStat,
 } from '../shared/types.js';
 
 const HEXDATA_TTL_MS = 12 * 60 * 60 * 1000;
+const CACHE_SCHEMA_VERSION = 2;
+
+const SPELL_MAP: Record<string, { key: string; name: string }> = {
+  '1': { key: 'SummonerBoost', name: '净化' },
+  '3': { key: 'SummonerExhaust', name: '虚弱' },
+  '4': { key: 'SummonerFlash', name: '闪现' },
+  '6': { key: 'SummonerHaste', name: '疾跑' },
+  '7': { key: 'SummonerHeal', name: '治疗' },
+  '13': { key: 'SummonerMana', name: '清晰' },
+  '14': { key: 'SummonerDot', name: '引燃' },
+  '21': { key: 'SummonerBarrier', name: '屏障' },
+  '32': { key: 'SummonerSnowball', name: '雪球' },
+};
+
+export function computeAugmentTier(delta: number): AugmentTier {
+  if (delta >= 0.04) return 'S+';
+  if (delta >= 0.02) return 'S';
+  if (delta >= 0) return 'A';
+  if (delta >= -0.025) return 'B';
+  return 'C';
+}
 
 interface AugmentMetaRaw {
   name: string;
@@ -34,13 +58,30 @@ interface ItemMetaRaw {
   icon?: string;
 }
 
+interface HeroSpellRaw {
+  games: number;
+  wins: number;
+  win_rate?: number;
+  low_sample?: boolean;
+}
+
+interface HeroItemRaw {
+  games: number;
+  wins: number;
+  win_rate: number;
+  low_sample?: boolean;
+}
+
 interface CachedHexDataFile {
+  schemaVersion: number;
   patch: string;
   fetchedAt: number;
   augments: Record<string, AugmentMetaRaw>;
   heroAugments: Record<string, Record<string, HeroAugmentRaw>>;
   coreBuilds: Record<string, CoreBuildRaw[]>;
   itemMetadata: Record<string, ItemMetaRaw>;
+  heroSpells: Record<string, Record<string, HeroSpellRaw>>;
+  heroItems: Record<string, Record<string, HeroItemRaw>>;
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 10000): Promise<T> {
@@ -65,6 +106,8 @@ export class HexDataStore {
   private heroAugments: Record<string, Record<string, HeroAugmentRaw>> = {};
   private coreBuilds: Record<string, CoreBuildRaw[]> = {};
   private itemMetadata: Record<string, ItemMetaRaw> = {};
+  private heroSpells: Record<string, Record<string, HeroSpellRaw>> = {};
+  private heroItems: Record<string, Record<string, HeroItemRaw>> = {};
 
   constructor(dataDir?: string) {
     const resolvedDir =
@@ -88,7 +131,11 @@ export class HexDataStore {
         this.heroAugments = parsed.heroAugments;
         this.coreBuilds = parsed.coreBuilds || {};
         this.itemMetadata = parsed.itemMetadata || {};
-        loadedFresh = Date.now() - (parsed.fetchedAt || 0) < HEXDATA_TTL_MS;
+        this.heroSpells = parsed.heroSpells || {};
+        this.heroItems = parsed.heroItems || {};
+        loadedFresh =
+          parsed.schemaVersion === CACHE_SCHEMA_VERSION &&
+          Date.now() - (parsed.fetchedAt || 0) < HEXDATA_TTL_MS;
       }
     } catch {
       // Cache miss on first run.
@@ -116,19 +163,28 @@ export class HexDataStore {
     }
 
     const prefix = `${base}/${latest.path.replace(/^\/+/, '')}`;
-    const [augments, heroAugments, coreBuilds, itemMetadata] = await Promise.all([
-      fetchJsonWithTimeout<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 10000),
-      fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentRaw>>>(
-        `${prefix}/hero_augments.json`,
-        15000,
-      ),
-      fetchJsonWithTimeout<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 10000).catch(
-        () => ({}),
-      ),
-      fetchJsonWithTimeout<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 10000).catch(
-        () => ({}),
-      ),
-    ]);
+    const [augments, heroAugments, coreBuilds, itemMetadata, heroSpells, heroItems] =
+      await Promise.all([
+        fetchJsonWithTimeout<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 10000),
+        fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentRaw>>>(
+          `${prefix}/hero_augments.json`,
+          15000,
+        ),
+        fetchJsonWithTimeout<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 10000).catch(
+          () => ({}),
+        ),
+        fetchJsonWithTimeout<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 10000).catch(
+          () => ({}),
+        ),
+        fetchJsonWithTimeout<Record<string, Record<string, HeroSpellRaw>>>(
+          `${prefix}/hero_spells.json`,
+          12000,
+        ).catch(() => ({})),
+        fetchJsonWithTimeout<Record<string, Record<string, HeroItemRaw>>>(
+          `${prefix}/hero_items.json`,
+          15000,
+        ).catch(() => ({})),
+      ]);
 
     const patchMatch = latest.path.match(/patches\/([^/]+)/);
     const patch = latest.patch || patchMatch?.[1] || latest.path;
@@ -138,18 +194,23 @@ export class HexDataStore {
     this.heroAugments = heroAugments;
     this.coreBuilds = coreBuilds;
     this.itemMetadata = itemMetadata;
+    this.heroSpells = heroSpells;
+    this.heroItems = heroItems;
 
     await mkdir(this.cacheDir, { recursive: true });
     await writeFile(
       this.cachePath,
       JSON.stringify(
         {
+          schemaVersion: CACHE_SCHEMA_VERSION,
           patch,
           fetchedAt: Date.now(),
           augments,
           heroAugments,
           coreBuilds,
           itemMetadata,
+          heroSpells,
+          heroItems,
         } satisfies CachedHexDataFile,
         null,
         2,
@@ -167,7 +228,8 @@ export class HexDataStore {
   }
 
   getHeroDetail(champion: ChampionInfo, ddragonVersion = '16.23.1'): HeroHexDetail | null {
-    const heroMap = this.heroAugments[String(champion.id)];
+    const heroId = String(champion.id);
+    const heroMap = this.heroAugments[heroId];
     if (!heroMap && Object.keys(this.augments).length === 0) {
       return null;
     }
@@ -187,14 +249,20 @@ export class HexDataStore {
       for (const [augId, stat] of Object.entries(heroMap)) {
         const meta = this.augments[augId];
         if (!meta) continue;
+        const delta = stat.win_rate - baseWr;
+        const lowSample = Boolean(stat.low_sample);
+        const tier = computeAugmentTier(delta);
         const entry: HeroAugmentStat = {
           id: augId,
           name: meta.name,
           rarity: meta.rarity,
           winRate: stat.win_rate,
-          delta: stat.win_rate - baseWr,
+          delta,
           games: stat.games,
-          lowSample: Boolean(stat.low_sample),
+          lowSample,
+          tier,
+          isMustPick: !lowSample && tier === 'S+',
+          isTrap: !lowSample && tier === 'C',
         };
         if (meta.rarity === 'prismatic') buckets.prismatic.push(entry);
         else if (meta.rarity === 'gold') buckets.gold.push(entry);
@@ -212,22 +280,79 @@ export class HexDataStore {
     sortBucket(buckets.gold);
     sortBucket(buckets.silver);
 
-    const rawBuilds = this.coreBuilds[String(champion.id)] ?? [];
+    const resolveItemIcon = (itemId: string, customIcon?: string) =>
+      customIcon || `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`;
+
+    const rawBuilds = this.coreBuilds[heroId] ?? [];
     const coreBuilds: CoreBuildStat[] = rawBuilds.slice(0, 5).map((b) => ({
       items: b.items.map((itemId) => {
         const meta = this.itemMetadata[itemId];
         return {
           id: itemId,
           name: meta?.name || `装备 ${itemId}`,
-          iconUrl:
-            meta?.icon ||
-            `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`,
+          iconUrl: resolveItemIcon(itemId, meta?.icon),
         };
       }),
       winRate: b.win,
       pickRate: b.pick,
       games: b.games,
     }));
+
+    const rawSpells = this.heroSpells[heroId] ?? {};
+    const spells: SpellComboStat[] = Object.entries(rawSpells)
+      .map(([comboKey, stat]) => {
+        const ids = comboKey.split('+').map((s) => s.trim()).filter(Boolean);
+        const mapped = ids.map((id) => {
+          const info = SPELL_MAP[id];
+          return {
+            id,
+            name: info?.name || `技能${id}`,
+            iconUrl: info
+              ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/spell/${info.key}.png`
+              : '',
+          };
+        });
+        const winRate =
+          typeof stat.win_rate === 'number'
+            ? stat.win_rate
+            : stat.games > 0
+              ? stat.wins / stat.games
+              : 0;
+        return {
+          spells: mapped,
+          winRate,
+          games: stat.games,
+          lowSample: Boolean(stat.low_sample) || stat.games < 50,
+        };
+      })
+      .filter((s) => s.spells.length > 0 && s.games > 0)
+      .sort((a, b) => {
+        if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+        return b.games - a.games;
+      })
+      .slice(0, 3)
+      .map(({ spells: sp, winRate, games }) => ({ spells: sp, winRate, games }));
+
+    const rawItems = this.heroItems[heroId] ?? {};
+    const topItems: SingleItemStat[] = Object.entries(rawItems)
+      .map(([itemId, stat]) => {
+        const meta = this.itemMetadata[itemId];
+        return {
+          id: itemId,
+          name: meta?.name || `装备 ${itemId}`,
+          iconUrl: resolveItemIcon(itemId, meta?.icon),
+          winRate: stat.win_rate,
+          delta: stat.win_rate - baseWr,
+          games: stat.games,
+          lowSample: Boolean(stat.low_sample),
+        };
+      })
+      .filter((it) => it.games > 0)
+      .sort((a, b) => {
+        if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+        return b.winRate - a.winRate;
+      })
+      .slice(0, 12);
 
     return {
       championId: champion.id,
@@ -237,6 +362,8 @@ export class HexDataStore {
       heroGames: champion.games,
       augments: buckets,
       coreBuilds,
+      spells,
+      topItems,
     };
   }
 }

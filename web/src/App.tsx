@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
@@ -12,13 +13,25 @@ import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
 type ModalType = 'search' | 'simulator' | 'sites' | 'update' | 'qr' | null;
+type ImmersivePref = 'auto' | 'on' | 'off';
 
 const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
+const IMMERSIVE_PREF_KEY = 'hexwing.immersiveIframe';
 
 function readInitialLayoutMode(): LayoutMode {
   try {
     const v = localStorage.getItem(LAYOUT_MODE_KEY);
     if (v === 'landscape' || v === 'portrait' || v === 'auto') return v;
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'auto';
+}
+
+function readInitialImmersivePref(): ImmersivePref {
+  try {
+    const v = localStorage.getItem(IMMERSIVE_PREF_KEY);
+    if (v === 'on' || v === 'off' || v === 'auto') return v;
   } catch {
     // Ignore storage errors.
   }
@@ -61,6 +74,7 @@ export function App() {
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
+  const [immersivePref, setImmersivePref] = useState<ImmersivePref>(readInitialImmersivePref);
   const [autoLandscape, setAutoLandscape] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(orientation: landscape) and (min-width: 560px)').matches;
@@ -112,6 +126,38 @@ export function App() {
     return buildSiteUrl(activeSite, effectiveChampion);
   }, [activeSite, effectiveChampion]);
 
+  const canImmersive = activeSite?.mode === 'iframe' && Boolean(effectiveChampion);
+  const immersiveActive =
+    canImmersive && (immersivePref === 'on' || (immersivePref === 'auto' && isLandscape));
+
+  const toggleImmersive = () => {
+    const next: ImmersivePref = immersiveActive ? 'off' : 'on';
+    setImmersivePref(next);
+    try {
+      localStorage.setItem(IMMERSIVE_PREF_KEY, next);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
+  const benchChampions = useMemo(() => {
+    const ids: number[] = [];
+    const seen = new Set<number>();
+    if (state.currentChampionId) {
+      seen.add(state.currentChampionId);
+      ids.push(state.currentChampionId);
+    }
+    for (const id of state.benchChampionIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids
+      .map((id) => championMap.get(id))
+      .filter((c): c is ChampionInfo => Boolean(c));
+  }, [championMap, state.benchChampionIds, state.currentChampionId]);
+
   const sampleChampion = useMemo(
     () =>
       effectiveChampion ??
@@ -149,29 +195,34 @@ export function App() {
   };
 
   const showUpdateBanner =
+    !immersiveActive &&
     !dismissedUpdateBanner &&
     (update.status === 'available' || update.status === 'downloaded');
 
   return (
     <div className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'}`}>
-      <TopBar
-        champion={effectiveChampion}
-        isPreviewing={isPreviewing}
-        state={state}
-        update={update}
-        wsConnected={wsConnected}
-        wakeLockActive={wakeLockActive}
-        wakeLockSupported={wakeLockSupported}
-        layoutMode={layoutMode}
-        isLandscape={isLandscape}
-        onCycleLayoutMode={cycleLayoutMode}
-        onToggleWakeLock={() => void toggleWakeLock()}
-        onOpenSearch={() => setModal('search')}
-        onOpenSimulator={() => setModal('simulator')}
-        onOpenSites={() => setModal('sites')}
-        onOpenUpdate={() => setModal('update')}
-        onOpenQr={() => setModal('qr')}
-      />
+      {!immersiveActive && (
+        <TopBar
+          champion={effectiveChampion}
+          isPreviewing={isPreviewing}
+          state={state}
+          update={update}
+          wsConnected={wsConnected}
+          wakeLockActive={wakeLockActive}
+          wakeLockSupported={wakeLockSupported}
+          layoutMode={layoutMode}
+          isLandscape={isLandscape}
+          canImmersive={canImmersive}
+          onCycleLayoutMode={cycleLayoutMode}
+          onToggleImmersive={toggleImmersive}
+          onToggleWakeLock={() => void toggleWakeLock()}
+          onOpenSearch={() => setModal('search')}
+          onOpenSimulator={() => setModal('simulator')}
+          onOpenSites={() => setModal('sites')}
+          onOpenUpdate={() => setModal('update')}
+          onOpenQr={() => setModal('qr')}
+        />
+      )}
 
       {showUpdateBanner && (
         <div className="update-banner">
@@ -195,20 +246,24 @@ export function App() {
         </div>
       )}
 
-      <SiteTabs
-        sites={enabledSites}
-        activeSite={activeSite}
-        resolvedUrl={resolvedUrl}
-        onSelectSite={selectSite}
-      />
+      {!immersiveActive && (
+        <>
+          <SiteTabs
+            sites={enabledSites}
+            activeSite={activeSite}
+            resolvedUrl={resolvedUrl}
+            onSelectSite={selectSite}
+          />
 
-      <BenchStrip
-        currentChampionId={state.currentChampionId}
-        benchChampionIds={state.benchChampionIds}
-        previewChampionId={previewChampionId}
-        championMap={championMap}
-        onSelectPreview={setPreviewChampionId}
-      />
+          <BenchStrip
+            currentChampionId={state.currentChampionId}
+            benchChampionIds={state.benchChampionIds}
+            previewChampionId={previewChampionId}
+            championMap={championMap}
+            onSelectPreview={setPreviewChampionId}
+          />
+        </>
+      )}
 
       <main className="viewer-area">
         <SiteViewer
@@ -219,13 +274,19 @@ export function App() {
           state={state}
           heroHexDetail={effectiveChampion ? hexDetails[effectiveChampion.id] : undefined}
           isLandscape={isLandscape}
+          immersiveActive={immersiveActive}
+          benchChampions={benchChampions}
+          championMap={championMap}
           onSelectSite={selectSite}
+          onSelectPreview={setPreviewChampionId}
           onRequestHeroDetail={(id) => {
             void fetchHeroHexDetail(id);
           }}
           onSetRarity={(rarity, source) => {
             void setRarity(rarity, source);
           }}
+          onToggleImmersive={toggleImmersive}
+          onCycleLayoutMode={cycleLayoutMode}
           onStartRandomSim={() => void triggerRandomSimulation()}
           onOpenSearch={() => setModal('search')}
           onOpenSites={() => setModal('sites')}
