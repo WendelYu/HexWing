@@ -1,0 +1,231 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { buildSiteUrl } from '../../shared/urlBuilder';
+import { BenchStrip } from './components/BenchStrip';
+import { ChampionPickerModal } from './components/ChampionPickerModal';
+import { QrModal } from './components/QrModal';
+import { SiteManagerModal } from './components/SiteManagerModal';
+import { SiteTabs } from './components/SiteTabs';
+import { SiteViewer } from './components/SiteViewer';
+import { SimulatorModal } from './components/SimulatorModal';
+import { TopBar } from './components/TopBar';
+import { UpdateModal } from './components/UpdateModal';
+import { useHexLink } from './hooks/useHexLink';
+
+type ModalType = 'search' | 'simulator' | 'sites' | 'update' | 'qr' | null;
+
+export function App() {
+  const {
+    state,
+    sites,
+    enabledSites,
+    activeSite,
+    champions,
+    championMap,
+    hasWinRates,
+    winRatePatch,
+    network,
+    update,
+    wsConnected,
+    selectSite,
+    saveSites,
+    addSite,
+    deleteSite,
+    resetSites,
+    setSimulation,
+    triggerRandomSimulation,
+    stopSimulation,
+    refreshWinRates,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
+  } = useHexLink();
+
+  const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
+  const [modal, setModal] = useState<ModalType>(null);
+  const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  // Reset local bench/search preview whenever the live game champion changes.
+  useEffect(() => {
+    setPreviewChampionId(null);
+  }, [state.currentChampionId]);
+
+  const effectiveChampionId = previewChampionId ?? state.currentChampionId;
+  const effectiveChampion = effectiveChampionId
+    ? championMap.get(effectiveChampionId) ?? null
+    : null;
+  const isPreviewing =
+    previewChampionId !== null && previewChampionId !== state.currentChampionId;
+
+  const resolvedUrl = useMemo(() => {
+    if (!effectiveChampion || !activeSite) return null;
+    return buildSiteUrl(activeSite, effectiveChampion);
+  }, [activeSite, effectiveChampion]);
+
+  const sampleChampion = useMemo(
+    () =>
+      effectiveChampion ??
+      championMap.get(901) ??
+      champions[0] ??
+      null,
+    [championMap, champions, effectiveChampion],
+  );
+
+  const wakeLockSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+
+  const toggleWakeLock = async () => {
+    if (!wakeLockSupported) return;
+    if (wakeLockRef.current) {
+      await wakeLockRef.current.release().catch(() => undefined);
+      wakeLockRef.current = null;
+      setWakeLockActive(false);
+      return;
+    }
+    try {
+      const sentinel = await (
+        navigator as unknown as {
+          wakeLock: { request: (type: 'screen') => Promise<{ release: () => Promise<void>; addEventListener: (e: string, cb: () => void) => void }> };
+        }
+      ).wakeLock.request('screen');
+      sentinel.addEventListener('release', () => {
+        wakeLockRef.current = null;
+        setWakeLockActive(false);
+      });
+      wakeLockRef.current = sentinel;
+      setWakeLockActive(true);
+    } catch {
+      setWakeLockActive(false);
+    }
+  };
+
+  const showUpdateBanner =
+    !dismissedUpdateBanner &&
+    (update.status === 'available' || update.status === 'downloaded');
+
+  return (
+    <div className="app-shell">
+      <TopBar
+        champion={effectiveChampion}
+        isPreviewing={isPreviewing}
+        state={state}
+        update={update}
+        wsConnected={wsConnected}
+        wakeLockActive={wakeLockActive}
+        wakeLockSupported={wakeLockSupported}
+        onToggleWakeLock={() => void toggleWakeLock()}
+        onOpenSearch={() => setModal('search')}
+        onOpenSimulator={() => setModal('simulator')}
+        onOpenSites={() => setModal('sites')}
+        onOpenUpdate={() => setModal('update')}
+        onOpenQr={() => setModal('qr')}
+      />
+
+      {showUpdateBanner && (
+        <div className="update-banner">
+          <span>
+            {update.status === 'downloaded'
+              ? `HexWing v${update.latestVersion} 已下载完成，可立即安装`
+              : `发现 HexWing 新版本 v${update.latestVersion}，支持应用内在线更新`}
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button type="button" className="mini-btn active" onClick={() => setModal('update')}>
+              查看更新
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => setDismissedUpdateBanner(true)}
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+
+      <SiteTabs
+        sites={enabledSites}
+        activeSite={activeSite}
+        resolvedUrl={resolvedUrl}
+        onSelectSite={selectSite}
+      />
+
+      <BenchStrip
+        currentChampionId={state.currentChampionId}
+        benchChampionIds={state.benchChampionIds}
+        previewChampionId={previewChampionId}
+        championMap={championMap}
+        onSelectPreview={setPreviewChampionId}
+      />
+
+      <main className="viewer-area">
+        <SiteViewer
+          champion={effectiveChampion}
+          site={activeSite}
+          allEnabledSites={enabledSites}
+          resolvedUrl={resolvedUrl}
+          state={state}
+          onSelectSite={selectSite}
+          onStartRandomSim={() => void triggerRandomSimulation()}
+          onOpenSearch={() => setModal('search')}
+          onOpenSites={() => setModal('sites')}
+        />
+      </main>
+
+      {modal === 'search' && (
+        <ChampionPickerModal
+          champions={champions}
+          onClose={() => setModal(null)}
+          onPreviewLocal={(id) => setPreviewChampionId(id)}
+          onSyncAllSimulated={(id) =>
+            void setSimulation({
+              enabled: true,
+              phase: 'ChampSelect',
+              championId: id,
+              benchChampionIds: state.benchChampionIds,
+            })
+          }
+        />
+      )}
+
+      {modal === 'simulator' && (
+        <SimulatorModal
+          state={state}
+          champions={champions}
+          championMap={championMap}
+          onClose={() => setModal(null)}
+          onRandomSim={triggerRandomSimulation}
+          onUpdateSim={setSimulation}
+          onStopSim={stopSimulation}
+        />
+      )}
+
+      {modal === 'sites' && (
+        <SiteManagerModal
+          sites={sites}
+          sampleChampion={sampleChampion}
+          hasWinRates={hasWinRates}
+          winRatePatch={winRatePatch}
+          onClose={() => setModal(null)}
+          onSaveSites={saveSites}
+          onAddSite={addSite}
+          onDeleteSite={deleteSite}
+          onResetSites={resetSites}
+          onRefreshWinRates={refreshWinRates}
+        />
+      )}
+
+      {modal === 'update' && (
+        <UpdateModal
+          update={update}
+          onClose={() => setModal(null)}
+          onCheck={checkForUpdates}
+          onDownload={downloadUpdate}
+          onInstall={installUpdate}
+        />
+      )}
+
+      {modal === 'qr' && <QrModal network={network} onClose={() => setModal(null)} />}
+    </div>
+  );
+}

@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ChampionInfo,
+  ChampionsPayload,
+  LiveState,
+  NetworkInfo,
+  SiteConfig,
+  UpdateState,
+  WsServerMessage,
+} from '../../../shared/types';
+
+const INITIAL_STATE: LiveState = {
+  phase: 'Idle',
+  source: 'none',
+  lcuConnected: false,
+  liveClientConnected: false,
+  simulationActive: false,
+  currentChampionId: null,
+  benchChampionIds: [],
+  allyChampionIds: [],
+  enemyChampionIds: [],
+  queueId: null,
+  updatedAt: 0,
+};
+
+const SELECTED_SITE_KEY = 'hexwing.selectedSiteId';
+
+const INITIAL_UPDATE: UpdateState = {
+  status: 'idle',
+  currentVersion: '1.0.0',
+  releaseUrl: 'https://github.com/WendelYu/HexWing/releases',
+  isDesktopApp: false,
+  canAutoInstall: false,
+};
+
+export function useHexLink() {
+  const [state, setState] = useState<LiveState>(INITIAL_STATE);
+  const [sites, setSites] = useState<SiteConfig[]>([]);
+  const [champions, setChampions] = useState<ChampionInfo[]>([]);
+  const [championVersion, setChampionVersion] = useState<string>('');
+  const [hasWinRates, setHasWinRates] = useState(false);
+  const [winRatePatch, setWinRatePatch] = useState<string | undefined>(undefined);
+  const [network, setNetwork] = useState<NetworkInfo | null>(null);
+  const [update, setUpdate] = useState<UpdateState>(INITIAL_UPDATE);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SELECTED_SITE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const backoffRef = useRef(800);
+
+  const fetchInitialData = useCallback(async () => {
+    try {
+      const [stateRes, champsRes, sitesRes, netRes, updateRes] = await Promise.all([
+        fetch('/api/state'),
+        fetch('/api/champions'),
+        fetch('/api/sites'),
+        fetch('/api/network'),
+        fetch('/api/update'),
+      ]);
+
+      if (stateRes.ok) {
+        setState((await stateRes.json()) as LiveState);
+      }
+      if (champsRes.ok) {
+        const data = (await champsRes.json()) as ChampionsPayload;
+        setChampions(data.champions);
+        setChampionVersion(data.version);
+        setHasWinRates(data.hasWinRates);
+        setWinRatePatch(data.winRatePatch);
+      }
+      if (sitesRes.ok) {
+        const data = (await sitesRes.json()) as { sites: SiteConfig[] };
+        setSites(data.sites);
+      }
+      if (netRes.ok) {
+        setNetwork((await netRes.json()) as NetworkInfo);
+      }
+      if (updateRes.ok) {
+        const data = (await updateRes.json()) as { update?: UpdateState };
+        if (data.update) setUpdate(data.update);
+      }
+    } catch {
+      // Transient network hiccup on reconnect.
+    }
+  }, []);
+
+  const connectWs = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    const socket = new WebSocket(wsUrl);
+    wsRef.current = socket;
+
+    socket.onopen = () => {
+      setWsConnected(true);
+      backoffRef.current = 800;
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data)) as WsServerMessage;
+        if (msg.type === 'state') {
+          setState(msg.state);
+        } else if (msg.type === 'sites') {
+          setSites(msg.sites);
+        } else if (msg.type === 'update') {
+          setUpdate(msg.update);
+        } else if (msg.type === 'champions_updated') {
+          void fetch('/api/champions')
+            .then((r) => r.json())
+            .then((data: ChampionsPayload) => {
+              setChampions(data.champions);
+              setChampionVersion(data.version);
+              setHasWinRates(data.hasWinRates);
+              setWinRatePatch(data.winRatePatch);
+            })
+            .catch(() => undefined);
+        }
+      } catch {
+        // Ignore malformed frames.
+      }
+    };
+
+    socket.onclose = () => {
+      setWsConnected(false);
+      wsRef.current = null;
+      const delay = backoffRef.current;
+      backoffRef.current = Math.min(8000, Math.round(delay * 1.5));
+      reconnectTimerRef.current = window.setTimeout(connectWs, delay);
+    };
+
+    socket.onerror = () => {
+      socket.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    void fetchInitialData();
+    connectWs();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchInitialData();
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          connectWs();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      wsRef.current?.close();
+    };
+  }, [connectWs, fetchInitialData]);
+
+  const enabledSites = useMemo(() => sites.filter((s) => s.enabled), [sites]);
+
+  const activeSite = useMemo(() => {
+    if (enabledSites.length === 0) return sites[0] ?? null;
+    return enabledSites.find((s) => s.id === selectedSiteId) ?? enabledSites[0];
+  }, [enabledSites, selectedSiteId, sites]);
+
+  const selectSite = useCallback((id: string) => {
+    setSelectedSiteId(id);
+    try {
+      localStorage.setItem(SELECTED_SITE_KEY, id);
+    } catch {
+      // Ignore storage failures.
+    }
+  }, []);
+
+  const championMap = useMemo(() => {
+    const map = new Map<number, ChampionInfo>();
+    for (const c of champions) map.set(c.id, c);
+    return map;
+  }, [champions]);
+
+  const saveSites = useCallback(async (nextSites: SiteConfig[]) => {
+    const res = await fetch('/api/sites', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sites: nextSites }),
+    });
+    const data = (await res.json()) as { sites?: SiteConfig[]; error?: string };
+    if (!res.ok) throw new Error(data.error || '保存网站配置失败');
+    if (data.sites) setSites(data.sites);
+  }, []);
+
+  const addSite = useCallback(async (site: Partial<SiteConfig>) => {
+    const res = await fetch('/api/sites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(site),
+    });
+    const data = (await res.json()) as { sites?: SiteConfig[]; error?: string };
+    if (!res.ok) throw new Error(data.error || '添加网站失败');
+    if (data.sites) setSites(data.sites);
+  }, []);
+
+  const deleteSite = useCallback(async (id: string) => {
+    const res = await fetch(`/api/sites/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = (await res.json()) as { sites?: SiteConfig[]; error?: string };
+    if (!res.ok) throw new Error(data.error || '删除网站失败');
+    if (data.sites) setSites(data.sites);
+  }, []);
+
+  const resetSites = useCallback(async () => {
+    const res = await fetch('/api/sites/reset', { method: 'POST' });
+    const data = (await res.json()) as { sites?: SiteConfig[] };
+    if (data.sites) setSites(data.sites);
+  }, []);
+
+  const setSimulation = useCallback(
+    async (payload: {
+      enabled: boolean;
+      phase?: 'ChampSelect' | 'InGame';
+      championId?: number | null;
+      benchChampionIds?: number[];
+    }) => {
+      const res = await fetch('/api/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { state?: LiveState };
+      if (data.state) setState(data.state);
+    },
+    [],
+  );
+
+  const triggerRandomSimulation = useCallback(async () => {
+    const res = await fetch('/api/simulate/random', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const stopSimulation = useCallback(async () => {
+    await setSimulation({ enabled: false });
+  }, [setSimulation]);
+
+  const refreshWinRates = useCallback(async () => {
+    const res = await fetch('/api/winrates/refresh', { method: 'POST' });
+    const data = (await res.json()) as { ok?: boolean; error?: string; payload?: ChampionsPayload };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '刷新胜率失败');
+    }
+    if (data.payload) {
+      setChampions(data.payload.champions);
+      setHasWinRates(data.payload.hasWinRates);
+      setWinRatePatch(data.payload.winRatePatch);
+    }
+  }, []);
+
+  const checkForUpdates = useCallback(async () => {
+    const res = await fetch('/api/update/check', { method: 'POST' });
+    const data = (await res.json()) as { update?: UpdateState };
+    if (data.update) setUpdate(data.update);
+  }, []);
+
+  const downloadUpdate = useCallback(async () => {
+    const res = await fetch('/api/update/download', { method: 'POST' });
+    const data = (await res.json()) as { update?: UpdateState };
+    if (data.update) setUpdate(data.update);
+  }, []);
+
+  const installUpdate = useCallback(async () => {
+    const res = await fetch('/api/update/install', { method: 'POST' });
+    if (!res.ok) {
+      const data = (await res.json()) as { error?: string };
+      throw new Error(data.error || '启动安装失败');
+    }
+  }, []);
+
+  return {
+    state,
+    sites,
+    enabledSites,
+    activeSite,
+    champions,
+    championMap,
+    championVersion,
+    hasWinRates,
+    winRatePatch,
+    network,
+    update,
+    wsConnected,
+    selectSite,
+    saveSites,
+    addSite,
+    deleteSite,
+    resetSites,
+    setSimulation,
+    triggerRandomSimulation,
+    stopSimulation,
+    refreshWinRates,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
+  };
+}

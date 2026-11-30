@@ -1,0 +1,404 @@
+import { existsSync, readFileSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import express from 'express';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { SiteConfig, WsServerMessage } from '../shared/types.js';
+import { ChampionRegistry } from './champions.js';
+import { LiveClientWatcher } from './lol/liveClient.js';
+import { LcuWatcher } from './lol/lcu.js';
+import { getNetworkInfo, printTerminalQr } from './network.js';
+import { SiteStore } from './sites.js';
+import { LiveStateManager } from './state.js';
+import { FallbackGithubUpdater, type UpdateBridge } from './updater.js';
+
+export interface StartHexWingOptions {
+  port?: number;
+  host?: string;
+  dataDir?: string;
+  webDistDir?: string;
+  printQr?: boolean;
+  disableWatchers?: boolean;
+  updater?: UpdateBridge;
+}
+
+export type StartHexLinkOptions = StartHexWingOptions;
+
+export interface HexWingServerHandle {
+  port: number;
+  localUrl: string;
+  primaryLanUrl: string;
+  close: () => Promise<void>;
+}
+
+export type HexLinkServerHandle = HexWingServerHandle;
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(process.cwd(), 'package.json');
+    if (existsSync(pkgPath)) {
+      const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
+      if (parsed.version) return parsed.version;
+    }
+  } catch {
+    // Fallback below.
+  }
+  return '1.0.0';
+}
+
+async function listenWithPortRetry(
+  server: http.Server,
+  host: string,
+  basePort: number,
+  maxAttempts = 20,
+): Promise<number> {
+  for (let offset = 0; offset <= maxAttempts; offset++) {
+    const candidatePort = basePort + offset;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: NodeJS.ErrnoException) => {
+          server.off('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(candidatePort, host);
+      });
+      return candidatePort;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EADDRINUSE' && offset < maxAttempts) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`No available port found in range ${basePort}-${basePort + maxAttempts}`);
+}
+
+export async function startHexWingServer(
+  options: StartHexWingOptions = {},
+): Promise<HexWingServerHandle> {
+  const basePort = options.port ?? (Number(process.env.PORT) || 3000);
+  const host = options.host ?? (process.env.HOST || '0.0.0.0');
+  const disableWatchers = options.disableWatchers ?? process.env.DISABLE_LOL_WATCHERS === '1';
+  const printQr = options.printQr ?? true;
+
+  const registry = new ChampionRegistry({ dataDir: options.dataDir });
+  const siteStore = new SiteStore(options.dataDir);
+  const stateManager = new LiveStateManager();
+  const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
+
+  await Promise.all([registry.init(), siteStore.init()]);
+
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  let boundPort = basePort;
+
+  const broadcast = (message: WsServerMessage): void => {
+    const raw = JSON.stringify(message);
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(raw);
+      }
+    }
+  };
+
+  const unsubscribeState = stateManager.subscribe((state) => {
+    broadcast({ type: 'state', state });
+  });
+
+  const unsubscribeUpdater = updater.subscribe((update) => {
+    broadcast({ type: 'update', update });
+  });
+
+  wss.on('connection', (socket) => {
+    socket.send(JSON.stringify({ type: 'state', state: stateManager.getState() } satisfies WsServerMessage));
+    socket.send(JSON.stringify({ type: 'sites', sites: siteStore.getAll() } satisfies WsServerMessage));
+    socket.send(JSON.stringify({ type: 'update', update: updater.getState() } satisfies WsServerMessage));
+
+    socket.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as { type?: string };
+        if (msg.type === 'ping') {
+          socket.send(JSON.stringify({ type: 'pong', ts: Date.now() } satisfies WsServerMessage));
+        }
+      } catch {
+        // Ignore malformed client messages.
+      }
+    });
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      app: 'HexWing',
+      version: updater.getState().currentVersion,
+      port: boundPort,
+      champions: registry.getAll().length,
+      ddragonVersion: registry.getVersion(),
+      hasWinRates: registry.hasWinRates(),
+    });
+  });
+
+  app.get('/api/state', (_req, res) => {
+    res.json(stateManager.getState());
+  });
+
+  app.get('/api/champions', (_req, res) => {
+    res.json(registry.getPayload());
+  });
+
+  app.post('/api/winrates/refresh', async (_req, res) => {
+    try {
+      const result = await registry.refreshWinRates();
+      broadcast({
+        type: 'champions_updated',
+        version: registry.getVersion(),
+        count: registry.getAll().length,
+        hasWinRates: registry.hasWinRates(),
+      });
+      res.json({ ok: true, ...result, payload: registry.getPayload() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ ok: false, error: message });
+    }
+  });
+
+  app.get('/api/sites', (_req, res) => {
+    res.json({ sites: siteStore.getAll() });
+  });
+
+  app.put('/api/sites', async (req, res) => {
+    try {
+      const sites = await siteStore.replaceAll((req.body as { sites: SiteConfig[] }).sites);
+      broadcast({ type: 'sites', sites });
+      res.json({ sites });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/sites', async (req, res) => {
+    try {
+      const sites = await siteStore.add(req.body as Partial<SiteConfig>);
+      broadcast({ type: 'sites', sites });
+      res.json({ sites });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/sites/:id', async (req, res) => {
+    try {
+      const sites = await siteStore.update(req.params.id, req.body as Partial<SiteConfig>);
+      broadcast({ type: 'sites', sites });
+      res.json({ sites });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.delete('/api/sites/:id', async (req, res) => {
+    try {
+      const sites = await siteStore.remove(req.params.id);
+      broadcast({ type: 'sites', sites });
+      res.json({ sites });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/sites/reset', async (_req, res) => {
+    const sites = await siteStore.reset();
+    broadcast({ type: 'sites', sites });
+    res.json({ sites });
+  });
+
+  app.get('/api/network', async (_req, res) => {
+    const info = await getNetworkInfo(boundPort);
+    res.json(info);
+  });
+
+  app.get('/api/update', (_req, res) => {
+    res.json({ update: updater.getState() });
+  });
+
+  app.post('/api/update/check', async (_req, res) => {
+    const update = await updater.checkForUpdates();
+    res.json({ update });
+  });
+
+  app.post('/api/update/download', async (_req, res) => {
+    const update = await updater.downloadUpdate();
+    res.json({ update });
+  });
+
+  app.post('/api/update/install', async (_req, res) => {
+    try {
+      res.json({ ok: true });
+      setTimeout(() => {
+        void updater.quitAndInstall().catch(() => undefined);
+      }, 120);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/simulate', (req, res) => {
+    const body = (req.body ?? {}) as {
+      enabled?: boolean;
+      phase?: 'ChampSelect' | 'InGame';
+      championId?: number | null;
+      benchChampionIds?: number[];
+      allyChampionIds?: number[];
+      enemyChampionIds?: number[];
+    };
+
+    if (body.enabled === false) {
+      const state = stateManager.clearSimulation();
+      res.json({ state });
+      return;
+    }
+
+    const fallbackChamp = registry.getById(901) ?? registry.getAll()[0];
+    const state = stateManager.setSimulation({
+      enabled: true,
+      phase: body.phase === 'InGame' ? 'InGame' : 'ChampSelect',
+      championId: body.championId ?? fallbackChamp?.id ?? null,
+      benchChampionIds: Array.isArray(body.benchChampionIds) ? body.benchChampionIds : undefined,
+      allyChampionIds: Array.isArray(body.allyChampionIds) ? body.allyChampionIds : undefined,
+      enemyChampionIds: Array.isArray(body.enemyChampionIds) ? body.enemyChampionIds : undefined,
+    });
+    res.json({ state });
+  });
+
+  app.post('/api/simulate/random', (_req, res) => {
+    const pool = [...registry.getAll()];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const picked = pool[0];
+    const bench = pool.slice(1, 7).map((c) => c.id);
+    const allies = pool.slice(7, 11).map((c) => c.id);
+    const state = stateManager.setSimulation({
+      enabled: true,
+      phase: 'ChampSelect',
+      championId: picked?.id ?? null,
+      benchChampionIds: bench,
+      allyChampionIds: allies,
+      enemyChampionIds: [],
+    });
+    res.json({ state });
+  });
+
+  const webDistDir = options.webDistDir || path.resolve(process.cwd(), 'dist', 'web');
+  const indexHtmlPath = path.join(webDistDir, 'index.html');
+  if (existsSync(indexHtmlPath)) {
+    app.use(express.static(webDistDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/ws')) {
+        next();
+        return;
+      }
+      res.sendFile(indexHtmlPath);
+    });
+  } else {
+    app.get('/', (_req, res) => {
+      res.status(200).send(
+        'HexWing API is running. In development, open Vite at http://localhost:5173 or run "npm run build".',
+      );
+    });
+  }
+
+  let lcuWatcher: LcuWatcher | null = null;
+  let liveClientWatcher: LiveClientWatcher | null = null;
+
+  if (!disableWatchers) {
+    lcuWatcher = new LcuWatcher();
+    liveClientWatcher = new LiveClientWatcher(registry);
+    lcuWatcher.on('update', (snap) => stateManager.updateLcu(snap));
+    liveClientWatcher.on('update', (snap) => stateManager.updateLiveClient(snap));
+    lcuWatcher.start();
+    liveClientWatcher.start();
+  }
+
+  boundPort = await listenWithPortRetry(server, host, basePort);
+  const net = await getNetworkInfo(boundPort);
+  const localUrl = `http://127.0.0.1:${boundPort}`;
+
+  if (printQr) {
+    console.log('');
+    console.log('====================================================');
+    console.log('  HexWing 海克斯僚机 已启动');
+    console.log('====================================================');
+    console.log(`  电脑访问:   ${localUrl}`);
+    console.log(`  手机扫码/访问: ${net.primaryUrl}`);
+    if (net.allUrls.length > 2) {
+      console.log(`  其他网卡:   ${net.allUrls.slice(1, -1).join(', ')}`);
+    }
+    console.log(`  英雄数据:   ${registry.getVersion()} (${registry.getAll().length} 位英雄)`);
+    console.log(
+      `  胜率数据:   ${registry.hasWinRates() ? `aramhex-data (${registry.getWinRatePatch()})` : '暂未加载'}`,
+    );
+    console.log('----------------------------------------------------');
+    console.log('  手机连接同一 Wi-Fi，用浏览器或微信/相机扫一扫即可:');
+    printTerminalQr(net.primaryUrl);
+    console.log('====================================================');
+    console.log('');
+  }
+
+  const close = async (): Promise<void> => {
+    unsubscribeState();
+    unsubscribeUpdater();
+    lcuWatcher?.stop();
+    liveClientWatcher?.stop();
+    for (const client of wss.clients) {
+      client.terminate();
+    }
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+
+  return {
+    port: boundPort,
+    localUrl,
+    primaryLanUrl: net.primaryUrl,
+    close,
+  };
+}
+
+export const startHexLinkServer = startHexWingServer;
+
+const isCliEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isCliEntry) {
+  startHexWingServer()
+    .then((handle) => {
+      const shutdown = () => {
+        void handle.close().finally(() => process.exit(0));
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('[HexWing] 启动失败:', err);
+      process.exit(1);
+    });
+}

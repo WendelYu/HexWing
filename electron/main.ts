@@ -1,0 +1,159 @@
+import path from 'node:path';
+import { app, BrowserWindow, Menu, Tray, clipboard, nativeImage, shell } from 'electron';
+import { type HexWingServerHandle, startHexWingServer } from '../server/index.js';
+import { ElectronAppUpdater } from './updater.js';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let serverHandle: HexWingServerHandle | null = null;
+let updater: ElectronAppUpdater | null = null;
+let isQuitting = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
+function showMainWindow(): void {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray(primaryLanUrl: string): void {
+  const trayIconPath = path.join(app.getAppPath(), 'build', 'tray.png');
+  const icon = nativeImage.createFromPath(trayIconPath).resize({ width: 18, height: 18 });
+  tray = new Tray(icon);
+  tray.setToolTip(`HexWing 海克斯僚机 · ${primaryLanUrl}`);
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '打开 HexWing 主界面',
+      click: () => showMainWindow(),
+    },
+    {
+      label: `复制手机访问地址 (${primaryLanUrl})`,
+      click: () => clipboard.writeText(primaryLanUrl),
+    },
+    {
+      label: `检查更新 (v${app.getVersion()})`,
+      click: () => {
+        showMainWindow();
+        void updater?.checkForUpdates();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 HexWing',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+}
+
+async function createWindow(): Promise<void> {
+  const dataDir = path.join(app.getPath('userData'), 'data');
+  const webDistDir = path.join(app.getAppPath(), 'dist', 'web');
+  const iconPath = path.join(app.getAppPath(), 'build', 'icon.png');
+
+  updater = new ElectronAppUpdater(async () => {
+    isQuitting = true;
+    updater?.dispose();
+    if (serverHandle) {
+      const handle = serverHandle;
+      serverHandle = null;
+      await handle.close();
+    }
+  });
+
+  serverHandle = await startHexWingServer({
+    port: 3000,
+    host: '0.0.0.0',
+    dataDir,
+    webDistDir,
+    printQr: false,
+    updater,
+  });
+
+  mainWindow = new BrowserWindow({
+    width: 1080,
+    height: 760,
+    minWidth: 420,
+    minHeight: 600,
+    backgroundColor: '#0b0f17',
+    title: 'HexWing · 海克斯僚机',
+    autoHideMenuBar: true,
+    icon: iconPath,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  createTray(serverHandle.primaryLanUrl);
+  await mainWindow.loadURL(serverHandle.localUrl);
+  updater.scheduleStartupCheck(6000);
+}
+
+app.on('second-instance', () => {
+  showMainWindow();
+});
+
+app.whenReady().then(() => {
+  void createWindow().catch((err) => {
+    console.error('[HexWing Desktop] 启动失败:', err);
+    isQuitting = true;
+    app.quit();
+  });
+
+  app.on('activate', () => {
+    if (mainWindow) {
+      showMainWindow();
+    } else {
+      void createWindow();
+    }
+  });
+});
+
+app.on('before-quit', (event) => {
+  if (isQuitting && serverHandle) {
+    event.preventDefault();
+    updater?.dispose();
+    const handle = serverHandle;
+    serverHandle = null;
+    void handle.close().finally(() => {
+      app.exit(0);
+    });
+    return;
+  }
+  isQuitting = true;
+});
+
+app.on('window-all-closed', () => {
+  // Keep running in system tray so the phone companion stays connected.
+});

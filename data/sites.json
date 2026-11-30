@@ -1,0 +1,47 @@
+[
+  {
+    "id": "cchappy",
+    "name": "CCHappy 海克斯",
+    "description": "移动端适配佳，支持直接内嵌自动切换",
+    "urlTemplate": "https://cchappy.top/heroes/{slug}",
+    "mode": "iframe",
+    "enabled": true,
+    "builtIn": true
+  },
+  {
+    "id": "aramhex",
+    "name": "AramHex 国服数据",
+    "description": "国服数百万场对局海克斯胜率，支持内嵌",
+    "urlTemplate": "https://aramhex.com/data/hero/{alias}/",
+    "mode": "iframe",
+    "enabled": true,
+    "builtIn": true
+  },
+  {
+    "id": "opgg",
+    "name": "OP.GG 海克斯大乱斗",
+    "description": "全服海克斯大乱斗梯队与出装（原站禁止内嵌，采用极速外链）",
+    "urlTemplate": "https://op.gg/zh-cn/lol/modes/aram-mayhem/{slug}/build",
+    "mode": "external",
+    "enabled": true,
+    "builtIn": true
+  },
+  {
+    "id": "lol101",
+    "name": "腾讯 101 英雄榜",
+    "description": "国服官方 101 数据站英雄详情",
+    "urlTemplate": "https://101.qq.com/#/hero-detail?heroid={id}&datatype=aram",
+    "mode": "external",
+    "enabled": true,
+    "builtIn": true
+  },
+  {
+    "id": "hexdata",
+    "name": "HexData 海克斯",
+    "description": "海克斯大乱斗数据统计站（主页）",
+    "urlTemplate": "https://hexdata.com.cn/",
+    "mode": "external",
+    "enabled": false,
+    "builtIn": true
+  }
+]
