@@ -4,6 +4,7 @@ import type { ChampionInfo, SiteConfig } from '../shared/types.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
 import { ChampionRegistry } from '../server/champions.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
+import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
 import { compareSemver } from '../server/updater.js';
 
@@ -164,4 +165,84 @@ test('compareSemver orders versions accurately across v-prefix and multi-digit s
   assert.equal(compareSemver('1.10.0', '1.2.0') > 0, true);
   assert.equal(compareSemver('1.0.0', '2.0.0') < 0, true);
   assert.equal(compareSemver('v1.2.0-beta.1', '1.2.0'), 0);
+});
+
+function makeBgraFrame(
+  width: number,
+  height: number,
+  fill: (x: number, y: number) => [number, number, number],
+): Uint8Array {
+  const buf = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = fill(x, y);
+      const idx = (y * width + x) * 4;
+      buf[idx] = b;
+      buf[idx + 1] = g;
+      buf[idx + 2] = r;
+      buf[idx + 3] = 255;
+    }
+  }
+  return buf;
+}
+
+test('rgbToHsv and classifyAugmentScreenColors detect prismatic, gold, silver, and reject noise', () => {
+  const goldHsv = rgbToHsv(240, 185, 45);
+  assert.ok(goldHsv.h >= 28 && goldHsv.h <= 56 && goldHsv.s >= 0.45);
+
+  const w = 320;
+  const h = 180;
+  const inAnyCardX = (nx: number) =>
+    (nx >= 0.18 && nx <= 0.36) || (nx >= 0.41 && nx <= 0.59) || (nx >= 0.64 && nx <= 0.82);
+
+  const prismaticFrame = makeBgraFrame(w, h, (x, y) => {
+    const nx = x / w;
+    const ny = y / h;
+    if (inAnyCardX(nx) && ((ny >= 0.16 && ny <= 0.35) || (ny >= 0.68 && ny <= 0.8))) {
+      return x % 2 === 0 ? [190, 75, 235] : [30, 210, 230];
+    }
+    return [18, 22, 32];
+  });
+  assert.equal(classifyAugmentScreenColors(prismaticFrame, w, h), 'prismatic');
+
+  const goldFrame = makeBgraFrame(w, h, (x, y) => {
+    const nx = x / w;
+    const ny = y / h;
+    if (inAnyCardX(nx) && ((ny >= 0.16 && ny <= 0.35) || (ny >= 0.68 && ny <= 0.8))) {
+      return [235, 180, 42];
+    }
+    return [18, 22, 32];
+  });
+  assert.equal(classifyAugmentScreenColors(goldFrame, w, h), 'gold');
+
+  const silverFrame = makeBgraFrame(w, h, (x, y) => {
+    const nx = x / w;
+    const ny = y / h;
+    if (inAnyCardX(nx) && ((ny >= 0.16 && ny <= 0.35) || (ny >= 0.68 && ny <= 0.8))) {
+      return [195, 205, 220];
+    }
+    return [18, 22, 32];
+  });
+  assert.equal(classifyAugmentScreenColors(silverFrame, w, h), 'silver');
+
+  const noiseFrame = makeBgraFrame(w, h, () => [45, 95, 65]);
+  assert.equal(classifyAugmentScreenColors(noiseFrame, w, h), null);
+});
+
+test('LiveStateManager tracks activeRarity, autoDetect flag, and resets rarity on Idle', () => {
+  const manager = new LiveStateManager(true);
+  assert.equal(manager.getState().rarityAutoDetectEnabled, true);
+
+  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.setRarity('prismatic', 'screen');
+  assert.equal(manager.getState().activeRarity, 'prismatic');
+  assert.equal(manager.getState().raritySource, 'screen');
+
+  manager.setRarityAutoDetectEnabled(false);
+  assert.equal(manager.getState().rarityAutoDetectEnabled, false);
+
+  manager.clearSimulation();
+  assert.equal(manager.getState().phase, 'Idle');
+  assert.equal(manager.getState().activeRarity, null);
+  assert.equal(manager.getState().raritySource, 'none');
 });

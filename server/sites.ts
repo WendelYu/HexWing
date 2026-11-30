@@ -5,6 +5,15 @@ import { validateUrlTemplate } from '../shared/urlBuilder.js';
 
 export const DEFAULT_SITES: SiteConfig[] = [
   {
+    id: 'hexwing-native',
+    name: '极速分栏(自动切银金彩)',
+    description: '原生海克斯分栏视图，支持自动识别银/金/棱彩切栏与横竖屏自适应',
+    urlTemplate: 'https://aramhex.com/data/hero/{alias}/',
+    mode: 'native',
+    enabled: true,
+    builtIn: true,
+  },
+  {
     id: 'cchappy',
     name: 'CCHappy 海克斯',
     description: '移动端适配佳，支持直接内嵌自动切换',
@@ -69,7 +78,8 @@ function sanitizeSite(input: Partial<SiteConfig>, fallbackId?: string): SiteConf
     throw new Error(check.error || 'URL 模板不合法');
   }
   const id = (input.id || fallbackId || `custom-${Date.now().toString(36)}`).trim();
-  const mode = input.mode === 'iframe' ? 'iframe' : 'external';
+  const mode =
+    input.mode === 'native' ? 'native' : input.mode === 'iframe' ? 'iframe' : 'external';
 
   let slugOverrides: Record<string, string> | undefined;
   if (input.slugOverrides && typeof input.slugOverrides === 'object') {
@@ -117,6 +127,10 @@ export class SiteStore {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
         this.sites = parsed.map((item, idx) => sanitizeSite(item as Partial<SiteConfig>, `site-${idx}`));
+        if (!this.sites.some((s) => s.id === 'hexwing-native')) {
+          this.sites = [cloneDefaults()[0], ...this.sites];
+          await this.save();
+        }
         return;
       }
     } catch {

@@ -68,9 +68,10 @@ export function SiteManagerModal({
   };
 
   const toggleMode = async (id: string) => {
-    const copy = sites.map((s) =>
-      s.id === id ? { ...s, mode: (s.mode === 'iframe' ? 'external' : 'iframe') as SiteMode } : s,
-    );
+    const copy = sites.map((s) => {
+      if (s.id !== id || s.mode === 'native') return s;
+      return { ...s, mode: (s.mode === 'iframe' ? 'external' : 'iframe') as SiteMode };
+    });
     await onSaveSites(copy);
   };
 
@@ -206,9 +207,15 @@ export function SiteManagerModal({
                   <button
                     type="button"
                     className="mini-btn"
+                    disabled={site.mode === 'native'}
                     onClick={() => void toggleMode(site.id)}
                   >
-                    模式：{site.mode === 'iframe' ? '直嵌页面 (Iframe)' : '极速外链 (External)'}
+                    模式：
+                    {site.mode === 'native'
+                      ? '原生分栏 (自动切银金彩)'
+                      : site.mode === 'iframe'
+                        ? '直嵌页面 (Iframe)'
+                        : '极速外链 (External)'}
                   </button>
                   {!site.builtIn && (
                     <button

@@ -3,15 +3,27 @@ import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
 import { QrModal } from './components/QrModal';
+import { SimulatorModal } from './components/SimulatorModal';
 import { SiteManagerModal } from './components/SiteManagerModal';
 import { SiteTabs } from './components/SiteTabs';
 import { SiteViewer } from './components/SiteViewer';
-import { SimulatorModal } from './components/SimulatorModal';
-import { TopBar } from './components/TopBar';
+import { type LayoutMode, TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
 type ModalType = 'search' | 'simulator' | 'sites' | 'update' | 'qr' | null;
+
+const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
+
+function readInitialLayoutMode(): LayoutMode {
+  try {
+    const v = localStorage.getItem(LAYOUT_MODE_KEY);
+    if (v === 'landscape' || v === 'portrait' || v === 'auto') return v;
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'auto';
+}
 
 export function App() {
   const {
@@ -26,6 +38,7 @@ export function App() {
     network,
     update,
     wsConnected,
+    hexDetails,
     selectSite,
     saveSites,
     addSite,
@@ -38,13 +51,49 @@ export function App() {
     checkForUpdates,
     downloadUpdate,
     installUpdate,
+    setRarity,
+    setAutoDetect,
+    fetchHeroHexDetail,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
+  const [autoLandscape, setAutoLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(orientation: landscape) and (min-width: 560px)').matches;
+  });
+
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(orientation: landscape) and (min-width: 560px)');
+    const onChange = () => setAutoLandscape(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    window.addEventListener('resize', onChange);
+    return () => {
+      mql.removeEventListener('change', onChange);
+      window.removeEventListener('resize', onChange);
+    };
+  }, []);
+
+  const isLandscape =
+    layoutMode === 'landscape' ? true : layoutMode === 'portrait' ? false : autoLandscape;
+
+  const cycleLayoutMode = () => {
+    const next: LayoutMode =
+      layoutMode === 'auto' ? 'landscape' : layoutMode === 'landscape' ? 'portrait' : 'auto';
+    setLayoutMode(next);
+    try {
+      localStorage.setItem(LAYOUT_MODE_KEY, next);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   // Reset local bench/search preview whenever the live game champion changes.
   useEffect(() => {
@@ -104,7 +153,7 @@ export function App() {
     (update.status === 'available' || update.status === 'downloaded');
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'}`}>
       <TopBar
         champion={effectiveChampion}
         isPreviewing={isPreviewing}
@@ -113,6 +162,9 @@ export function App() {
         wsConnected={wsConnected}
         wakeLockActive={wakeLockActive}
         wakeLockSupported={wakeLockSupported}
+        layoutMode={layoutMode}
+        isLandscape={isLandscape}
+        onCycleLayoutMode={cycleLayoutMode}
         onToggleWakeLock={() => void toggleWakeLock()}
         onOpenSearch={() => setModal('search')}
         onOpenSimulator={() => setModal('simulator')}
@@ -165,7 +217,15 @@ export function App() {
           allEnabledSites={enabledSites}
           resolvedUrl={resolvedUrl}
           state={state}
+          heroHexDetail={effectiveChampion ? hexDetails[effectiveChampion.id] : undefined}
+          isLandscape={isLandscape}
           onSelectSite={selectSite}
+          onRequestHeroDetail={(id) => {
+            void fetchHeroHexDetail(id);
+          }}
+          onSetRarity={(rarity, source) => {
+            void setRarity(rarity, source);
+          }}
           onStartRandomSim={() => void triggerRandomSimulation()}
           onOpenSearch={() => setModal('search')}
           onOpenSites={() => setModal('sites')}
@@ -197,6 +257,8 @@ export function App() {
           onRandomSim={triggerRandomSimulation}
           onUpdateSim={setSimulation}
           onStopSim={stopSimulation}
+          onSetRarity={setRarity}
+          onSetAutoDetect={setAutoDetect}
         />
       )}
 

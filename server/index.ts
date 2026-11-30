@@ -4,8 +4,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { SiteConfig, WsServerMessage } from '../shared/types.js';
+import type {
+  AugmentRarity,
+  GamePhase,
+  RaritySource,
+  SiteConfig,
+  WsServerMessage,
+} from '../shared/types.js';
 import { ChampionRegistry } from './champions.js';
+import { HexDataStore } from './hexData.js';
 import { LiveClientWatcher } from './lol/liveClient.js';
 import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
@@ -21,6 +28,8 @@ export interface StartHexWingOptions {
   printQr?: boolean;
   disableWatchers?: boolean;
   updater?: UpdateBridge;
+  rarityAutoDetectEnabled?: boolean;
+  onToggleAutoDetect?: (enabled: boolean) => void;
 }
 
 export type StartHexLinkOptions = StartHexWingOptions;
@@ -29,6 +38,9 @@ export interface HexWingServerHandle {
   port: number;
   localUrl: string;
   primaryLanUrl: string;
+  getPhase: () => GamePhase;
+  setRarity: (rarity: AugmentRarity | null, source: RaritySource) => void;
+  setRarityAutoDetectEnabled: (enabled: boolean) => void;
   close: () => Promise<void>;
 }
 
@@ -44,7 +56,7 @@ function readPackageVersion(): string {
   } catch {
     // Fallback below.
   }
-  return '1.0.0';
+  return '1.1.0';
 }
 
 async function listenWithPortRetry(
@@ -90,11 +102,12 @@ export async function startHexWingServer(
   const printQr = options.printQr ?? true;
 
   const registry = new ChampionRegistry({ dataDir: options.dataDir });
+  const hexDataStore = new HexDataStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
-  const stateManager = new LiveStateManager();
+  const stateManager = new LiveStateManager(Boolean(options.rarityAutoDetectEnabled));
   const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
 
-  await Promise.all([registry.init(), siteStore.init()]);
+  await Promise.all([registry.init(), hexDataStore.init(), siteStore.init()]);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -157,9 +170,20 @@ export async function startHexWingServer(
     res.json(registry.getPayload());
   });
 
+  app.get('/api/heroes/:id/hexdata', (req, res) => {
+    const id = Number(req.params.id);
+    const champ = Number.isFinite(id) ? registry.getById(id) : undefined;
+    if (!champ) {
+      res.status(404).json({ error: 'Champion not found' });
+      return;
+    }
+    const detail = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    res.json({ detail, patch: hexDataStore.getPatch() });
+  });
+
   app.post('/api/winrates/refresh', async (_req, res) => {
     try {
-      const result = await registry.refreshWinRates();
+      const [result] = await Promise.all([registry.refreshWinRates(), hexDataStore.refresh()]);
       broadcast({
         type: 'champions_updated',
         version: registry.getVersion(),
@@ -171,6 +195,25 @@ export async function startHexWingServer(
       const message = err instanceof Error ? err.message : String(err);
       res.status(502).json({ ok: false, error: message });
     }
+  });
+
+  app.post('/api/rarity', (req, res) => {
+    const body = (req.body ?? {}) as { rarity?: AugmentRarity | null; source?: RaritySource };
+    const validRarity =
+      body.rarity === 'prismatic' || body.rarity === 'gold' || body.rarity === 'silver'
+        ? body.rarity
+        : null;
+    const source: RaritySource = body.source ?? 'manual';
+    const state = stateManager.setRarity(validRarity, source);
+    res.json({ state });
+  });
+
+  app.post('/api/rarity/auto-detect', (req, res) => {
+    const body = (req.body ?? {}) as { enabled?: boolean };
+    const enabled = Boolean(body.enabled);
+    const state = stateManager.setRarityAutoDetectEnabled(enabled);
+    options.onToggleAutoDetect?.(enabled);
+    res.json({ state });
   });
 
   app.get('/api/sites', (_req, res) => {
@@ -378,6 +421,13 @@ export async function startHexWingServer(
     port: boundPort,
     localUrl,
     primaryLanUrl: net.primaryUrl,
+    getPhase: () => stateManager.getState().phase,
+    setRarity: (rarity, source) => {
+      stateManager.setRarity(rarity, source);
+    },
+    setRarityAutoDetectEnabled: (enabled) => {
+      stateManager.setRarityAutoDetectEnabled(enabled);
+    },
     close,
   };
 }

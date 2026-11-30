@@ -1,7 +1,15 @@
-import { ExternalLink, FlaskConical, RefreshCw, Search, Settings2 } from 'lucide-react';
+import { ExternalLink, FlaskConical, RefreshCw, Search, Settings2, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { ChampionInfo, LiveState, SiteConfig } from '../../../shared/types';
+import type {
+  AugmentRarity,
+  ChampionInfo,
+  HeroHexDetail,
+  LiveState,
+  RaritySource,
+  SiteConfig,
+} from '../../../shared/types';
 import { buildSiteUrl } from '../../../shared/urlBuilder';
+import { NativeHexView } from './NativeHexView';
 
 interface SiteViewerProps {
   champion: ChampionInfo | null;
@@ -9,11 +17,21 @@ interface SiteViewerProps {
   allEnabledSites: SiteConfig[];
   resolvedUrl: string | null;
   state: LiveState;
+  heroHexDetail: HeroHexDetail | null | undefined;
+  isLandscape: boolean;
   onSelectSite: (id: string) => void;
+  onRequestHeroDetail: (championId: number) => void;
+  onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
   onStartRandomSim: () => void;
   onOpenSearch: () => void;
   onOpenSites: () => void;
 }
+
+const RARITY_CN: Record<AugmentRarity, string> = {
+  prismatic: '棱彩',
+  gold: '金色',
+  silver: '银色',
+};
 
 export function SiteViewer({
   champion,
@@ -21,7 +39,11 @@ export function SiteViewer({
   allEnabledSites,
   resolvedUrl,
   state,
+  heroHexDetail,
+  isLandscape,
   onSelectSite,
+  onRequestHeroDetail,
+  onSetRarity,
   onStartRandomSim,
   onOpenSearch,
   onOpenSites,
@@ -37,6 +59,8 @@ export function SiteViewer({
     }
   }, [resolvedUrl, site?.mode, reloadNonce]);
 
+  const nativeSite = allEnabledSites.find((s) => s.mode === 'native');
+
   if (!champion) {
     return (
       <div className="center-card-wrap">
@@ -46,7 +70,7 @@ export function SiteViewer({
               等待识别当前英雄
             </h2>
             <p style={{ margin: 0, fontSize: 13, color: '#94a3b8', lineHeight: 1.6 }}>
-              当你进入海克斯大乱斗选人阶段或游戏对局时，手机会自动跳转到对应英雄的大数据页面。
+              当你进入海克斯大乱斗选人阶段或游戏对局时，手机会自动跳转到对应英雄的大数据页面；弹出银/金/棱彩海克斯三选一时可自动切换到对应那一栏。
             </p>
           </div>
 
@@ -68,10 +92,21 @@ export function SiteViewer({
                 {state.liveClientConnected ? '对局中' : '待机'}
               </span>
             </div>
+            <div className="diag-item">
+              <span>海克斯品质自动识别</span>
+              <span
+                style={{
+                  color: state.rarityAutoDetectEnabled ? '#0ac8b9' : '#94a3b8',
+                  fontWeight: 700,
+                }}
+              >
+                {state.rarityAutoDetectEnabled ? '已开启 (桌面端)' : '仅快捷键/手动'}
+              </span>
+            </div>
           </div>
 
           <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
-            国服提示：若 WeGame 以管理员权限运行，请右键用管理员身份启动本服务以便选人阶段自动同步；进入对局后 2999 端口无需管理员权限即可识别。
+            游戏内快捷键：Alt+1 棱彩 · Alt+2 金色 · Alt+3 银色。建议游戏设为「无边框模式」以开启画面颜色自动识别。
           </p>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -89,7 +124,7 @@ export function SiteViewer({
     );
   }
 
-  if (!site || !resolvedUrl) {
+  if (!site) {
     return (
       <div className="center-card-wrap">
         <div className="panel-card">
@@ -103,9 +138,40 @@ export function SiteViewer({
     );
   }
 
+  if (site.mode === 'native') {
+    return (
+      <NativeHexView
+        champion={champion}
+        detail={heroHexDetail}
+        activeRarity={state.activeRarity}
+        raritySource={state.raritySource}
+        isLandscape={isLandscape}
+        onRequestDetail={onRequestHeroDetail}
+        onClearRarity={() => onSetRarity(null, 'manual')}
+      />
+    );
+  }
+
+  if (!resolvedUrl) {
+    return null;
+  }
+
   if (site.mode === 'iframe') {
     return (
       <div className="iframe-wrap">
+        {state.activeRarity && nativeSite && (
+          <button
+            type="button"
+            className={`iframe-rarity-toast ${state.activeRarity}`}
+            onClick={() => onSelectSite(nativeSite.id)}
+          >
+            <Sparkles size={13} />
+            <span>
+              已识别到【{RARITY_CN[state.activeRarity]}】海克斯 · 点此秒切极速分栏只看
+              {RARITY_CN[state.activeRarity]}
+            </span>
+          </button>
+        )}
         <div className="iframe-tip-bar">
           <span>
             当前嵌入：{site.name} · 若页面空白拒绝嵌入，可点右侧刷新或切换外链模式
@@ -191,14 +257,14 @@ export function SiteViewer({
                 .filter((s) => s.id !== site.id)
                 .map((other) => {
                   const otherUrl = buildSiteUrl(other, champion);
-                  return other.mode === 'iframe' ? (
+                  return other.mode !== 'external' ? (
                     <button
                       key={other.id}
                       type="button"
                       className="secondary-btn"
                       onClick={() => onSelectSite(other.id)}
                     >
-                      内嵌查看 {other.name}
+                      查看 {other.name}
                     </button>
                   ) : (
                     <a

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AugmentRarity,
   ChampionInfo,
   ChampionsPayload,
+  HeroHexDetail,
   LiveState,
   NetworkInfo,
+  RaritySource,
   SiteConfig,
   UpdateState,
   WsServerMessage,
@@ -20,6 +23,9 @@ const INITIAL_STATE: LiveState = {
   allyChampionIds: [],
   enemyChampionIds: [],
   queueId: null,
+  activeRarity: null,
+  raritySource: 'none',
+  rarityAutoDetectEnabled: false,
   updatedAt: 0,
 };
 
@@ -43,6 +49,7 @@ export function useHexLink() {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [update, setUpdate] = useState<UpdateState>(INITIAL_UPDATE);
   const [wsConnected, setWsConnected] = useState(false);
+  const [hexDetails, setHexDetails] = useState<Record<number, HeroHexDetail | null>>({});
   const [selectedSiteId, setSelectedSiteId] = useState<string>(() => {
     try {
       return localStorage.getItem(SELECTED_SITE_KEY) || '';
@@ -121,6 +128,7 @@ export function useHexLink() {
               setChampionVersion(data.version);
               setHasWinRates(data.hasWinRates);
               setWinRatePatch(data.winRatePatch);
+              setHexDetails({});
             })
             .catch(() => undefined);
         }
@@ -281,6 +289,40 @@ export function useHexLink() {
     }
   }, []);
 
+  const setRarity = useCallback(async (rarity: AugmentRarity | null, source: RaritySource = 'manual') => {
+    const res = await fetch('/api/rarity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rarity, source }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const setAutoDetect = useCallback(async (enabled: boolean) => {
+    const res = await fetch('/api/rarity/auto-detect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const fetchHeroHexDetail = useCallback(
+    async (championId: number, force = false): Promise<HeroHexDetail | null> => {
+      if (!force && championId in hexDetails) {
+        return hexDetails[championId] ?? null;
+      }
+      const res = await fetch(`/api/heroes/${championId}/hexdata`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { detail: HeroHexDetail | null };
+      setHexDetails((prev) => ({ ...prev, [championId]: data.detail }));
+      return data.detail;
+    },
+    [hexDetails],
+  );
+
   return {
     state,
     sites,
@@ -294,6 +336,7 @@ export function useHexLink() {
     network,
     update,
     wsConnected,
+    hexDetails,
     selectSite,
     saveSites,
     addSite,
@@ -306,5 +349,8 @@ export function useHexLink() {
     checkForUpdates,
     downloadUpdate,
     installUpdate,
+    setRarity,
+    setAutoDetect,
+    fetchHeroHexDetail,
   };
 }

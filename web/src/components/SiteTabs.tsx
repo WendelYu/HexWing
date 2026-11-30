@@ -24,7 +24,9 @@ export function SiteTabs({ sites, activeSite, resolvedUrl, onSelectSite }: SiteT
               onClick={() => onSelectSite(site.id)}
             >
               <span>{site.name}</span>
-              <span className="site-mode-tag">{site.mode === 'external' ? '外链' : ''}</span>
+              <span className="site-mode-tag">
+                {site.mode === 'external' ? '外链' : site.mode === 'native' ? '原生' : ''}
+              </span>
             </button>
           );
         })}

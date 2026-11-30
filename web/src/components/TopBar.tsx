@@ -1,5 +1,17 @@
-import { Download, FlaskConical, QrCode, Search, Settings2, Sun } from 'lucide-react';
+import {
+  Download,
+  FlaskConical,
+  MonitorSmartphone,
+  QrCode,
+  RotateCw,
+  Search,
+  Settings2,
+  Smartphone,
+  Sun,
+} from 'lucide-react';
 import type { ChampionInfo, LiveState, UpdateState } from '../../../shared/types';
+
+export type LayoutMode = 'auto' | 'landscape' | 'portrait';
 
 interface TopBarProps {
   champion: ChampionInfo | null;
@@ -9,6 +21,9 @@ interface TopBarProps {
   wsConnected: boolean;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
+  layoutMode: LayoutMode;
+  isLandscape: boolean;
+  onCycleLayoutMode: () => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
   onOpenSimulator: () => void;
@@ -25,6 +40,9 @@ export function TopBar({
   wsConnected,
   wakeLockActive,
   wakeLockSupported,
+  layoutMode,
+  isLandscape,
+  onCycleLayoutMode,
   onToggleWakeLock,
   onOpenSearch,
   onOpenSimulator,
@@ -57,6 +75,13 @@ export function TopBar({
     update.status === 'downloading' ||
     update.status === 'downloaded';
 
+  const layoutTitle =
+    layoutMode === 'auto'
+      ? `排版：自动(${isLandscape ? '横屏' : '竖屏'})，点击切换为横屏`
+      : layoutMode === 'landscape'
+        ? '排版：强制横屏（点击切换为竖屏）'
+        : '排版：强制竖屏（点击切换为自动）';
+
   return (
     <header className="topbar">
       <div className="topbar-left" onClick={onOpenSearch} role="button" tabIndex={0}>
@@ -86,6 +111,20 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
+        <button
+          type="button"
+          className={`icon-btn ${layoutMode !== 'auto' ? 'active' : ''}`}
+          onClick={onCycleLayoutMode}
+          title={layoutTitle}
+        >
+          {layoutMode === 'landscape' ? (
+            <MonitorSmartphone size={16} />
+          ) : layoutMode === 'portrait' ? (
+            <Smartphone size={16} />
+          ) : (
+            <RotateCw size={16} />
+          )}
+        </button>
         {wakeLockSupported && (
           <button
             type="button"

@@ -12,7 +12,7 @@ export interface ChampionInfo {
   pickRate?: number;
 }
 
-export type SiteMode = 'iframe' | 'external';
+export type SiteMode = 'native' | 'iframe' | 'external';
 
 export interface SiteConfig {
   id: string;
@@ -27,6 +27,10 @@ export interface SiteConfig {
 
 export type GamePhase = 'Idle' | 'ChampSelect' | 'InGame' | 'Simulated';
 
+export type AugmentRarity = 'prismatic' | 'gold' | 'silver';
+
+export type RaritySource = 'none' | 'screen' | 'hotkey' | 'simulator' | 'manual';
+
 export interface LiveState {
   phase: GamePhase;
   source: 'none' | 'lcu' | 'liveclient' | 'simulator';
@@ -38,7 +42,47 @@ export interface LiveState {
   allyChampionIds: number[];
   enemyChampionIds: number[];
   queueId: number | null;
+  activeRarity: AugmentRarity | null;
+  raritySource: RaritySource;
+  rarityAutoDetectEnabled: boolean;
   updatedAt: number;
+}
+
+export interface HeroAugmentStat {
+  id: string;
+  name: string;
+  rarity: AugmentRarity;
+  winRate: number;
+  delta: number;
+  games: number;
+  lowSample: boolean;
+}
+
+export interface CoreBuildItem {
+  id: string;
+  name: string;
+  iconUrl: string;
+}
+
+export interface CoreBuildStat {
+  items: CoreBuildItem[];
+  winRate: number;
+  pickRate: number;
+  games: number;
+}
+
+export interface HeroHexDetail {
+  championId: number;
+  patch: string;
+  heroWinRate?: number;
+  heroRank?: number;
+  heroGames?: number;
+  augments: {
+    prismatic: HeroAugmentStat[];
+    gold: HeroAugmentStat[];
+    silver: HeroAugmentStat[];
+  };
+  coreBuilds: CoreBuildStat[];
 }
 
 export interface NetworkInfo {

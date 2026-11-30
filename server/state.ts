@@ -1,4 +1,4 @@
-import type { LiveState } from '../shared/types.js';
+import type { AugmentRarity, LiveState, RaritySource } from '../shared/types.js';
 import type { LiveClientSnapshot } from './lol/liveClient.js';
 import type { LcuSnapshot } from './lol/lcu.js';
 
@@ -37,11 +37,16 @@ export class LiveStateManager {
     enemyChampionIds: [],
   };
 
+  private activeRarity: AugmentRarity | null = null;
+  private raritySource: RaritySource = 'none';
+  private rarityAutoDetectEnabled: boolean;
+
   private listeners = new Set<(state: LiveState) => void>();
   private currentState: LiveState;
   private lastSignature = '';
 
-  constructor() {
+  constructor(rarityAutoDetectEnabled = false) {
+    this.rarityAutoDetectEnabled = rarityAutoDetectEnabled;
     this.currentState = this.computeState();
     this.lastSignature = this.signatureOf(this.currentState);
   }
@@ -52,6 +57,7 @@ export class LiveStateManager {
       liveClientConnected: this.liveClient.connected,
       simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
+      rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
     };
 
     if (this.simulation.enabled) {
@@ -64,6 +70,8 @@ export class LiveStateManager {
           this.simulation.phase === 'InGame' ? [] : [...this.simulation.benchChampionIds],
         allyChampionIds: [...this.simulation.allyChampionIds],
         enemyChampionIds: [...this.simulation.enemyChampionIds],
+        activeRarity: this.activeRarity,
+        raritySource: this.raritySource,
         updatedAt: Date.now(),
       };
     }
@@ -77,6 +85,8 @@ export class LiveStateManager {
         benchChampionIds: [],
         allyChampionIds: [...this.liveClient.allyChampionIds],
         enemyChampionIds: [...this.liveClient.enemyChampionIds],
+        activeRarity: this.activeRarity,
+        raritySource: this.raritySource,
         updatedAt: Date.now(),
       };
     }
@@ -90,6 +100,8 @@ export class LiveStateManager {
         benchChampionIds: [...this.lcu.benchChampionIds],
         allyChampionIds: [...this.lcu.allyChampionIds],
         enemyChampionIds: [],
+        activeRarity: this.activeRarity,
+        raritySource: this.raritySource,
         updatedAt: Date.now(),
       };
     }
@@ -102,6 +114,8 @@ export class LiveStateManager {
       benchChampionIds: [],
       allyChampionIds: [],
       enemyChampionIds: [],
+      activeRarity: this.activeRarity,
+      raritySource: this.raritySource,
       updatedAt: Date.now(),
     };
   }
@@ -112,7 +126,13 @@ export class LiveStateManager {
   }
 
   private recomputeAndNotify(): void {
-    const next = this.computeState();
+    const prevPhase = this.currentState?.phase ?? 'Idle';
+    let next = this.computeState();
+    if (prevPhase !== 'Idle' && next.phase === 'Idle') {
+      this.activeRarity = null;
+      this.raritySource = 'none';
+      next = this.computeState();
+    }
     const sig = this.signatureOf(next);
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
@@ -153,6 +173,21 @@ export class LiveStateManager {
       allyChampionIds: [],
       enemyChampionIds: [],
     };
+    this.activeRarity = null;
+    this.raritySource = 'none';
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setRarity(rarity: AugmentRarity | null, source: RaritySource): LiveState {
+    this.activeRarity = rarity;
+    this.raritySource = rarity ? source : 'none';
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setRarityAutoDetectEnabled(enabled: boolean): LiveState {
+    this.rarityAutoDetectEnabled = enabled;
     this.recomputeAndNotify();
     return this.currentState;
   }

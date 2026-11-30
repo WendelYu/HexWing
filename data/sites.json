@@ -1,5 +1,14 @@
 [
   {
+    "id": "hexwing-native",
+    "name": "极速分栏(自动切银金彩)",
+    "description": "原生海克斯分栏视图，支持自动识别银/金/棱彩切栏与横竖屏自适应",
+    "urlTemplate": "https://aramhex.com/data/hero/{alias}/",
+    "mode": "native",
+    "enabled": true,
+    "builtIn": true
+  },
+  {
     "id": "cchappy",
     "name": "CCHappy 海克斯",
     "description": "移动端适配佳，支持直接内嵌自动切换",

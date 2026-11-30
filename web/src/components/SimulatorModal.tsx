@@ -1,6 +1,6 @@
 import { Dices, PowerOff, X } from 'lucide-react';
 import { useState } from 'react';
-import type { ChampionInfo, LiveState } from '../../../shared/types';
+import type { AugmentRarity, ChampionInfo, LiveState, RaritySource } from '../../../shared/types';
 
 interface SimulatorModalProps {
   state: LiveState;
@@ -15,6 +15,8 @@ interface SimulatorModalProps {
     benchChampionIds?: number[];
   }) => Promise<void>;
   onStopSim: () => Promise<void>;
+  onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => Promise<void>;
+  onSetAutoDetect: (enabled: boolean) => Promise<void>;
 }
 
 export function SimulatorModal({
@@ -25,6 +27,8 @@ export function SimulatorModal({
   onRandomSim,
   onUpdateSim,
   onStopSim,
+  onSetRarity,
+  onSetAutoDetect,
 }: SimulatorModalProps) {
   const [selectedChampId, setSelectedChampId] = useState<number>(
     state.currentChampionId ?? champions.find((c) => c.id === 901)?.id ?? champions[0]?.id ?? 901,
@@ -187,6 +191,55 @@ export function SimulatorModal({
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="site-card">
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
+              模拟海克斯弹窗切栏（测试自动识别效果）
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                className={`mini-btn ${state.activeRarity === 'prismatic' ? 'active' : ''}`}
+                onClick={() => void onSetRarity('prismatic', 'simulator')}
+              >
+                棱彩 (Alt+1)
+              </button>
+              <button
+                type="button"
+                className={`mini-btn ${state.activeRarity === 'gold' ? 'active' : ''}`}
+                onClick={() => void onSetRarity('gold', 'simulator')}
+              >
+                金色 (Alt+2)
+              </button>
+              <button
+                type="button"
+                className={`mini-btn ${state.activeRarity === 'silver' ? 'active' : ''}`}
+                onClick={() => void onSetRarity('silver', 'simulator')}
+              >
+                银色 (Alt+3)
+              </button>
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => void onSetRarity(null, 'simulator')}
+              >
+                清除 (Alt+0)
+              </button>
+            </div>
+            <div className="diag-item" style={{ padding: '8px 10px' }}>
+              <span style={{ fontSize: 12 }}>电脑画面自动识别银/金/彩</span>
+              <button
+                type="button"
+                className={`mini-btn ${state.rarityAutoDetectEnabled ? 'active' : ''}`}
+                onClick={() => void onSetAutoDetect(!state.rarityAutoDetectEnabled)}
+              >
+                {state.rarityAutoDetectEnabled ? '已开启' : '已关闭'}
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.5 }}>
+              注：画面自动识别仅在电脑桌面客户端对局时生效，建议将游戏显示设为「无边框模式」；快捷键 Alt+1/2/3 随时可用。
+            </div>
           </div>
         </div>
       </div>
