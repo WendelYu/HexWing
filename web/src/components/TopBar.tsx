@@ -1,7 +1,6 @@
 import {
   Download,
   FlaskConical,
-  Maximize2,
   MonitorSmartphone,
   QrCode,
   RotateCw,
@@ -12,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ChampionInfo, LiveState, UpdateState } from '../../../shared/types';
 
-export type LayoutMode = 'auto' | 'landscape' | 'portrait';
+export type LayoutMode = 'auto' | 'portrait' | 'landscape';
 
 interface TopBarProps {
   champion: ChampionInfo | null;
@@ -24,9 +23,7 @@ interface TopBarProps {
   wakeLockSupported: boolean;
   layoutMode: LayoutMode;
   isLandscape: boolean;
-  canImmersive: boolean;
   onCycleLayoutMode: () => void;
-  onToggleImmersive: () => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
   onOpenSimulator: () => void;
@@ -45,9 +42,7 @@ export function TopBar({
   wakeLockSupported,
   layoutMode,
   isLandscape,
-  canImmersive,
   onCycleLayoutMode,
-  onToggleImmersive,
   onToggleWakeLock,
   onOpenSearch,
   onOpenSimulator,
@@ -80,12 +75,12 @@ export function TopBar({
     update.status === 'downloading' ||
     update.status === 'downloaded';
 
-  const layoutTitle =
+  const layoutLabel =
     layoutMode === 'auto'
-      ? `排版：自动(${isLandscape ? '横屏' : '竖屏'})，点击切换为横屏`
-      : layoutMode === 'landscape'
-        ? '排版：强制横屏（点击切换为竖屏）'
-        : '排版：强制竖屏（点击切换为自动）';
+      ? `自适应(${isLandscape ? '横' : '竖'})`
+      : layoutMode === 'portrait'
+        ? '模拟竖屏'
+        : '模拟横屏';
 
   return (
     <header className="topbar">
@@ -116,29 +111,20 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
-        {canImmersive && (
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onToggleImmersive}
-            title="沉浸全屏查看内嵌网页"
-          >
-            <Maximize2 size={16} />
-          </button>
-        )}
         <button
           type="button"
-          className={`icon-btn ${layoutMode !== 'auto' ? 'active' : ''}`}
+          className={`layout-mode-btn ${layoutMode !== 'auto' ? 'active' : ''}`}
           onClick={onCycleLayoutMode}
-          title={layoutTitle}
+          title="切换：自适应 / 模拟手机竖屏 (390×844) / 模拟手机横屏 (844×390)"
         >
           {layoutMode === 'landscape' ? (
-            <MonitorSmartphone size={16} />
+            <MonitorSmartphone size={15} />
           ) : layoutMode === 'portrait' ? (
-            <Smartphone size={16} />
+            <Smartphone size={15} />
           ) : (
-            <RotateCw size={16} />
+            <RotateCw size={15} />
           )}
+          <span className="layout-mode-text">{layoutLabel}</span>
         </button>
         {wakeLockSupported && (
           <button

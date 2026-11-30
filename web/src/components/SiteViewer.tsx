@@ -1,26 +1,16 @@
-import {
-  ExternalLink,
-  FlaskConical,
-  Maximize2,
-  Minimize2,
-  RefreshCw,
-  RotateCw,
-  Search,
-  Settings2,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { ExternalLink, FlaskConical, Search, Settings2, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   AugmentRarity,
+  CanvasLayouts,
   ChampionInfo,
-  HeroHexDetail,
+  HeroModulesPayload,
   LiveState,
   RaritySource,
   SiteConfig,
 } from '../../../shared/types';
 import { buildSiteUrl } from '../../../shared/urlBuilder';
-import { NativeHexView } from './NativeHexView';
+import { CustomCanvasView } from './CustomCanvasView';
 
 interface SiteViewerProps {
   champion: ChampionInfo | null;
@@ -28,17 +18,17 @@ interface SiteViewerProps {
   allEnabledSites: SiteConfig[];
   resolvedUrl: string | null;
   state: LiveState;
-  heroHexDetail: HeroHexDetail | null | undefined;
+  heroModules: HeroModulesPayload | undefined;
+  layouts: CanvasLayouts;
   isLandscape: boolean;
-  immersiveActive: boolean;
   benchChampions: ChampionInfo[];
-  championMap: Map<number, ChampionInfo>;
+  iframeReloadNonce: number;
   onSelectSite: (id: string) => void;
   onSelectPreview: (id: number | null) => void;
-  onRequestHeroDetail: (championId: number) => void;
+  onRequestHeroModules: (championId: number) => void;
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
-  onToggleImmersive: () => void;
-  onCycleLayoutMode: () => void;
+  onSaveLayouts: (next: CanvasLayouts) => Promise<void>;
+  onResetLayouts: () => Promise<void>;
   onStartRandomSim: () => void;
   onOpenSearch: () => void;
   onOpenSites: () => void;
@@ -56,23 +46,22 @@ export function SiteViewer({
   allEnabledSites,
   resolvedUrl,
   state,
-  heroHexDetail,
+  heroModules,
+  layouts,
   isLandscape,
-  immersiveActive,
   benchChampions,
+  iframeReloadNonce,
   onSelectSite,
   onSelectPreview,
-  onRequestHeroDetail,
+  onRequestHeroModules,
   onSetRarity,
-  onToggleImmersive,
-  onCycleLayoutMode,
+  onSaveLayouts,
+  onResetLayouts,
   onStartRandomSim,
   onOpenSearch,
   onOpenSites,
 }: SiteViewerProps) {
-  const [reloadNonce, setReloadNonce] = useState(0);
   const [loadingFrame, setLoadingFrame] = useState(false);
-  const [dockOpen, setDockOpen] = useState(false);
 
   useEffect(() => {
     if (site?.mode === 'iframe' && resolvedUrl) {
@@ -80,13 +69,7 @@ export function SiteViewer({
     } else {
       setLoadingFrame(false);
     }
-  }, [resolvedUrl, site?.mode, reloadNonce]);
-
-  useEffect(() => {
-    if (!immersiveActive) {
-      setDockOpen(false);
-    }
-  }, [immersiveActive]);
+  }, [resolvedUrl, site?.mode, iframeReloadNonce]);
 
   const nativeSite = allEnabledSites.find((s) => s.mode === 'native');
 
@@ -135,7 +118,7 @@ export function SiteViewer({
           </div>
 
           <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
-            游戏内快捷键：Alt+1 棱彩 · Alt+2 金色 · Alt+3 银色。建议游戏设为「无边框模式」以开启画面颜色自动识别。
+            游戏内快捷键：Alt+1 棱彩 · Alt+2 金色 · Alt+3 银色。顶部可切换「模拟竖屏 / 模拟横屏」提前自定义手机排版。
           </p>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -169,14 +152,18 @@ export function SiteViewer({
 
   if (site.mode === 'native') {
     return (
-      <NativeHexView
+      <CustomCanvasView
         champion={champion}
-        detail={heroHexDetail}
-        activeRarity={state.activeRarity}
-        raritySource={state.raritySource}
+        modules={heroModules}
+        state={state}
+        benchChampions={benchChampions}
+        layouts={layouts}
         isLandscape={isLandscape}
-        onRequestDetail={onRequestHeroDetail}
-        onClearRarity={() => onSetRarity(null, 'manual')}
+        onRequestModules={onRequestHeroModules}
+        onSelectPreview={onSelectPreview}
+        onSetRarity={(rarity, source) => onSetRarity(rarity, source)}
+        onSaveLayouts={onSaveLayouts}
+        onResetLayouts={onResetLayouts}
       />
     );
   }
@@ -187,149 +174,31 @@ export function SiteViewer({
 
   if (site.mode === 'iframe') {
     return (
-      <div className={`iframe-wrap ${immersiveActive ? 'immersive' : ''}`}>
+      <div className="iframe-wrap">
         {loadingFrame && <div className="iframe-progress-bar" />}
 
         {state.activeRarity && nativeSite && (
           <button
             type="button"
-            className={`iframe-rarity-toast ${state.activeRarity} ${immersiveActive ? 'floating' : ''}`}
+            className={`iframe-rarity-toast ${state.activeRarity}`}
             onClick={() => onSelectSite(nativeSite.id)}
           >
             <Sparkles size={13} />
             <span>
-              已识别【{RARITY_CN[state.activeRarity]}】海克斯 · 点此秒切极速分栏只看
+              已识别【{RARITY_CN[state.activeRarity]}】海克斯 · 点此秒切自由拼装画布只看
               {RARITY_CN[state.activeRarity]}
             </span>
           </button>
         )}
 
         <iframe
-          key={`${site.id}:${resolvedUrl}:${reloadNonce}`}
+          key={`${site.id}:${resolvedUrl}:${iframeReloadNonce}`}
           className="site-iframe"
           src={resolvedUrl}
           title={`${site.name} - ${champion.zhName}`}
           onLoad={() => setLoadingFrame(false)}
           referrerPolicy="no-referrer-when-downgrade"
         />
-
-        {immersiveActive && (
-          <div className="floating-dock-anchor">
-            {dockOpen && (
-              <div className="floating-dock-popover">
-                <div className="floating-dock-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <img className="floating-dock-avatar" src={champion.iconUrl} alt={champion.zhName} />
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
-                        {champion.zhName}
-                      </div>
-                      <div style={{ fontSize: 11, color: '#94a3b8' }}>{site.name}</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setDockOpen(false)}
-                    title="收起"
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-
-                <div className="floating-dock-section">
-                  <div className="floating-dock-label">切换数据源</div>
-                  <div className="floating-dock-chips">
-                    {allEnabledSites.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className={`mini-btn ${s.id === site.id ? 'active' : ''}`}
-                        onClick={() => {
-                          onSelectSite(s.id);
-                          setDockOpen(false);
-                        }}
-                      >
-                        {s.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {benchChampions.length > 0 && (
-                  <div className="floating-dock-section">
-                    <div className="floating-dock-label">备选池快速预览</div>
-                    <div className="floating-dock-chips">
-                      {benchChampions.map((bc) => (
-                        <button
-                          key={bc.id}
-                          type="button"
-                          className={`mini-btn ${bc.id === champion.id ? 'active' : ''}`}
-                          onClick={() => {
-                            onSelectPreview(bc.id === state.currentChampionId ? null : bc.id);
-                            setDockOpen(false);
-                          }}
-                        >
-                          {bc.zhName}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="floating-dock-actions">
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => {
-                      setReloadNonce((n) => n + 1);
-                      setDockOpen(false);
-                    }}
-                  >
-                    <RefreshCw size={12} />
-                    刷新页面
-                  </button>
-                  <button type="button" className="mini-btn" onClick={onCycleLayoutMode}>
-                    <RotateCw size={12} />
-                    横/竖屏
-                  </button>
-                  <a
-                    className="mini-btn"
-                    href={resolvedUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <ExternalLink size={12} />
-                    新窗口
-                  </a>
-                  <button
-                    type="button"
-                    className="mini-btn active"
-                    onClick={() => {
-                      setDockOpen(false);
-                      onToggleImmersive();
-                    }}
-                  >
-                    <Minimize2 size={12} />
-                    退出全屏
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="floating-dock-pill"
-              onClick={() => setDockOpen((v) => !v)}
-              title="沉浸快捷菜单"
-            >
-              <img src={champion.iconUrl} alt={champion.zhName} />
-              <span>{site.name.split(' ')[0]}</span>
-              <Maximize2 size={13} />
-            </button>
-          </div>
-        )}
       </div>
     );
   }

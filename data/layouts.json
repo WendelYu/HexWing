@@ -1,0 +1,62 @@
+{
+  "portrait": [
+    {
+      "id": "p-hero",
+      "type": "hero-banner",
+      "colSpan": 12,
+      "heightPx": 112,
+      "scale": 1
+    },
+    {
+      "id": "p-aramhex-aug",
+      "type": "aramhex-augments",
+      "colSpan": 12,
+      "heightPx": 380,
+      "scale": 1
+    },
+    {
+      "id": "p-cchappy-build",
+      "type": "cchappy-build",
+      "colSpan": 12,
+      "heightPx": 230,
+      "scale": 1
+    },
+    {
+      "id": "p-cchappy-traps",
+      "type": "cchappy-traps",
+      "colSpan": 12,
+      "heightPx": 180,
+      "scale": 1
+    }
+  ],
+  "landscape": [
+    {
+      "id": "l-aramhex-aug",
+      "type": "aramhex-augments",
+      "colSpan": 7,
+      "heightPx": 310,
+      "scale": 0.95
+    },
+    {
+      "id": "l-cchappy-build",
+      "type": "cchappy-build",
+      "colSpan": 5,
+      "heightPx": 170,
+      "scale": 0.9
+    },
+    {
+      "id": "l-cchappy-prism",
+      "type": "cchappy-augments-prismatic",
+      "colSpan": 5,
+      "heightPx": 170,
+      "scale": 0.9
+    },
+    {
+      "id": "l-cchappy-traps",
+      "type": "cchappy-traps",
+      "colSpan": 7,
+      "heightPx": 150,
+      "scale": 0.9
+    }
+  ]
+}

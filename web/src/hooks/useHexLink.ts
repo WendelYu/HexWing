@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AugmentRarity,
+  CanvasLayouts,
   ChampionInfo,
   ChampionsPayload,
   HeroHexDetail,
+  HeroModulesPayload,
   LiveState,
   NetworkInfo,
   RaritySource,
@@ -11,6 +13,27 @@ import type {
   UpdateState,
   WsServerMessage,
 } from '../../../shared/types';
+
+const DEFAULT_LAYOUTS: CanvasLayouts = {
+  portrait: [
+    { id: 'p-hero', type: 'hero-banner', colSpan: 12, heightPx: 112, scale: 1 },
+    { id: 'p-aramhex-aug', type: 'aramhex-augments', colSpan: 12, heightPx: 380, scale: 1 },
+    { id: 'p-cchappy-build', type: 'cchappy-build', colSpan: 12, heightPx: 230, scale: 1 },
+    { id: 'p-cchappy-traps', type: 'cchappy-traps', colSpan: 12, heightPx: 180, scale: 1 },
+  ],
+  landscape: [
+    { id: 'l-aramhex-aug', type: 'aramhex-augments', colSpan: 7, heightPx: 310, scale: 0.95 },
+    { id: 'l-cchappy-build', type: 'cchappy-build', colSpan: 5, heightPx: 170, scale: 0.9 },
+    {
+      id: 'l-cchappy-prism',
+      type: 'cchappy-augments-prismatic',
+      colSpan: 5,
+      heightPx: 170,
+      scale: 0.9,
+    },
+    { id: 'l-cchappy-traps', type: 'cchappy-traps', colSpan: 7, heightPx: 150, scale: 0.9 },
+  ],
+};
 
 const INITIAL_STATE: LiveState = {
   phase: 'Idle',
@@ -50,6 +73,8 @@ export function useHexLink() {
   const [update, setUpdate] = useState<UpdateState>(INITIAL_UPDATE);
   const [wsConnected, setWsConnected] = useState(false);
   const [hexDetails, setHexDetails] = useState<Record<number, HeroHexDetail | null>>({});
+  const [heroModules, setHeroModules] = useState<Record<number, HeroModulesPayload>>({});
+  const [layouts, setLayouts] = useState<CanvasLayouts>(DEFAULT_LAYOUTS);
   const [selectedSiteId, setSelectedSiteId] = useState<string>(() => {
     try {
       return localStorage.getItem(SELECTED_SITE_KEY) || '';
@@ -64,12 +89,13 @@ export function useHexLink() {
 
   const fetchInitialData = useCallback(async () => {
     try {
-      const [stateRes, champsRes, sitesRes, netRes, updateRes] = await Promise.all([
+      const [stateRes, champsRes, sitesRes, netRes, updateRes, layoutsRes] = await Promise.all([
         fetch('/api/state'),
         fetch('/api/champions'),
         fetch('/api/sites'),
         fetch('/api/network'),
         fetch('/api/update'),
+        fetch('/api/layouts'),
       ]);
 
       if (stateRes.ok) {
@@ -92,6 +118,10 @@ export function useHexLink() {
       if (updateRes.ok) {
         const data = (await updateRes.json()) as { update?: UpdateState };
         if (data.update) setUpdate(data.update);
+      }
+      if (layoutsRes.ok) {
+        const data = (await layoutsRes.json()) as { layouts?: CanvasLayouts };
+        if (data.layouts) setLayouts(data.layouts);
       }
     } catch {
       // Transient network hiccup on reconnect.
@@ -118,6 +148,8 @@ export function useHexLink() {
           setState(msg.state);
         } else if (msg.type === 'sites') {
           setSites(msg.sites);
+        } else if (msg.type === 'layouts') {
+          setLayouts(msg.layouts);
         } else if (msg.type === 'update') {
           setUpdate(msg.update);
         } else if (msg.type === 'champions_updated') {
@@ -129,6 +161,7 @@ export function useHexLink() {
               setHasWinRates(data.hasWinRates);
               setWinRatePatch(data.winRatePatch);
               setHexDetails({});
+              setHeroModules({});
             })
             .catch(() => undefined);
         }
@@ -323,6 +356,41 @@ export function useHexLink() {
     [hexDetails],
   );
 
+  const fetchHeroModules = useCallback(
+    async (championId: number, force = false): Promise<HeroModulesPayload | null> => {
+      if (!force && championId in heroModules) {
+        return heroModules[championId];
+      }
+      const res = await fetch(`/api/heroes/${championId}/modules`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as HeroModulesPayload;
+      setHeroModules((prev) => ({ ...prev, [championId]: data }));
+      return data;
+    },
+    [heroModules],
+  );
+
+  const saveLayouts = useCallback(async (nextLayouts: CanvasLayouts) => {
+    setLayouts(nextLayouts);
+    const res = await fetch('/api/layouts', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layouts: nextLayouts }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { layouts?: CanvasLayouts };
+      if (data.layouts) setLayouts(data.layouts);
+    }
+  }, []);
+
+  const resetLayouts = useCallback(async () => {
+    const res = await fetch('/api/layouts/reset', { method: 'POST' });
+    if (res.ok) {
+      const data = (await res.json()) as { layouts?: CanvasLayouts };
+      if (data.layouts) setLayouts(data.layouts);
+    }
+  }, []);
+
   return {
     state,
     sites,
@@ -337,6 +405,8 @@ export function useHexLink() {
     update,
     wsConnected,
     hexDetails,
+    heroModules,
+    layouts,
     selectSite,
     saveSites,
     addSite,
@@ -352,5 +422,8 @@ export function useHexLink() {
     setRarity,
     setAutoDetect,
     fetchHeroHexDetail,
+    fetchHeroModules,
+    saveLayouts,
+    resetLayouts,
   };
 }

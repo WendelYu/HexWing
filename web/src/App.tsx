@@ -1,3 +1,4 @@
+import { RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
@@ -13,25 +14,13 @@ import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
 type ModalType = 'search' | 'simulator' | 'sites' | 'update' | 'qr' | null;
-type ImmersivePref = 'auto' | 'on' | 'off';
 
 const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
-const IMMERSIVE_PREF_KEY = 'hexwing.immersiveIframe';
 
 function readInitialLayoutMode(): LayoutMode {
   try {
     const v = localStorage.getItem(LAYOUT_MODE_KEY);
     if (v === 'landscape' || v === 'portrait' || v === 'auto') return v;
-  } catch {
-    // Ignore storage errors.
-  }
-  return 'auto';
-}
-
-function readInitialImmersivePref(): ImmersivePref {
-  try {
-    const v = localStorage.getItem(IMMERSIVE_PREF_KEY);
-    if (v === 'on' || v === 'off' || v === 'auto') return v;
   } catch {
     // Ignore storage errors.
   }
@@ -51,7 +40,8 @@ export function App() {
     network,
     update,
     wsConnected,
-    hexDetails,
+    heroModules,
+    layouts,
     selectSite,
     saveSites,
     addSite,
@@ -66,41 +56,55 @@ export function App() {
     installUpdate,
     setRarity,
     setAutoDetect,
-    fetchHeroHexDetail,
+    fetchHeroModules,
+    saveLayouts,
+    resetLayouts,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
-  const [immersivePref, setImmersivePref] = useState<ImmersivePref>(readInitialImmersivePref);
-  const [autoLandscape, setAutoLandscape] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.matchMedia('(orientation: landscape) and (min-width: 560px)').matches;
+  const [viewport, setViewport] = useState<{ width: number; height: number }>(() => {
+    if (typeof window === 'undefined') return { width: 390, height: 844 };
+    return { width: window.innerWidth, height: window.innerHeight };
   });
 
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mql = window.matchMedia('(orientation: landscape) and (min-width: 560px)');
-    const onChange = () => setAutoLandscape(mql.matches);
-    onChange();
-    mql.addEventListener('change', onChange);
-    window.addEventListener('resize', onChange);
+    const onResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     return () => {
-      mql.removeEventListener('change', onChange);
-      window.removeEventListener('resize', onChange);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
     };
   }, []);
 
+  const autoLandscape = viewport.width >= 560 && viewport.width > viewport.height;
   const isLandscape =
     layoutMode === 'landscape' ? true : layoutMode === 'portrait' ? false : autoLandscape;
 
+  // Show centered phone frame when simulating portrait/landscape on a wide desktop screen.
+  const showDeviceSimFrame = layoutMode !== 'auto' && viewport.width >= 600;
+  const simDeviceWidth = layoutMode === 'landscape' ? 844 : 390;
+  const simDeviceHeight = layoutMode === 'landscape' ? 390 : 760;
+  const availWidth = Math.max(320, viewport.width - 32);
+  const availHeight = Math.max(320, viewport.height - 150);
+  const simFrameScale = showDeviceSimFrame
+    ? Math.min(1, availWidth / simDeviceWidth, availHeight / (simDeviceHeight + 30))
+    : 1;
+
   const cycleLayoutMode = () => {
     const next: LayoutMode =
-      layoutMode === 'auto' ? 'landscape' : layoutMode === 'landscape' ? 'portrait' : 'auto';
+      layoutMode === 'auto' ? 'portrait' : layoutMode === 'portrait' ? 'landscape' : 'auto';
     setLayoutMode(next);
     try {
       localStorage.setItem(LAYOUT_MODE_KEY, next);
@@ -125,20 +129,6 @@ export function App() {
     if (!effectiveChampion || !activeSite) return null;
     return buildSiteUrl(activeSite, effectiveChampion);
   }, [activeSite, effectiveChampion]);
-
-  const canImmersive = activeSite?.mode === 'iframe' && Boolean(effectiveChampion);
-  const immersiveActive =
-    canImmersive && (immersivePref === 'on' || (immersivePref === 'auto' && isLandscape));
-
-  const toggleImmersive = () => {
-    const next: ImmersivePref = immersiveActive ? 'off' : 'on';
-    setImmersivePref(next);
-    try {
-      localStorage.setItem(IMMERSIVE_PREF_KEY, next);
-    } catch {
-      // Ignore storage errors.
-    }
-  };
 
   const benchChampions = useMemo(() => {
     const ids: number[] = [];
@@ -195,34 +185,57 @@ export function App() {
   };
 
   const showUpdateBanner =
-    !immersiveActive &&
     !dismissedUpdateBanner &&
     (update.status === 'available' || update.status === 'downloaded');
 
+  const viewerNode = (
+    <SiteViewer
+      champion={effectiveChampion}
+      site={activeSite}
+      allEnabledSites={enabledSites}
+      resolvedUrl={resolvedUrl}
+      state={state}
+      heroModules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
+      layouts={layouts}
+      isLandscape={isLandscape}
+      benchChampions={benchChampions}
+      iframeReloadNonce={iframeReloadNonce}
+      onSelectSite={selectSite}
+      onSelectPreview={setPreviewChampionId}
+      onRequestHeroModules={(id) => {
+        void fetchHeroModules(id);
+      }}
+      onSetRarity={(rarity, source) => {
+        void setRarity(rarity, source);
+      }}
+      onSaveLayouts={saveLayouts}
+      onResetLayouts={resetLayouts}
+      onStartRandomSim={() => void triggerRandomSimulation()}
+      onOpenSearch={() => setModal('search')}
+      onOpenSites={() => setModal('sites')}
+    />
+  );
+
   return (
     <div className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'}`}>
-      {!immersiveActive && (
-        <TopBar
-          champion={effectiveChampion}
-          isPreviewing={isPreviewing}
-          state={state}
-          update={update}
-          wsConnected={wsConnected}
-          wakeLockActive={wakeLockActive}
-          wakeLockSupported={wakeLockSupported}
-          layoutMode={layoutMode}
-          isLandscape={isLandscape}
-          canImmersive={canImmersive}
-          onCycleLayoutMode={cycleLayoutMode}
-          onToggleImmersive={toggleImmersive}
-          onToggleWakeLock={() => void toggleWakeLock()}
-          onOpenSearch={() => setModal('search')}
-          onOpenSimulator={() => setModal('simulator')}
-          onOpenSites={() => setModal('sites')}
-          onOpenUpdate={() => setModal('update')}
-          onOpenQr={() => setModal('qr')}
-        />
-      )}
+      <TopBar
+        champion={effectiveChampion}
+        isPreviewing={isPreviewing}
+        state={state}
+        update={update}
+        wsConnected={wsConnected}
+        wakeLockActive={wakeLockActive}
+        wakeLockSupported={wakeLockSupported}
+        layoutMode={layoutMode}
+        isLandscape={isLandscape}
+        onCycleLayoutMode={cycleLayoutMode}
+        onToggleWakeLock={() => void toggleWakeLock()}
+        onOpenSearch={() => setModal('search')}
+        onOpenSimulator={() => setModal('simulator')}
+        onOpenSites={() => setModal('sites')}
+        onOpenUpdate={() => setModal('update')}
+        onOpenQr={() => setModal('qr')}
+      />
 
       {showUpdateBanner && (
         <div className="update-banner">
@@ -246,51 +259,74 @@ export function App() {
         </div>
       )}
 
-      {!immersiveActive && (
-        <>
-          <SiteTabs
-            sites={enabledSites}
-            activeSite={activeSite}
-            resolvedUrl={resolvedUrl}
-            onSelectSite={selectSite}
-          />
+      <SiteTabs
+        sites={enabledSites}
+        activeSite={activeSite}
+        resolvedUrl={resolvedUrl}
+        onSelectSite={selectSite}
+        onReloadIframe={() => setIframeReloadNonce((n) => n + 1)}
+      />
 
-          <BenchStrip
-            currentChampionId={state.currentChampionId}
-            benchChampionIds={state.benchChampionIds}
-            previewChampionId={previewChampionId}
-            championMap={championMap}
-            onSelectPreview={setPreviewChampionId}
-          />
-        </>
-      )}
+      <BenchStrip
+        currentChampionId={state.currentChampionId}
+        benchChampionIds={state.benchChampionIds}
+        previewChampionId={previewChampionId}
+        championMap={championMap}
+        onSelectPreview={setPreviewChampionId}
+      />
 
       <main className="viewer-area">
-        <SiteViewer
-          champion={effectiveChampion}
-          site={activeSite}
-          allEnabledSites={enabledSites}
-          resolvedUrl={resolvedUrl}
-          state={state}
-          heroHexDetail={effectiveChampion ? hexDetails[effectiveChampion.id] : undefined}
-          isLandscape={isLandscape}
-          immersiveActive={immersiveActive}
-          benchChampions={benchChampions}
-          championMap={championMap}
-          onSelectSite={selectSite}
-          onSelectPreview={setPreviewChampionId}
-          onRequestHeroDetail={(id) => {
-            void fetchHeroHexDetail(id);
-          }}
-          onSetRarity={(rarity, source) => {
-            void setRarity(rarity, source);
-          }}
-          onToggleImmersive={toggleImmersive}
-          onCycleLayoutMode={cycleLayoutMode}
-          onStartRandomSim={() => void triggerRandomSimulation()}
-          onOpenSearch={() => setModal('search')}
-          onOpenSites={() => setModal('sites')}
-        />
+        {showDeviceSimFrame ? (
+          <div className="sim-stage">
+            <div
+              className="sim-device-shell"
+              style={{
+                width: `${simDeviceWidth}px`,
+                height: `${simDeviceHeight + 32}px`,
+                transform: simFrameScale < 1 ? `scale(${simFrameScale})` : undefined,
+              }}
+            >
+              <div className="sim-device-bezel">
+                <span>
+                  {layoutMode === 'landscape'
+                    ? `手机横屏模拟 (${simDeviceWidth}×${simDeviceHeight})`
+                    : `手机竖屏模拟 (${simDeviceWidth}×${simDeviceHeight})`}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="mini-btn active"
+                    onClick={() => {
+                      const next: LayoutMode = layoutMode === 'landscape' ? 'portrait' : 'landscape';
+                      setLayoutMode(next);
+                      try {
+                        localStorage.setItem(LAYOUT_MODE_KEY, next);
+                      } catch {}
+                    }}
+                  >
+                    <RotateCw size={11} />
+                    切换{layoutMode === 'landscape' ? '竖屏' : '横屏'}
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => {
+                      setLayoutMode('auto');
+                      try {
+                        localStorage.setItem(LAYOUT_MODE_KEY, 'auto');
+                      } catch {}
+                    }}
+                  >
+                    退出模拟
+                  </button>
+                </div>
+              </div>
+              <div className="sim-device-viewport">{viewerNode}</div>
+            </div>
+          </div>
+        ) : (
+          viewerNode
+        )}
       </main>
 
       {modal === 'search' && (

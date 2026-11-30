@@ -12,7 +12,9 @@ import type {
   WsServerMessage,
 } from '../shared/types.js';
 import { ChampionRegistry } from './champions.js';
+import { CCHappyStore } from './cchappy.js';
 import { HexDataStore } from './hexData.js';
+import { LayoutStore } from './layouts.js';
 import { LiveClientWatcher } from './lol/liveClient.js';
 import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
@@ -103,11 +105,13 @@ export async function startHexWingServer(
 
   const registry = new ChampionRegistry({ dataDir: options.dataDir });
   const hexDataStore = new HexDataStore(options.dataDir);
+  const cchappyStore = new CCHappyStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
+  const layoutStore = new LayoutStore(options.dataDir);
   const stateManager = new LiveStateManager(Boolean(options.rarityAutoDetectEnabled));
   const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
 
-  await Promise.all([registry.init(), hexDataStore.init(), siteStore.init()]);
+  await Promise.all([registry.init(), hexDataStore.init(), siteStore.init(), layoutStore.init()]);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -136,6 +140,7 @@ export async function startHexWingServer(
   wss.on('connection', (socket) => {
     socket.send(JSON.stringify({ type: 'state', state: stateManager.getState() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'sites', sites: siteStore.getAll() } satisfies WsServerMessage));
+    socket.send(JSON.stringify({ type: 'layouts', layouts: layoutStore.getAll() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'update', update: updater.getState() } satisfies WsServerMessage));
 
     socket.on('message', (raw) => {
@@ -179,6 +184,44 @@ export async function startHexWingServer(
     }
     const detail = hexDataStore.getHeroDetail(champ, registry.getVersion());
     res.json({ detail, patch: hexDataStore.getPatch() });
+  });
+
+  app.get('/api/heroes/:id/modules', async (req, res) => {
+    const id = Number(req.params.id);
+    const champ = Number.isFinite(id) ? registry.getById(id) : undefined;
+    if (!champ) {
+      res.status(404).json({ error: 'Champion not found' });
+      return;
+    }
+    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    const cchappy = await cchappyStore.getHeroData(champ);
+    res.json({
+      championId: champ.id,
+      aramhex,
+      cchappy,
+    });
+  });
+
+  app.get('/api/layouts', (_req, res) => {
+    res.json({ layouts: layoutStore.getAll() });
+  });
+
+  app.put('/api/layouts', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { layouts?: unknown };
+      const layouts = await layoutStore.save((body.layouts ?? body) as Record<string, unknown>);
+      broadcast({ type: 'layouts', layouts });
+      res.json({ layouts });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/layouts/reset', async (_req, res) => {
+    const layouts = await layoutStore.reset();
+    broadcast({ type: 'layouts', layouts });
+    res.json({ layouts });
   });
 
   app.post('/api/winrates/refresh', async (_req, res) => {

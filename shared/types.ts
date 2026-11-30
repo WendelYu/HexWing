@@ -147,9 +147,92 @@ export interface UpdateState {
   checkedAt?: number;
 }
 
+export interface CCHappyItem {
+  id: number;
+  name: string;
+  iconUrl: string;
+  price?: number;
+  description?: string;
+}
+
+export interface CCHappySpell {
+  id: number;
+  key: string;
+  name: string;
+  iconUrl: string;
+}
+
+export interface CCHappyAugment {
+  id: number;
+  name: string;
+  iconUrl: string;
+  rarity: AugmentRarity;
+  description?: string;
+  gameplay?: string;
+  hasGameplay?: boolean;
+  isMustPick?: boolean;
+}
+
+export interface CCHappyGuide {
+  id: string;
+  name: string;
+  primarySkill?: string;
+  secondarySkill?: string;
+  startingItems: CCHappyItem[];
+  summonerSpells: CCHappySpell[];
+  coreItems: CCHappyItem[];
+  optionalItems: CCHappyItem[];
+  prismaticAugments: CCHappyAugment[];
+  goldAugments: CCHappyAugment[];
+  silverAugments: CCHappyAugment[];
+  trapAugments: CCHappyAugment[];
+}
+
+export interface CCHappyHeroData {
+  championId: string;
+  slug: string;
+  rank?: number;
+  winRate?: number;
+  tier?: string;
+  statsUpdateTime?: string;
+  guides: CCHappyGuide[];
+}
+
+export interface HeroModulesPayload {
+  championId: number;
+  aramhex: HeroHexDetail | null;
+  cchappy: CCHappyHeroData | null;
+}
+
+export type CanvasWidgetType =
+  | 'hero-banner'
+  | 'aramhex-augments'
+  | 'aramhex-core-builds'
+  | 'aramhex-top-items'
+  | 'cchappy-build'
+  | 'cchappy-augments-prismatic'
+  | 'cchappy-augments-gold'
+  | 'cchappy-augments-silver'
+  | 'cchappy-traps'
+  | 'bench-quick';
+
+export interface CanvasWidgetConfig {
+  id: string;
+  type: CanvasWidgetType;
+  colSpan: number;
+  heightPx: number;
+  scale: number;
+}
+
+export interface CanvasLayouts {
+  portrait: CanvasWidgetConfig[];
+  landscape: CanvasWidgetConfig[];
+}
+
 export type WsServerMessage =
   | { type: 'state'; state: LiveState }
   | { type: 'sites'; sites: SiteConfig[] }
+  | { type: 'layouts'; layouts: CanvasLayouts }
   | { type: 'champions_updated'; version: string; count: number; hasWinRates: boolean }
   | { type: 'update'; update: UpdateState }
   | { type: 'pong'; ts: number };

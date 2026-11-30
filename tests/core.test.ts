@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { ChampionInfo, SiteConfig } from '../shared/types.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
+import { decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
 import { computeAugmentTier } from '../server/hexData.js';
+import { LayoutStore } from '../server/layouts.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
@@ -258,4 +263,55 @@ test('computeAugmentTier maps win-rate deltas to S+/S/A/B/C tiers', () => {
   assert.equal(computeAugmentTier(-0.015), 'B');
   assert.equal(computeAugmentTier(-0.025), 'B');
   assert.equal(computeAugmentTier(-0.03), 'C');
+});
+
+test('decodeNuxtPayload resolves flat-index objects, ShallowReactive wrappers, and missing indices', () => {
+  const raw = [
+    { data: 1, missing: -1 },
+    ['ShallowReactive', 2],
+    { hero: 3 },
+    { name: 4, guides: 5 },
+    'Smolder',
+    [6],
+    { title: 7 },
+    '常规出装',
+  ];
+  const decoded = decodeNuxtPayload(raw) as {
+    missing: unknown;
+    data: { hero: { name: string; guides: Array<{ title: string }> } };
+  };
+  assert.equal(decoded.missing, undefined);
+  assert.equal(decoded.data.hero.name, 'Smolder');
+  assert.equal(decoded.data.hero.guides[0].title, '常规出装');
+});
+
+test('LayoutStore clamps colSpan/heightPx/scale and persists portrait/landscape layouts', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-layout-test-'));
+  try {
+    const store = new LayoutStore(dir);
+    await store.init();
+    const initial = store.getAll();
+    assert.ok(initial.portrait.length > 0);
+    assert.ok(initial.landscape.length > 0);
+
+    const saved = await store.save({
+      portrait: [
+        { id: 'w1', type: 'hero-banner', colSpan: 99, heightPx: 40, scale: 3.5 },
+        { id: 'w2', type: 'cchappy-build', colSpan: 1, heightPx: 2000, scale: 0.2 },
+      ],
+    });
+    assert.equal(saved.portrait[0].colSpan, 12);
+    assert.equal(saved.portrait[0].heightPx, 110);
+    assert.equal(saved.portrait[0].scale, 1.4);
+    assert.equal(saved.portrait[1].colSpan, 3);
+    assert.equal(saved.portrait[1].heightPx, 800);
+    assert.equal(saved.portrait[1].scale, 0.7);
+
+    const reloaded = new LayoutStore(dir);
+    await reloaded.init();
+    assert.equal(reloaded.getAll().portrait.length, 2);
+    assert.equal(reloaded.getAll().portrait[0].id, 'w1');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
