@@ -148,6 +148,23 @@
     .hud-hint.auto-on {
       color: #5eead4;
     }
+    .hud-scan-btn {
+      margin-left: auto;
+      border: 1px solid rgba(10, 200, 185, 0.48);
+      background: rgba(10, 200, 185, 0.16);
+      color: #5eead4;
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .hud-scan-btn:hover {
+      background: rgba(10, 200, 185, 0.30);
+    }
     .choices-row {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -237,6 +254,11 @@
       });
 
       hud.addEventListener('click', function (e) {
+        var scanBtn = e.target && e.target.closest ? e.target.closest('[data-action="scan"]') : null;
+        if (scanBtn) {
+          fetch('/api/ocr/scan', { method: 'POST' }).catch(function () {});
+          return;
+        }
         var btn = e.target && e.target.closest ? e.target.closest('[data-step]') : null;
         if (!btn) return;
         var step = Number(btn.getAttribute('data-step')) === -1 ? -1 : 1;
@@ -345,14 +367,16 @@
         var spells = active ? active.spells : [];
         var items = active ? active.items : [];
 
+        var hk = state.hotkeys || { scanAugments: 'Alt+Q', cycleBuild: 'Alt+E', toggleOverlay: 'Alt+H' };
         var guideControl = '';
         if (options.length > 1) {
+          var cycleTip = hk.cycleBuild ? ('点击切换玩法 / 快捷键 ' + hk.cycleBuild) : '点击切换玩法';
           guideControl = '<div class="guide-switcher interactive-hit">'
-            + '<button type="button" class="sw-btn" data-step="-1" title="上一个玩法 (F3)">◀</button>'
-            + '<button type="button" class="guide-pill-btn" data-step="1" title="点击切换玩法 / 快捷键 F3">'
+            + '<button type="button" class="sw-btn" data-step="-1" title="上一个玩法">◀</button>'
+            + '<button type="button" class="guide-pill-btn" data-step="1" title="' + esc(cycleTip) + '">'
             + esc(guideName) + ' ' + (activeIdx + 1) + '/' + options.length
             + '</button>'
-            + '<button type="button" class="sw-btn" data-step="1" title="下一个玩法 (F3)">▶</button>'
+            + '<button type="button" class="sw-btn" data-step="1" title="下一个玩法">▶</button>'
             + '</div>';
         } else {
           guideControl = '<span class="guide-pill">' + esc(guideName) + '</span>';
@@ -377,10 +401,14 @@
         }
 
         var isAutoReady = Boolean(state.autoOcrEnabled && state.ocrStatus && state.ocrStatus.ready);
-        var hintText = state.ocrBusy
+        var scanHint = hk.scanAugments || '点击识图';
+        var buildHint = hk.cycleBuild ? (' · ' + hk.cycleBuild + '切流派') : '';
+        var btnText = state.ocrBusy
           ? '识别中...'
-          : (isAutoReady ? '自动识海克斯 · F3切流派' : 'F2识海克斯 · F3切流派');
-        html += '<span class="hud-hint' + (isAutoReady ? ' auto-on' : '') + '">' + hintText + '</span></div></div>';
+          : (isAutoReady ? '自动识图中 · 点此重识' : (scanHint + ' 识海克斯'));
+        html += '<button type="button" class="hud-scan-btn interactive-hit" data-action="scan" title="'
+          + esc((isAutoReady ? '对局自动识图已开启，点击可立即手动重识' : '立即识别当前海克斯三选一') + buildHint)
+          + '">' + esc(btnText) + '</button></div></div>';
 
         var choices = state.detectedChoices || [];
         if (choices.length > 0) {

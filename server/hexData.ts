@@ -227,6 +227,14 @@ export class HexDataStore {
     return this.patch;
   }
 
+  getAllAugmentMeta(): Array<{ id: string; name: string; rarity: AugmentRarity }> {
+    return Object.entries(this.augments).map(([id, meta]) => ({
+      id,
+      name: meta.name,
+      rarity: meta.rarity,
+    }));
+  }
+
   getHeroDetail(champion: ChampionInfo, ddragonVersion = '16.23.1'): HeroHexDetail | null {
     const heroId = String(champion.id);
     const heroMap = this.heroAugments[heroId];

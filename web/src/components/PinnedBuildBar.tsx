@@ -84,7 +84,7 @@ export function PinnedBuildBar({
                 type="button"
                 className="pinned-playstyle-btn in-group"
                 onClick={() => void onChangeGuide({ guideIndex: (activeGuideIdx + 1) % totalGuides })}
-                title="点击切换流派出装 (快捷键 F3 / Alt+E)"
+                title={`点击切换流派出装${state.hotkeys?.cycleBuild ? ` (快捷键 ${state.hotkeys.cycleBuild})` : ''}`}
               >
                 {guideLabel} ({activeGuideIdx + 1}/{totalGuides})
               </button>
@@ -149,7 +149,7 @@ export function PinnedBuildBar({
             className={`mini-btn active ${state.ocrBusy ? 'busy' : ''}`}
             disabled={state.ocrBusy}
             onClick={() => void onTriggerOcr()}
-            title="立即识别电脑屏幕当前海克斯三选一 (快捷键 F2 / Alt+Q)"
+            title={`立即识别电脑屏幕当前海克斯三选一${state.hotkeys?.scanAugments ? ` (快捷键 ${state.hotkeys.scanAugments})` : ''}`}
           >
             <ScanSearch size={12} />
             {state.ocrBusy ? '识别中...' : '识别三选一'}

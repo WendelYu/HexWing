@@ -6,6 +6,7 @@ import type {
   ChampionsPayload,
   HeroHexDetail,
   HeroModulesPayload,
+  HotkeyConfig,
   LiveState,
   NetworkInfo,
   RaritySource,
@@ -42,6 +43,7 @@ const INITIAL_STATE: LiveState = {
   liveClientConnected: false,
   simulationActive: false,
   currentChampionId: null,
+  playerLevel: null,
   benchChampionIds: [],
   allyChampionIds: [],
   enemyChampionIds: [],
@@ -53,6 +55,7 @@ const INITIAL_STATE: LiveState = {
   detectedAt: null,
   ocrBusy: false,
   ocrError: null,
+  lastOcrDebug: null,
   pickedAugmentIds: [],
   selectedGuideIndex: null,
   autoOcrEnabled: false,
@@ -63,6 +66,11 @@ const INITIAL_STATE: LiveState = {
     platform: 'unknown',
     availableLanguages: [],
     installCommand: 'Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"',
+  },
+  hotkeys: {
+    scanAugments: 'Alt+Q',
+    cycleBuild: 'Alt+E',
+    toggleOverlay: 'Alt+H',
   },
   overlayVisible: true,
   updatedAt: 0,
@@ -485,6 +493,32 @@ export function useHexLink() {
     return { started: Boolean(data.started), message: data.message || '' };
   }, []);
 
+  const saveHotkeys = useCallback(async (patch: Partial<HotkeyConfig>) => {
+    const res = await fetch('/api/hotkeys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json()) as {
+      hotkeys?: HotkeyConfig;
+      state?: LiveState;
+      warnings?: string[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || '保存快捷键失败');
+    }
+    if (data.state) setState(data.state);
+    return { warnings: data.warnings ?? [] };
+  }, []);
+
+  const resetHotkeys = useCallback(async () => {
+    const res = await fetch('/api/hotkeys/reset', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState; warnings?: string[] };
+    if (data.state) setState(data.state);
+    return { warnings: data.warnings ?? [] };
+  }, []);
+
   return {
     state,
     sites,
@@ -528,5 +562,7 @@ export function useHexLink() {
     setAutoOcrEnabled,
     checkOcrEnv,
     installOcrPack,
+    saveHotkeys,
+    resetHotkeys,
   };
 }

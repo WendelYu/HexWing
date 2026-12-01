@@ -25,6 +25,7 @@ import { matchAugmentChoices, selectBestGuideForAugments } from '../server/augme
 import { decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
 import { computeAugmentTier } from '../server/hexData.js';
+import { HotkeyStore, validateHotkeyAccelerator } from '../server/hotkeys.js';
 import { LayoutStore } from '../server/layouts.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
@@ -621,7 +622,7 @@ test('buildPlaystyleOptions and cycling unify CCHappy guides with AramHex core b
   assert.equal(cyclePlaystyleIndex(3, 0, -1), 2);
 });
 
-test('PowerShell WinRT OCR scripts include required projections and zero-FPS guards', () => {
+test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projections and zero-FPS guards', () => {
   const check = buildCheckOcrScript();
   const single = buildSingleShotOcrScript();
   const worker = buildAutoOcrWorkerScript();
@@ -632,8 +633,74 @@ test('PowerShell WinRT OCR scripts include required projections and zero-FPS gua
     assert.ok(script.includes('AvailableRecognizerLanguages'));
     assert.ok(script.includes("'IAsyncOperation' + [char]96 + '1'"));
   }
-  assert.ok(single.includes('SetProcessDPIAware'));
+  assert.ok(single.includes('FindWindowW'));
+  assert.ok(single.includes('RiotWindowClass'));
+  assert.ok(single.includes('SetProcessDpiAwareness'));
+  assert.ok(single.includes('HighQualityBicubic'));
+  assert.ok(single.includes('Invoke-HexWingDualPassOcr'));
   assert.ok(worker.includes('BelowNormal'));
+  assert.ok(worker.includes('AnalyzeTitleBand'));
   assert.ok(worker.includes('auto_ocr'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
+});
+
+test('validateHotkeyAccelerator rejects F-keys/bare keys and HotkeyStore persists safe combos', async () => {
+  assert.equal(validateHotkeyAccelerator('F2').ok, false);
+  assert.equal(validateHotkeyAccelerator('F3').ok, false);
+  assert.equal(validateHotkeyAccelerator('Alt+F4').ok, false);
+  assert.equal(validateHotkeyAccelerator('Q').ok, false);
+  assert.equal(validateHotkeyAccelerator('Shift+Q').ok, false);
+
+  const okAlt = validateHotkeyAccelerator('alt+q');
+  assert.equal(okAlt.ok, true);
+  if (okAlt.ok) assert.equal(okAlt.normalized, 'Alt+Q');
+
+  const okCtrlShift = validateHotkeyAccelerator('ctrl+shift+e');
+  assert.equal(okCtrlShift.ok, true);
+  if (okCtrlShift.ok) assert.equal(okCtrlShift.normalized, 'Ctrl+Shift+E');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-hk-test-'));
+  try {
+    const store = new HotkeyStore(dir);
+    await store.init();
+    assert.equal(store.getAll().scanAugments, 'Alt+Q');
+    assert.equal(store.getAll().cycleBuild, 'Alt+E');
+
+    const saved = await store.save({ scanAugments: 'Ctrl+Shift+Q', cycleBuild: 'Alt+C' });
+    assert.equal(saved.scanAugments, 'Ctrl+Shift+Q');
+    assert.equal(saved.cycleBuild, 'Alt+C');
+
+    await assert.rejects(() => store.save({ scanAugments: 'Alt+H', toggleOverlay: 'Alt+H' }));
+
+    const reloaded = new HotkeyStore(dir);
+    await reloaded.init();
+    assert.equal(reloaded.getAll().scanAugments, 'Ctrl+Shift+Q');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('matchAugmentChoices folds traditional OCR text, uses AramHex aliases, and supports global augment dictionary', () => {
+  const globalAugments = [
+    { id: '1048', name: '珠光护手', rarity: 'prismatic' as const },
+    { id: '1026', name: '别眨眼', rarity: 'prismatic' as const },
+    { id: '1420', name: '奏鸣曲', rarity: 'prismatic' as const },
+  ];
+
+  const { choices, inferredRarity } = matchAugmentChoices(
+    [
+      { text: '珠光護手', cx: 0.31, cy: 0.42, slotHint: 0 }, // Traditional chars
+      { text: '别乏眼', cx: 0.5, cy: 0.42, slotHint: 1 }, // AramHex OCR alias
+      { text: '奏呜曲', cx: 0.69, cy: 0.42, slotHint: 2 }, // AramHex OCR alias
+    ],
+    null,
+    null,
+    { allAugments: globalAugments },
+  );
+
+  assert.equal(inferredRarity, 'prismatic');
+  assert.equal(choices.length, 3);
+  assert.equal(choices[0].name, '珠光护手');
+  assert.equal(choices[1].name, '别眨眼');
+  assert.equal(choices[2].name, '奏鸣曲');
 });

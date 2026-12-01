@@ -12,6 +12,7 @@ import {
 import type {
   AugmentRarity,
   GamePhase,
+  HotkeyConfig,
   LiveState,
   OcrEnvStatus,
   RaritySource,
@@ -22,6 +23,7 @@ import { matchAugmentChoices, type OcrTextLine } from './augmentMatcher.js';
 import { ChampionRegistry } from './champions.js';
 import { CCHappyStore } from './cchappy.js';
 import { HexDataStore } from './hexData.js';
+import { HotkeyStore } from './hotkeys.js';
 import { LayoutStore } from './layouts.js';
 import { LiveClientWatcher } from './lol/liveClient.js';
 import { LcuWatcher } from './lol/lcu.js';
@@ -29,6 +31,13 @@ import { getNetworkInfo, printTerminalQr } from './network.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
 import { FallbackGithubUpdater, type UpdateBridge } from './updater.js';
+
+export interface OcrScanInput {
+  lines: OcrTextLine[];
+  passUsed?: 'title-band' | 'slot-crops' | 'combined' | 'none';
+  windowSource?: 'game-window' | 'primary-screen' | 'none';
+  windowRect?: { x: number; y: number; w: number; h: number };
+}
 
 export interface StartHexWingOptions {
   port?: number;
@@ -46,7 +55,8 @@ export interface StartHexWingOptions {
   onToggleAutoOcr?: (enabled: boolean) => void;
   onCheckOcrEnv?: () => Promise<OcrEnvStatus>;
   onInstallOcrPack?: () => Promise<{ started: boolean; message: string }>;
-  onTriggerOcrScan?: () => Promise<OcrTextLine[]>;
+  onTriggerOcrScan?: () => Promise<OcrScanInput>;
+  onHotkeysChanged?: (hotkeys: HotkeyConfig) => string[];
   onToggleOverlay?: (visible: boolean) => void;
 }
 
@@ -63,7 +73,7 @@ export interface HexWingServerHandle {
   setAutoOcrEnabled: (enabled: boolean) => void;
   setOcrStatus: (patch: Partial<OcrEnvStatus>) => void;
   setOverlayVisible: (visible: boolean) => void;
-  handleAutoOcrLines: (lines: OcrTextLine[]) => Promise<void>;
+  handleAutoOcrResult: (result: OcrScanInput) => Promise<boolean>;
   handleAutoOcrClosed: () => void;
   cycleBuildGuide: (step?: 1 | -1) => Promise<LiveState>;
   triggerOcrScan: () => Promise<LiveState>;
@@ -133,15 +143,23 @@ export async function startHexWingServer(
   const cchappyStore = new CCHappyStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
   const layoutStore = new LayoutStore(options.dataDir);
+  const hotkeyStore = new HotkeyStore(options.dataDir);
+  await Promise.all([
+    registry.init(),
+    hexDataStore.init(),
+    siteStore.init(),
+    layoutStore.init(),
+    hotkeyStore.init(),
+  ]);
+
   const stateManager = new LiveStateManager(
     Boolean(options.rarityAutoDetectEnabled),
     Boolean(options.overlayVisible),
     Boolean(options.autoOcrEnabled),
     options.initialOcrStatus,
+    hotkeyStore.getAll(),
   );
   const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
-
-  await Promise.all([registry.init(), hexDataStore.init(), siteStore.init(), layoutStore.init()]);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -291,21 +309,44 @@ export async function startHexWingServer(
 
   const runOcrScan = async (): Promise<LiveState> => {
     if (!options.onTriggerOcrScan) {
-      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版自动识别 / 按 F2 识别或点击“模拟识别三选一”');
+      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版自动识别 / 按 Alt+Q 识别或点击“模拟识别三选一”');
     }
     if (stateManager.getState().ocrBusy) {
       return stateManager.getState();
     }
     stateManager.setOcrBusy(true);
     try {
-      const lines = await options.onTriggerOcrScan();
+      const scan = await options.onTriggerOcrScan();
       const champId = stateManager.getState().currentChampionId ?? 901;
       const champ = registry.getById(champId) ?? registry.getAll()[0];
       const aramhex = champ ? hexDataStore.getHeroDetail(champ, registry.getVersion()) : null;
       const cchappy = champ ? await cchappyStore.getHeroData(champ) : null;
-      const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy);
+      const allAugments = hexDataStore.getAllAugmentMeta();
+      const { choices, inferredRarity } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
+        minConfidence: 0.58,
+        allAugments,
+      });
+
+      stateManager.setLastOcrDebug({
+        timestamp: Date.now(),
+        mode: 'manual',
+        passUsed: scan.passUsed ?? 'combined',
+        windowSource: scan.windowSource ?? 'primary-screen',
+        windowRect: scan.windowRect,
+        rawLines: scan.lines.slice(0, 18),
+        matchedCount: choices.length,
+      });
+
       if (choices.length === 0) {
-        return stateManager.setOcrError('未识别到海克斯强化卡片（请确认游戏设为无边框模式，且三选一弹窗正显示在屏幕上）');
+        const previewTexts = scan.lines
+          .map((l) => l.text)
+          .filter(Boolean)
+          .slice(0, 4)
+          .join(' / ');
+        const detail = previewTexts
+          ? `（读到文字: ${previewTexts}；请确认游戏处于无边框模式且正显示三选一弹窗）`
+          : '（未读取到文字；请确认游戏设为无边框模式，且海克斯三选一弹窗正显示在屏幕上）';
+        return stateManager.setOcrError(`未匹配到海克斯卡片${detail}`);
       }
       return stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
     } catch (err) {
@@ -314,23 +355,38 @@ export async function startHexWingServer(
     }
   };
 
-  const handleAutoOcrLines = async (lines: OcrTextLine[]): Promise<void> => {
+  const handleAutoOcrResult = async (scan: OcrScanInput): Promise<boolean> => {
     const cur = stateManager.getState();
-    if (cur.phase !== 'InGame' || cur.simulationActive || !cur.currentChampionId || lines.length === 0) {
-      return;
+    if (cur.phase !== 'InGame' || cur.simulationActive || !cur.currentChampionId) {
+      return false;
+    }
+    if (scan.lines.length === 0) {
+      return false;
     }
     const champ = registry.getById(cur.currentChampionId);
-    if (!champ) return;
+    if (!champ) return false;
     const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
     const cchappy = await cchappyStore.getHeroData(champ);
-    const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy, {
-      minConfidence: 0.65,
+    const allAugments = hexDataStore.getAllAugmentMeta();
+    const { choices, inferredRarity } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
+      minConfidence: 0.64,
+      allAugments,
     });
 
     const passesConfidenceGate =
       choices.length >= 2 &&
       (choices.length === 3 || choices.some((c) => c.confidence >= 0.78));
-    if (!passesConfidenceGate) return;
+    if (!passesConfidenceGate) return false;
+
+    stateManager.setLastOcrDebug({
+      timestamp: Date.now(),
+      mode: 'auto',
+      passUsed: scan.passUsed ?? 'title-band',
+      windowSource: scan.windowSource ?? 'game-window',
+      windowRect: scan.windowRect,
+      rawLines: scan.lines.slice(0, 18),
+      matchedCount: choices.length,
+    });
 
     const prevIds = cur.detectedChoices
       .map((c) => c.augmentId)
@@ -340,9 +396,10 @@ export async function startHexWingServer(
       .map((c) => c.augmentId)
       .sort()
       .join(',');
-    if (prevIds && prevIds === nextIds) return;
+    if (prevIds && prevIds === nextIds) return true;
 
     stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
+    return true;
   };
 
   const cycleBuildGuide = async (step: 1 | -1 = 1): Promise<LiveState> => {
@@ -426,6 +483,30 @@ export async function startHexWingServer(
         : null;
     const state = stateManager.setSelectedGuideIndex(idx);
     res.json({ state });
+  });
+
+  app.get('/api/hotkeys', (_req, res) => {
+    res.json({ hotkeys: hotkeyStore.getAll() });
+  });
+
+  app.post('/api/hotkeys', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Partial<HotkeyConfig>;
+      const hotkeys = await hotkeyStore.save(body);
+      const state = stateManager.setHotkeys(hotkeys);
+      const warnings = options.onHotkeysChanged?.(hotkeys) ?? [];
+      res.json({ hotkeys, state, warnings });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/hotkeys/reset', async (_req, res) => {
+    const hotkeys = await hotkeyStore.reset();
+    const state = stateManager.setHotkeys(hotkeys);
+    const warnings = options.onHotkeysChanged?.(hotkeys) ?? [];
+    res.json({ hotkeys, state, warnings });
   });
 
   app.post('/api/ocr/simulate', async (req, res) => {
@@ -709,7 +790,7 @@ export async function startHexWingServer(
     setOverlayVisible: (visible) => {
       stateManager.setOverlayVisible(visible);
     },
-    handleAutoOcrLines: (lines) => handleAutoOcrLines(lines),
+    handleAutoOcrResult: (result) => handleAutoOcrResult(result),
     handleAutoOcrClosed: () => {
       stateManager.clearAutoDetectedChoices();
     },

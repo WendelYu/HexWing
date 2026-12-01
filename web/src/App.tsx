@@ -70,6 +70,8 @@ export function App() {
     setAutoOcrEnabled,
     checkOcrEnv,
     installOcrPack,
+    saveHotkeys,
+    resetHotkeys,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
@@ -406,6 +408,9 @@ export function App() {
           onCheckOcrEnv={checkOcrEnv}
           onInstallOcrPack={installOcrPack}
           onToggleAutoOcr={setAutoOcrEnabled}
+          onTriggerOcr={triggerOcrScan}
+          onSaveHotkeys={saveHotkeys}
+          onResetHotkeys={resetHotkeys}
         />
       )}
 

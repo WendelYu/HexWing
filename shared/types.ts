@@ -50,6 +50,22 @@ export interface DetectedAugmentChoice {
   reason: string;
 }
 
+export interface HotkeyConfig {
+  scanAugments: string;
+  cycleBuild: string;
+  toggleOverlay: string;
+}
+
+export interface OcrDebugInfo {
+  timestamp: number;
+  mode: 'auto' | 'manual';
+  passUsed: 'title-band' | 'slot-crops' | 'combined' | 'none';
+  windowSource: 'game-window' | 'primary-screen' | 'none';
+  windowRect?: { x: number; y: number; w: number; h: number };
+  rawLines: Array<{ text: string; cx: number; cy?: number; slotHint?: number }>;
+  matchedCount: number;
+}
+
 export interface OcrEnvStatus {
   ready: boolean;
   checking: boolean;
@@ -68,6 +84,7 @@ export interface LiveState {
   liveClientConnected: boolean;
   simulationActive: boolean;
   currentChampionId: number | null;
+  playerLevel: number | null;
   benchChampionIds: number[];
   allyChampionIds: number[];
   enemyChampionIds: number[];
@@ -79,10 +96,12 @@ export interface LiveState {
   detectedAt: number | null;
   ocrBusy: boolean;
   ocrError: string | null;
+  lastOcrDebug: OcrDebugInfo | null;
   pickedAugmentIds: string[];
   selectedGuideIndex: number | null;
   autoOcrEnabled: boolean;
   ocrStatus: OcrEnvStatus;
+  hotkeys: HotkeyConfig;
   overlayVisible: boolean;
   updatedAt: number;
 }

@@ -1,6 +1,19 @@
-import { Check, CheckCircle2, Copy, RefreshCw, ShieldCheck, Sparkles, Terminal, Wrench, X } from 'lucide-react';
-import { useState } from 'react';
-import type { LiveState } from '../../../shared/types';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Keyboard,
+  RefreshCw,
+  RotateCcw,
+  ScanSearch,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { HotkeyConfig, LiveState } from '../../../shared/types';
 
 interface OcrSetupModalProps {
   state: LiveState;
@@ -8,7 +21,14 @@ interface OcrSetupModalProps {
   onCheckOcrEnv: () => Promise<void>;
   onInstallOcrPack: () => Promise<{ started: boolean; message: string }>;
   onToggleAutoOcr: (enabled: boolean) => Promise<void>;
+  onTriggerOcr: () => Promise<void>;
+  onSaveHotkeys: (patch: Partial<HotkeyConfig>) => Promise<{ warnings: string[] }>;
+  onResetHotkeys: () => Promise<{ warnings: string[] }>;
 }
+
+const SCAN_PRESETS = ['Alt+Q', 'Alt+X', 'Alt+Z', 'Ctrl+Shift+Q', 'Ctrl+Shift+A', ''];
+const BUILD_PRESETS = ['Alt+E', 'Alt+C', 'Alt+V', 'Ctrl+Shift+E', 'Ctrl+Shift+B', ''];
+const OVERLAY_PRESETS = ['Alt+H', 'Alt+G', 'Alt+B', 'Ctrl+Shift+H', 'Ctrl+Shift+O', ''];
 
 export function OcrSetupModal({
   state,
@@ -16,10 +36,22 @@ export function OcrSetupModal({
   onCheckOcrEnv,
   onInstallOcrPack,
   onToggleAutoOcr,
+  onTriggerOcr,
+  onSaveHotkeys,
+  onResetHotkeys,
 }: OcrSetupModalProps) {
   const [copied, setCopied] = useState(false);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
-  const { ocrStatus } = state;
+  const [hkDraft, setHkDraft] = useState<HotkeyConfig>(state.hotkeys);
+  const [hkMessage, setHkMessage] = useState<string | null>(null);
+  const [hkError, setHkError] = useState<string | null>(null);
+  const [savingHk, setSavingHk] = useState(false);
+
+  useEffect(() => {
+    setHkDraft(state.hotkeys);
+  }, [state.hotkeys]);
+
+  const { ocrStatus, lastOcrDebug } = state;
 
   const copyCommand = async () => {
     const cmd = ocrStatus.installCommand;
@@ -46,13 +78,83 @@ export function OcrSetupModal({
     setInstallNotice(res.message);
   };
 
+  const handleSaveHotkeys = async () => {
+    setSavingHk(true);
+    setHkError(null);
+    setHkMessage(null);
+    try {
+      const { warnings } = await onSaveHotkeys(hkDraft);
+      setHkMessage(
+        warnings.length > 0
+          ? `已保存，但存在冲突提醒：${warnings.join('；')}`
+          : '快捷键已保存并立即生效（不与游戏 F 区镜头键冲突）',
+      );
+    } catch (err) {
+      setHkError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingHk(false);
+    }
+  };
+
+  const handleResetHotkeys = async () => {
+    setSavingHk(true);
+    setHkError(null);
+    setHkMessage(null);
+    try {
+      const { warnings } = await onResetHotkeys();
+      setHkMessage(
+        warnings.length > 0 ? `已恢复默认，注意：${warnings.join('；')}` : '已恢复默认安全快捷键 (Alt+Q / Alt+E / Alt+H)',
+      );
+    } catch (err) {
+      setHkError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingHk(false);
+    }
+  };
+
   const isWin = ocrStatus.platform === 'win32';
+
+  const renderHotkeyRow = (
+    label: string,
+    field: keyof HotkeyConfig,
+    presets: string[],
+  ) => (
+    <div className="hk-row">
+      <span className="hk-label">{label}</span>
+      <div className="hk-controls">
+        <select
+          className="field-select hk-select"
+          value={presets.includes(hkDraft[field]) ? hkDraft[field] : '__custom__'}
+          onChange={(e) => {
+            if (e.target.value !== '__custom__') {
+              setHkDraft((prev) => ({ ...prev, [field]: e.target.value }));
+            }
+          }}
+        >
+          {presets.map((p) => (
+            <option key={p || 'none'} value={p}>
+              {p || '禁用此快捷键'}
+            </option>
+          ))}
+          {!presets.includes(hkDraft[field]) && (
+            <option value="__custom__">自定义 ({hkDraft[field]})</option>
+          )}
+        </select>
+        <input
+          className="field-input hk-input"
+          value={hkDraft[field]}
+          onChange={(e) => setHkDraft((prev) => ({ ...prev, [field]: e.target.value }))}
+          placeholder="如 Alt+Q 或留空禁用"
+        />
+      </div>
+    </div>
+  );
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3 className="modal-title">自动识别海克斯与中文 OCR 设置</h3>
+          <h3 className="modal-title">海克斯自动识别与快捷键设置</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <X size={17} />
           </button>
@@ -107,10 +209,10 @@ export function OcrSetupModal({
               <div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2', display: 'flex', alignItems: 'center', gap: 5 }}>
                   <Sparkles size={14} color="#0ac8b9" />
-                  对局中自动识别海克斯三选一（免快捷键）
+                  双通道自动识别海克斯三选一（免快捷键）
                 </div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, lineHeight: 1.45 }}>
-                  仅进入对局后以极低优先级探测画面变化，不占 GPU、不掉帧；出现三选一或刷新卡片时自动弹出胜率推荐，选完自动收起。
+                  参考 Hexsight 与 AramHex 开源方案：直接定位英雄联盟游戏窗口客户区，仅截取标题带并放大至 310px + 三卡独立标题框双通道识别；升级 3/7/11/15 级自动加速检测，画面未变时复用指纹缓存不掉帧，支持刷新重识与选完自动收起。
                 </div>
               </div>
               <button
@@ -122,12 +224,95 @@ export function OcrSetupModal({
                 {state.autoOcrEnabled ? '已开启' : '已关闭'}
               </button>
             </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ fontSize: 12, padding: '6px 10px' }}
+                disabled={state.ocrBusy}
+                onClick={() => void onTriggerOcr()}
+              >
+                <ScanSearch size={13} />
+                {state.ocrBusy ? '正在识别...' : '立即测试手动识图'}
+              </button>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                请先将游戏设为「无边框模式」，弹出三选一时可点击测试查看原始识图文字。
+              </span>
+            </div>
+
+            {lastOcrDebug && (
+              <div className="ocr-debug-box">
+                <div className="ocr-debug-meta">
+                  <span>
+                    最近识别 ({lastOcrDebug.mode === 'auto' ? '自动' : '手动'}) ·{' '}
+                    {lastOcrDebug.windowSource === 'game-window' ? '已定位游戏窗口' : '主屏幕兜底'}
+                    {lastOcrDebug.windowRect
+                      ? ` ${lastOcrDebug.windowRect.w}×${lastOcrDebug.windowRect.h}`
+                      : ''}
+                  </span>
+                  <span>
+                    命中 {lastOcrDebug.matchedCount} 张 ({lastOcrDebug.passUsed})
+                  </span>
+                </div>
+                <div className="ocr-debug-lines">
+                  {lastOcrDebug.rawLines.length > 0
+                    ? lastOcrDebug.rawLines
+                        .map((l) =>
+                          `${l.slotHint !== undefined ? `[卡${l.slotHint + 1}]` : `[x=${l.cx.toFixed(2)}]`} ${l.text}`,
+                        )
+                        .join('  |  ')
+                    : '（本次画面未读取到任何中文文字）'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="site-card">
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Keyboard size={14} color="#c8aa6e" />
+              自定义全局快捷键（已禁用 F1–F12，绝不切镜头）
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.45 }}>
+              为避免与《英雄联盟》F 区镜头切换和技能按键冲突，仅允许 <strong>Alt / Ctrl+Shift</strong> 组合键（也可直接点击左上角悬浮窗上的「◀ / ▶」和「识图」按钮，无需任何热键）。
+            </div>
+
+            <div className="hk-list">
+              {renderHotkeyRow('手动识别海克斯', 'scanAugments', SCAN_PRESETS)}
+              {renderHotkeyRow('切换左上角流派', 'cycleBuild', BUILD_PRESETS)}
+              {renderHotkeyRow('显隐左上角悬浮窗', 'toggleOverlay', OVERLAY_PRESETS)}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="primary-btn"
+                style={{ flex: 1, padding: '7px 12px', fontSize: 12 }}
+                disabled={savingHk}
+                onClick={() => void handleSaveHotkeys()}
+              >
+                {savingHk ? '保存中...' : '保存并立即生效'}
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ padding: '7px 10px', fontSize: 12 }}
+                disabled={savingHk}
+                onClick={() => void handleResetHotkeys()}
+              >
+                <RotateCcw size={12} />
+                恢复默认
+              </button>
+            </div>
+
+            {hkMessage && <div style={{ fontSize: 12, color: '#5eead4', lineHeight: 1.4 }}>{hkMessage}</div>}
+            {hkError && <div style={{ fontSize: 12, color: '#fca5a5', lineHeight: 1.4 }}>{hkError}</div>}
           </div>
 
           {isWin && !ocrStatus.ready && (
             <div className="site-card">
               <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
-                方案一：一键自动安装（推荐）
+                缺少中文 OCR 组件修复方案
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <button
@@ -153,9 +338,9 @@ export function OcrSetupModal({
                 <div style={{ fontSize: 12, color: '#5eead4', lineHeight: 1.5 }}>{installNotice}</div>
               )}
 
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2', marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Terminal size={14} color="#c8aa6e" />
-                方案二：复制命令在管理员 PowerShell 运行
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#f0e6d2', marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Terminal size={13} color="#c8aa6e" />
+                或复制命令在管理员 PowerShell 运行：
               </div>
               <div className="ocr-cmd-box">
                 <code>{ocrStatus.installCommand}</code>
@@ -165,28 +350,13 @@ export function OcrSetupModal({
                 </button>
               </div>
 
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2', marginTop: 4 }}>
-                方案三：Windows 设置手动下载（无需命令，解决 0x800f0954）
-              </div>
               <ol className="ocr-step-list">
                 <li>打开 Windows 「设置」→「时间和语言」→「语言和区域」</li>
                 <li>找到「中文(简体，中国)」，点击右侧「···」→「语言选项」</li>
                 <li>下滑找到「光学字符识别」，点击「下载」并等待完成即可</li>
-                <li>若找不到中文，先点击「添加语言」搜索「中文(简体，中国)」安装</li>
               </ol>
             </div>
           )}
-
-          <div className="site-card">
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
-              快捷键与无掉帧提示
-            </div>
-            <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
-              • 建议英雄联盟显示模式设为 <strong>无边框窗口</strong>（全屏独占无法直接被系统截取）。<br />
-              • <strong>自动识别</strong>：对局中无需按键，弹出三选一约 1~2 秒自动识别并高亮最佳胜率选项。<br />
-              • <strong>F2 / Alt+Q</strong>：立即手动识别一次；<strong>F3 / Alt+E</strong>：切换左上角流派出装；<strong>Alt+H</strong>：显隐左上角悬浮窗。
-            </div>
-          </div>
         </div>
       </div>
     </div>

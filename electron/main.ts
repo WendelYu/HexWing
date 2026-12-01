@@ -10,6 +10,7 @@ import {
   shell,
 } from 'electron';
 import { type HexWingServerHandle, startHexWingServer } from '../server/index.js';
+import type { HotkeyConfig } from '../shared/types.js';
 import { WindowsOcrService } from './augmentOcr.js';
 import { GameOverlayManager } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
@@ -79,6 +80,11 @@ function createOrShowMainWindow(): void {
 function refreshTrayMenu(primaryLanUrl: string): void {
   if (!tray) return;
   const curState = serverHandle?.getState();
+  const hk = curState?.hotkeys;
+  const scanLabel = hk?.scanAugments ? ` (${hk.scanAugments})` : '';
+  const buildLabel = hk?.cycleBuild ? ` (${hk.cycleBuild})` : '';
+  const overlayLabel = hk?.toggleOverlay ? ` (${hk.toggleOverlay})` : '';
+
   const contextMenu = Menu.buildFromTemplate([
     {
       label: '打开 HexWing 主界面',
@@ -96,24 +102,24 @@ function refreshTrayMenu(primaryLanUrl: string): void {
         serverHandle?.setAutoOcrEnabled(item.checked);
         if (serverHandle && ocrService) {
           const st = serverHandle.getState();
-          ocrService.syncState(st.phase, item.checked);
+          ocrService.syncState(st.phase, item.checked, st.playerLevel);
         }
       },
     },
     {
-      label: '手动识别当前三选一海克斯 (F2 / Alt+Q)',
+      label: `手动识别当前三选一海克斯${scanLabel}`,
       click: () => {
         void serverHandle?.triggerOcrScan();
       },
     },
     {
-      label: '切换左上角流派出装 (F3 / Alt+E)',
+      label: `切换左上角流派出装${buildLabel}`,
       click: () => {
         void serverHandle?.cycleBuildGuide(1);
       },
     },
     {
-      label: '左上角出装悬浮窗 (Alt+H)',
+      label: `左上角出装悬浮窗${overlayLabel}`,
       type: 'checkbox',
       checked: overlayManager?.isVisible() ?? true,
       click: (item) => {
@@ -150,28 +156,29 @@ function createTray(primaryLanUrl: string): void {
   tray.on('double-click', () => createOrShowMainWindow());
 }
 
-function registerHotkeys(): void {
-  const tryReg = (accelerator: string, handler: () => void) => {
+function registerHotkeys(hotkeys: HotkeyConfig): string[] {
+  globalShortcut.unregisterAll();
+  const warnings: string[] = [];
+
+  const tryReg = (accelerator: string, label: string, handler: () => void) => {
+    if (!accelerator) return;
     try {
-      globalShortcut.register(accelerator, handler);
+      const ok = globalShortcut.register(accelerator, handler);
+      if (!ok) {
+        warnings.push(`快捷键 ${accelerator}（${label}）已被其他程序占用，请在设置中更换组合键`);
+      }
     } catch {
-      // Ignore shortcut conflicts with other apps.
+      warnings.push(`快捷键 ${accelerator}（${label}）注册失败，请更换组合键`);
     }
   };
 
-  tryReg('F2', () => {
+  tryReg(hotkeys.scanAugments, '手动识图', () => {
     void serverHandle?.triggerOcrScan();
   });
-  tryReg('Alt+Q', () => {
-    void serverHandle?.triggerOcrScan();
-  });
-  tryReg('F3', () => {
+  tryReg(hotkeys.cycleBuild, '切换流派', () => {
     void serverHandle?.cycleBuildGuide(1);
   });
-  tryReg('Alt+E', () => {
-    void serverHandle?.cycleBuildGuide(1);
-  });
-  tryReg('Alt+H', () => {
+  tryReg(hotkeys.toggleOverlay, '显隐悬浮窗', () => {
     if (!overlayManager || !serverHandle) return;
     const next = !overlayManager.isVisible();
     overlayManager.setVisible(next);
@@ -179,10 +186,13 @@ function registerHotkeys(): void {
     refreshTrayMenu(serverHandle.primaryLanUrl);
   });
 
-  tryReg('Alt+1', () => serverHandle?.setRarity('prismatic', 'hotkey'));
-  tryReg('Alt+2', () => serverHandle?.setRarity('gold', 'hotkey'));
-  tryReg('Alt+3', () => serverHandle?.setRarity('silver', 'hotkey'));
-  tryReg('Alt+0', () => serverHandle?.setRarity(null, 'hotkey'));
+  // Rarity quick-switch combos (Alt+1/2/3/0 do not conflict with LoL F-keys or QWER)
+  tryReg('Alt+1', '棱彩栏', () => serverHandle?.setRarity('prismatic', 'hotkey'));
+  tryReg('Alt+2', '金色栏', () => serverHandle?.setRarity('gold', 'hotkey'));
+  tryReg('Alt+3', '银色栏', () => serverHandle?.setRarity('silver', 'hotkey'));
+  tryReg('Alt+0', '清除栏', () => serverHandle?.setRarity(null, 'hotkey'));
+
+  return warnings;
 }
 
 async function bootApp(): Promise<void> {
@@ -190,9 +200,8 @@ async function bootApp(): Promise<void> {
   const webDistDir = path.join(app.getAppPath(), 'dist', 'web');
 
   ocrService = new WindowsOcrService({
-    onAutoOcrLines: (lines) => {
-      void serverHandle?.handleAutoOcrLines(lines);
-    },
+    onAutoOcrResult: (result) =>
+      serverHandle ? serverHandle.handleAutoOcrResult(result) : false,
     onAutoOcrClosed: () => {
       serverHandle?.handleAutoOcrClosed();
     },
@@ -231,12 +240,18 @@ async function bootApp(): Promise<void> {
     onTriggerOcrScan: () => ocrService!.scanOnce(),
     onToggleAutoOcr: (enabled) => {
       if (serverHandle && ocrService) {
-        ocrService.syncState(serverHandle.getState().phase, enabled);
+        const st = serverHandle.getState();
+        ocrService.syncState(st.phase, enabled, st.playerLevel);
         refreshTrayMenu(serverHandle.primaryLanUrl);
       }
     },
     onCheckOcrEnv: () => ocrService!.checkEnvironment(),
     onInstallOcrPack: () => ocrService!.installLanguagePack(),
+    onHotkeysChanged: (hotkeys) => {
+      const warnings = registerHotkeys(hotkeys);
+      if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
+      return warnings;
+    },
     onToggleOverlay: (visible) => {
       overlayManager?.setVisible(visible);
       if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
@@ -248,11 +263,11 @@ async function bootApp(): Promise<void> {
   overlayManager.updateState(serverHandle.getState());
   unsubscribeState = serverHandle.subscribeState((nextState) => {
     overlayManager?.updateState(nextState);
-    ocrService?.syncState(nextState.phase, nextState.autoOcrEnabled);
+    ocrService?.syncState(nextState.phase, nextState.autoOcrEnabled, nextState.playerLevel);
   });
 
   createTray(serverHandle.primaryLanUrl);
-  registerHotkeys();
+  registerHotkeys(serverHandle.getState().hotkeys);
   createOrShowMainWindow();
   updater.scheduleStartupCheck(6000);
 
@@ -260,7 +275,7 @@ async function bootApp(): Promise<void> {
     if (!serverHandle) return;
     serverHandle.setOcrStatus(envStatus);
     const st = serverHandle.getState();
-    ocrService?.syncState(st.phase, st.autoOcrEnabled);
+    ocrService?.syncState(st.phase, st.autoOcrEnabled, st.playerLevel);
     refreshTrayMenu(serverHandle.primaryLanUrl);
   });
 }

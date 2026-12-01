@@ -236,7 +236,9 @@ export function SimulatorModal({
               </button>
             </div>
             <div className="diag-item" style={{ padding: '8px 10px' }}>
-              <span style={{ fontSize: 12 }}>电脑左上角出装悬浮窗 (Alt+H)</span>
+              <span style={{ fontSize: 12 }}>
+                电脑左上角出装悬浮窗 ({state.hotkeys?.toggleOverlay || '未绑定'})
+              </span>
               <button
                 type="button"
                 className={`mini-btn ${state.overlayVisible ? 'active' : ''}`}
@@ -284,7 +286,7 @@ export function SimulatorModal({
               </button>
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.5 }}>
-              注：对局内低优先级后台探测海克斯弹窗并自动识别（免按键且不占游戏帧率）；F2/Alt+Q 可随时手动识图，F3/Alt+E 切换左上角流派出装，Alt+H 显隐悬浮窗。
+              注：对局内双通道标题带自动识别海克斯（低开销不占游戏帧率）；已彻底移除与游戏镜头冲突的 F 区快捷键，默认使用 {state.hotkeys?.scanAugments || 'Alt+Q'} 手动识图、{state.hotkeys?.cycleBuild || 'Alt+E'} 切换流派、{state.hotkeys?.toggleOverlay || 'Alt+H'} 显隐悬浮窗（均可在 OCR 设置弹窗自定义）。
             </div>
           </div>
         </div>

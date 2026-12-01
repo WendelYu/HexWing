@@ -2301,3 +2301,73 @@ select {
   color: #cbd5e1;
   line-height: 1.65;
 }
+
+.ocr-debug-box {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(7, 10, 16, 0.85);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ocr-debug-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.ocr-debug-lines {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.5;
+  word-break: break-all;
+  max-height: 72px;
+  overflow-y: auto;
+}
+
+.hk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.hk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hk-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 108px;
+}
+
+.hk-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 210px;
+}
+
+.hk-select {
+  width: 128px;
+  flex-shrink: 0;
+}
+
+.hk-input {
+  flex: 1;
+  min-width: 96px;
+}

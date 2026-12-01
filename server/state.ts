@@ -1,10 +1,13 @@
 import type {
   AugmentRarity,
   DetectedAugmentChoice,
+  HotkeyConfig,
   LiveState,
+  OcrDebugInfo,
   OcrEnvStatus,
   RaritySource,
 } from '../shared/types.js';
+import { DEFAULT_HOTKEYS } from './hotkeys.js';
 
 export const DEFAULT_OCR_INSTALL_COMMAND =
   'Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"';
@@ -67,10 +70,12 @@ export class LiveStateManager {
   private detectedAt: number | null = null;
   private ocrBusy = false;
   private ocrError: string | null = null;
+  private lastOcrDebug: OcrDebugInfo | null = null;
   private pickedAugmentIds: string[] = [];
   private selectedGuideIndex: number | null = null;
   private autoOcrEnabled: boolean;
   private ocrStatus: OcrEnvStatus;
+  private hotkeys: HotkeyConfig;
   private overlayVisible: boolean;
 
   private listeners = new Set<(state: LiveState) => void>();
@@ -82,11 +87,13 @@ export class LiveStateManager {
     overlayVisible = false,
     autoOcrEnabled = false,
     initialOcrStatus?: Partial<OcrEnvStatus>,
+    initialHotkeys?: HotkeyConfig,
   ) {
     this.rarityAutoDetectEnabled = rarityAutoDetectEnabled;
     this.overlayVisible = overlayVisible;
     this.autoOcrEnabled = autoOcrEnabled;
     this.ocrStatus = createDefaultOcrStatus(initialOcrStatus);
+    this.hotkeys = initialHotkeys ? { ...initialHotkeys } : { ...DEFAULT_HOTKEYS };
     this.currentState = this.computeState();
     this.lastSignature = this.signatureOf(this.currentState);
   }
@@ -97,15 +104,18 @@ export class LiveStateManager {
       liveClientConnected: this.liveClient.connected,
       simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
+      playerLevel: this.liveClient.connected ? this.liveClient.playerLevel : null,
       rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
       detectedChoices: this.detectedChoices,
       detectedAt: this.detectedAt,
       ocrBusy: this.ocrBusy,
       ocrError: this.ocrError,
+      lastOcrDebug: this.lastOcrDebug,
       pickedAugmentIds: [...this.pickedAugmentIds],
       selectedGuideIndex: this.selectedGuideIndex,
       autoOcrEnabled: this.autoOcrEnabled,
       ocrStatus: { ...this.ocrStatus },
+      hotkeys: { ...this.hotkeys },
       overlayVisible: this.overlayVisible,
     };
 
@@ -329,6 +339,18 @@ export class LiveStateManager {
 
   setOcrStatus(patch: Partial<OcrEnvStatus>): LiveState {
     this.ocrStatus = { ...this.ocrStatus, ...patch };
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setLastOcrDebug(debug: OcrDebugInfo | null): LiveState {
+    this.lastOcrDebug = debug;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setHotkeys(hotkeys: HotkeyConfig): LiveState {
+    this.hotkeys = { ...hotkeys };
     this.recomputeAndNotify();
     return this.currentState;
   }
