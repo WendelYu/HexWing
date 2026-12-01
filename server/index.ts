@@ -7,10 +7,12 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type {
   AugmentRarity,
   GamePhase,
+  LiveState,
   RaritySource,
   SiteConfig,
   WsServerMessage,
 } from '../shared/types.js';
+import { matchAugmentChoices, type OcrTextLine } from './augmentMatcher.js';
 import { ChampionRegistry } from './champions.js';
 import { CCHappyStore } from './cchappy.js';
 import { HexDataStore } from './hexData.js';
@@ -31,7 +33,10 @@ export interface StartHexWingOptions {
   disableWatchers?: boolean;
   updater?: UpdateBridge;
   rarityAutoDetectEnabled?: boolean;
+  overlayVisible?: boolean;
   onToggleAutoDetect?: (enabled: boolean) => void;
+  onTriggerOcrScan?: () => Promise<OcrTextLine[]>;
+  onToggleOverlay?: (visible: boolean) => void;
 }
 
 export type StartHexLinkOptions = StartHexWingOptions;
@@ -41,8 +46,12 @@ export interface HexWingServerHandle {
   localUrl: string;
   primaryLanUrl: string;
   getPhase: () => GamePhase;
+  getState: () => LiveState;
   setRarity: (rarity: AugmentRarity | null, source: RaritySource) => void;
   setRarityAutoDetectEnabled: (enabled: boolean) => void;
+  setOverlayVisible: (visible: boolean) => void;
+  triggerOcrScan: () => Promise<LiveState>;
+  subscribeState: (listener: (state: LiveState) => void) => () => void;
   close: () => Promise<void>;
 }
 
@@ -108,7 +117,10 @@ export async function startHexWingServer(
   const cchappyStore = new CCHappyStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
   const layoutStore = new LayoutStore(options.dataDir);
-  const stateManager = new LiveStateManager(Boolean(options.rarityAutoDetectEnabled));
+  const stateManager = new LiveStateManager(
+    Boolean(options.rarityAutoDetectEnabled),
+    Boolean(options.overlayVisible),
+  );
   const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
 
   await Promise.all([registry.init(), hexDataStore.init(), siteStore.init(), layoutStore.init()]);
@@ -256,6 +268,92 @@ export async function startHexWingServer(
     const enabled = Boolean(body.enabled);
     const state = stateManager.setRarityAutoDetectEnabled(enabled);
     options.onToggleAutoDetect?.(enabled);
+    res.json({ state });
+  });
+
+  const runOcrScan = async (): Promise<LiveState> => {
+    if (!options.onTriggerOcrScan) {
+      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版按 F2 识别或点击“模拟识别三选一”');
+    }
+    if (stateManager.getState().ocrBusy) {
+      return stateManager.getState();
+    }
+    stateManager.setOcrBusy(true);
+    try {
+      const lines = await options.onTriggerOcrScan();
+      const champId = stateManager.getState().currentChampionId ?? 901;
+      const champ = registry.getById(champId) ?? registry.getAll()[0];
+      const aramhex = champ ? hexDataStore.getHeroDetail(champ, registry.getVersion()) : null;
+      const cchappy = champ ? await cchappyStore.getHeroData(champ) : null;
+      const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy);
+      if (choices.length === 0) {
+        return stateManager.setOcrError('未识别到海克斯强化卡片（请确认游戏设为无边框模式，且三选一弹窗正显示在屏幕上）');
+      }
+      return stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return stateManager.setOcrError(message);
+    }
+  };
+
+  app.post('/api/ocr/scan', async (_req, res) => {
+    const state = await runOcrScan();
+    res.json({ state });
+  });
+
+  app.post('/api/ocr/simulate', async (req, res) => {
+    const body = (req.body ?? {}) as { rarity?: AugmentRarity };
+    const currentId = stateManager.getState().currentChampionId ?? 901;
+    const champ = registry.getById(currentId) ?? registry.getAll()[0];
+    if (!champ) {
+      res.status(400).json({ error: 'No champion available' });
+      return;
+    }
+    if (!stateManager.getState().currentChampionId) {
+      stateManager.setSimulation({ enabled: true, phase: 'InGame', championId: champ.id });
+    }
+    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    const cchappy = await cchappyStore.getHeroData(champ);
+    const rarities: AugmentRarity[] = ['prismatic', 'gold', 'silver'];
+    const targetRarity =
+      body.rarity && rarities.includes(body.rarity)
+        ? body.rarity
+        : rarities[Math.floor(Math.random() * rarities.length)];
+    const pool = [...(aramhex?.augments[targetRarity] ?? [])];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const sample = pool.slice(0, 3);
+    const lines: OcrTextLine[] = sample.map((a, idx) => ({
+      text: a.name,
+      cx: idx === 0 ? 0.25 : idx === 1 ? 0.5 : 0.75,
+    }));
+    const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy);
+    const state = stateManager.setDetectedChoices(choices, inferredRarity ?? targetRarity, 'simulator');
+    res.json({ state });
+  });
+
+  app.post('/api/ocr/clear', (_req, res) => {
+    const state = stateManager.clearDetectedChoices();
+    res.json({ state });
+  });
+
+  app.post('/api/augments/pick', (req, res) => {
+    const body = (req.body ?? {}) as { augmentId?: string };
+    if (!body.augmentId) {
+      res.status(400).json({ error: 'augmentId is required' });
+      return;
+    }
+    const state = stateManager.addPickedAugment(body.augmentId);
+    res.json({ state });
+  });
+
+  app.post('/api/overlay/toggle', (req, res) => {
+    const body = (req.body ?? {}) as { visible?: boolean };
+    const visible = Boolean(body.visible);
+    const state = stateManager.setOverlayVisible(visible);
+    options.onToggleOverlay?.(visible);
     res.json({ state });
   });
 
@@ -418,7 +516,10 @@ export async function startHexWingServer(
     lcuWatcher = new LcuWatcher();
     liveClientWatcher = new LiveClientWatcher(registry);
     lcuWatcher.on('update', (snap) => stateManager.updateLcu(snap));
-    liveClientWatcher.on('update', (snap) => stateManager.updateLiveClient(snap));
+    liveClientWatcher.on('update', (snap) => {
+      lcuWatcher?.setPaused(snap.connected);
+      stateManager.updateLiveClient(snap);
+    });
     lcuWatcher.start();
     liveClientWatcher.start();
   }
@@ -465,12 +566,18 @@ export async function startHexWingServer(
     localUrl,
     primaryLanUrl: net.primaryUrl,
     getPhase: () => stateManager.getState().phase,
+    getState: () => stateManager.getState(),
     setRarity: (rarity, source) => {
       stateManager.setRarity(rarity, source);
     },
     setRarityAutoDetectEnabled: (enabled) => {
       stateManager.setRarityAutoDetectEnabled(enabled);
     },
+    setOverlayVisible: (visible) => {
+      stateManager.setOverlayVisible(visible);
+    },
+    triggerOcrScan: () => runOcrScan(),
+    subscribeState: (listener) => stateManager.subscribe(listener),
     close,
   };
 }

@@ -56,9 +56,8 @@ select {
   justify-content: space-between;
   gap: 8px;
   padding: 0 10px;
-  background: rgba(19, 26, 39, 0.94);
+  background: rgba(19, 26, 39, 0.98);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(10px);
 }
 
 .topbar-left {
@@ -1976,4 +1975,221 @@ select {
   border-top: 1px solid var(--border-subtle);
   background: rgba(11, 15, 23, 0.55);
   white-space: pre-wrap;
+}
+
+/* Top-Left Pinned Best-Build Bar & 3-Choice Augment Recommendation */
+
+.viewer-inner-stack {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pinned-build-wrap {
+  display: flex;
+  flex-direction: column;
+  background: rgba(13, 18, 29, 0.96);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pinned-build-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+}
+
+.pinned-build-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pinned-build-left::-webkit-scrollbar {
+  display: none;
+}
+
+.pinned-playstyle-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  background: rgba(200, 170, 110, 0.16);
+  color: var(--gold-bright);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pinned-spells {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pinned-spells img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.pinned-items {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.pinned-items img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+}
+
+.ocr-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(248, 113, 113, 0.16);
+  border-top: 1px solid rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+  font-size: 11px;
+}
+
+.ocr-error-bar button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ocr-panel {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(11, 15, 23, 0.94);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ocr-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ocr-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.ocr-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ocr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.ocr-card.best {
+  border-color: #facc15;
+  background: rgba(34, 28, 12, 0.88);
+}
+
+.ocr-card.trap {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.ocr-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.ocr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.ocr-badge.best {
+  color: #fde047;
+}
+
+.ocr-badge.trap {
+  color: #fca5a5;
+}
+
+.ocr-tier {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.ocr-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--gold-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ocr-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.ocr-wr {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--teal);
+}
+
+.ocr-card.best .ocr-wr {
+  color: #facc15;
+}
+
+.ocr-meta {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.ocr-note {
+  font-size: 10px;
+  color: #cbd5e1;
+  line-height: 1.4;
+  max-height: 42px;
+  overflow-y: auto;
 }

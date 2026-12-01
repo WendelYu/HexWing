@@ -4,6 +4,7 @@ import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
+import { PinnedBuildBar } from './components/PinnedBuildBar';
 import { QrModal } from './components/QrModal';
 import { SimulatorModal } from './components/SimulatorModal';
 import { SiteManagerModal } from './components/SiteManagerModal';
@@ -59,6 +60,11 @@ export function App() {
     fetchHeroModules,
     saveLayouts,
     resetLayouts,
+    triggerOcrScan,
+    triggerSimulateOcr,
+    clearOcrChoices,
+    pickAugment,
+    toggleOverlay,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
@@ -189,31 +195,44 @@ export function App() {
     (update.status === 'available' || update.status === 'downloaded');
 
   const viewerNode = (
-    <SiteViewer
-      champion={effectiveChampion}
-      site={activeSite}
-      allEnabledSites={enabledSites}
-      resolvedUrl={resolvedUrl}
-      state={state}
-      heroModules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
-      layouts={layouts}
-      isLandscape={isLandscape}
-      benchChampions={benchChampions}
-      iframeReloadNonce={iframeReloadNonce}
-      onSelectSite={selectSite}
-      onSelectPreview={setPreviewChampionId}
-      onRequestHeroModules={(id) => {
-        void fetchHeroModules(id);
-      }}
-      onSetRarity={(rarity, source) => {
-        void setRarity(rarity, source);
-      }}
-      onSaveLayouts={saveLayouts}
-      onResetLayouts={resetLayouts}
-      onStartRandomSim={() => void triggerRandomSimulation()}
-      onOpenSearch={() => setModal('search')}
-      onOpenSites={() => setModal('sites')}
-    />
+    <div className="viewer-inner-stack">
+      <PinnedBuildBar
+        champion={effectiveChampion}
+        modules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
+        state={state}
+        onRequestModules={(id) => {
+          void fetchHeroModules(id);
+        }}
+        onTriggerOcr={triggerOcrScan}
+        onClearChoices={clearOcrChoices}
+        onPickAugment={pickAugment}
+      />
+      <SiteViewer
+        champion={effectiveChampion}
+        site={activeSite}
+        allEnabledSites={enabledSites}
+        resolvedUrl={resolvedUrl}
+        state={state}
+        heroModules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
+        layouts={layouts}
+        isLandscape={isLandscape}
+        benchChampions={benchChampions}
+        iframeReloadNonce={iframeReloadNonce}
+        onSelectSite={selectSite}
+        onSelectPreview={setPreviewChampionId}
+        onRequestHeroModules={(id) => {
+          void fetchHeroModules(id);
+        }}
+        onSetRarity={(rarity, source) => {
+          void setRarity(rarity, source);
+        }}
+        onSaveLayouts={saveLayouts}
+        onResetLayouts={resetLayouts}
+        onStartRandomSim={() => void triggerRandomSimulation()}
+        onOpenSearch={() => setModal('search')}
+        onOpenSites={() => setModal('sites')}
+      />
+    </div>
   );
 
   return (
@@ -356,6 +375,8 @@ export function App() {
           onStopSim={stopSimulation}
           onSetRarity={setRarity}
           onSetAutoDetect={setAutoDetect}
+          onSimulateOcr={triggerSimulateOcr}
+          onToggleOverlay={toggleOverlay}
         />
       )}
 

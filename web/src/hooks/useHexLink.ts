@@ -49,6 +49,12 @@ const INITIAL_STATE: LiveState = {
   activeRarity: null,
   raritySource: 'none',
   rarityAutoDetectEnabled: false,
+  detectedChoices: [],
+  detectedAt: null,
+  ocrBusy: false,
+  ocrError: null,
+  pickedAugmentIds: [],
+  overlayVisible: true,
   updatedAt: 0,
 };
 
@@ -391,6 +397,48 @@ export function useHexLink() {
     }
   }, []);
 
+  const triggerOcrScan = useCallback(async () => {
+    const res = await fetch('/api/ocr/scan', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const triggerSimulateOcr = useCallback(async (rarity?: AugmentRarity) => {
+    const res = await fetch('/api/ocr/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rarity ? { rarity } : {}),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const clearOcrChoices = useCallback(async () => {
+    const res = await fetch('/api/ocr/clear', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const pickAugment = useCallback(async (augmentId: string) => {
+    const res = await fetch('/api/augments/pick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ augmentId }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const toggleOverlay = useCallback(async (visible: boolean) => {
+    const res = await fetch('/api/overlay/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visible }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
   return {
     state,
     sites,
@@ -425,5 +473,10 @@ export function useHexLink() {
     fetchHeroModules,
     saveLayouts,
     resetLayouts,
+    triggerOcrScan,
+    triggerSimulateOcr,
+    clearOcrChoices,
+    pickAugment,
+    toggleOverlay,
   };
 }

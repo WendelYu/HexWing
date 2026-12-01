@@ -17,6 +17,8 @@ interface SimulatorModalProps {
   onStopSim: () => Promise<void>;
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => Promise<void>;
   onSetAutoDetect: (enabled: boolean) => Promise<void>;
+  onSimulateOcr: (rarity?: AugmentRarity) => Promise<void>;
+  onToggleOverlay: (visible: boolean) => Promise<void>;
 }
 
 export function SimulatorModal({
@@ -29,6 +31,8 @@ export function SimulatorModal({
   onStopSim,
   onSetRarity,
   onSetAutoDetect,
+  onSimulateOcr,
+  onToggleOverlay,
 }: SimulatorModalProps) {
   const [selectedChampId, setSelectedChampId] = useState<number>(
     state.currentChampionId ?? champions.find((c) => c.id === 901)?.id ?? champions[0]?.id ?? 901,
@@ -228,17 +232,36 @@ export function SimulatorModal({
               </button>
             </div>
             <div className="diag-item" style={{ padding: '8px 10px' }}>
-              <span style={{ fontSize: 12 }}>电脑画面自动识别银/金/彩</span>
+              <span style={{ fontSize: 12 }}>电脑左上角出装悬浮窗 (Alt+H)</span>
               <button
                 type="button"
-                className={`mini-btn ${state.rarityAutoDetectEnabled ? 'active' : ''}`}
-                onClick={() => void onSetAutoDetect(!state.rarityAutoDetectEnabled)}
+                className={`mini-btn ${state.overlayVisible ? 'active' : ''}`}
+                onClick={() => void onToggleOverlay(!state.overlayVisible)}
               >
-                {state.rarityAutoDetectEnabled ? '已开启' : '已关闭'}
+                {state.overlayVisible ? '已开启' : '已隐藏'}
               </button>
             </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                className="primary-btn"
+                style={{ flex: 1, padding: '8px 12px', fontSize: 12 }}
+                onClick={() => {
+                  void onSimulateOcr();
+                  onClose();
+                }}
+              >
+                模拟识别海克斯三选一（测试推荐效果）
+              </button>
+            </div>
+
+            <div className="diag-item" style={{ padding: '8px 10px' }}>
+              <span style={{ fontSize: 12 }}>按需识图热键 (不占游戏帧率)</span>
+              <span style={{ fontSize: 11, color: '#0ac8b9', fontWeight: 700 }}>F2 / Alt+Q</span>
+            </div>
             <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.5 }}>
-              注：画面自动识别仅在电脑桌面客户端对局时生效，建议将游戏显示设为「无边框模式」；快捷键 Alt+1/2/3 随时可用。
+              注：已移除后台持续截屏以保证游戏满帧。游戏内弹出三选一时按 F2 或 Alt+Q 瞬间识别 3 个海克斯并推荐最高胜率选项；无边框窗口模式效果最佳。
             </div>
           </div>
         </div>

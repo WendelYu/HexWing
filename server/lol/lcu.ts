@@ -81,6 +81,7 @@ export class LcuWatcher extends EventEmitter {
   private discoverTimer: NodeJS.Timeout | null = null;
   private safetyPollTimer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private paused = false;
   private warnedAdminHint = false;
   private lastSnapshot: LcuSnapshot = {
     connected: false,
@@ -96,7 +97,15 @@ export class LcuWatcher extends EventEmitter {
     void this.tick();
     this.discoverTimer = setInterval(() => {
       void this.tick();
-    }, 4000);
+    }, 8000);
+  }
+
+  setPaused(paused: boolean): void {
+    const wasPaused = this.paused;
+    this.paused = paused;
+    if (wasPaused && !paused && !this.stopped) {
+      void this.tick();
+    }
   }
 
   stop(): void {
@@ -118,7 +127,7 @@ export class LcuWatcher extends EventEmitter {
   }
 
   private async tick(): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.credentials) {
       await this.syncFromRest(this.credentials);
       return;
@@ -144,6 +153,10 @@ export class LcuWatcher extends EventEmitter {
 
   private async discoverCredentials(): Promise<LcuCredentials | null> {
     if (process.platform === 'win32') {
+      if (this.warnedAdminHint) {
+        return this.scanLockfiles(WINDOWS_LOCKFILE_CANDIDATES);
+      }
+
       try {
         const { stdout } = await execAsync(
           'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'LeagueClientUx.exe\'\\" | Select-Object -ExpandProperty CommandLine"',

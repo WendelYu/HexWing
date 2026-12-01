@@ -31,6 +31,25 @@ export type AugmentRarity = 'prismatic' | 'gold' | 'silver';
 
 export type RaritySource = 'none' | 'screen' | 'hotkey' | 'simulator' | 'manual';
 
+export interface DetectedAugmentChoice {
+  slot: 0 | 1 | 2;
+  augmentId: string;
+  name: string;
+  rarity: AugmentRarity;
+  rawText: string;
+  confidence: number;
+  winRate?: number;
+  delta?: number;
+  games?: number;
+  lowSample?: boolean;
+  tier?: AugmentTier;
+  isMustPick?: boolean;
+  isTrap?: boolean;
+  cchappyNote?: string;
+  recommended: boolean;
+  reason: string;
+}
+
 export interface LiveState {
   phase: GamePhase;
   source: 'none' | 'lcu' | 'liveclient' | 'simulator';
@@ -45,6 +64,12 @@ export interface LiveState {
   activeRarity: AugmentRarity | null;
   raritySource: RaritySource;
   rarityAutoDetectEnabled: boolean;
+  detectedChoices: DetectedAugmentChoice[];
+  detectedAt: number | null;
+  ocrBusy: boolean;
+  ocrError: string | null;
+  pickedAugmentIds: string[];
+  overlayVisible: boolean;
   updatedAt: number;
 }
 

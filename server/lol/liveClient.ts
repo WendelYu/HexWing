@@ -7,6 +7,8 @@ export interface LiveClientSnapshot {
   currentChampionId: number | null;
   allyChampionIds: number[];
   enemyChampionIds: number[];
+  playerLevel: number | null;
+  gameTime: number | null;
 }
 
 interface AllGameDataResponse {
@@ -14,6 +16,10 @@ interface AllGameDataResponse {
     riotId?: string;
     riotIdGameName?: string;
     summonerName?: string;
+    level?: number;
+  };
+  gameData?: {
+    gameTime?: number;
   };
   allPlayers?: Array<{
     riotId?: string;
@@ -29,6 +35,7 @@ export class LiveClientWatcher extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
   private wasConnected = false;
+  private hasActiveChampion = false;
 
   constructor(private readonly registry: ChampionRegistry) {
     super();
@@ -36,18 +43,25 @@ export class LiveClientWatcher extends EventEmitter {
 
   start(): void {
     this.stopped = false;
-    void this.poll();
-    this.timer = setInterval(() => {
-      void this.poll();
-    }, 2500);
+    void this.pollLoop();
   }
 
   stop(): void {
     this.stopped = true;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  private async pollLoop(): Promise<void> {
+    if (this.stopped) return;
+    await this.poll();
+    if (this.stopped) return;
+    const delayMs = this.wasConnected && this.hasActiveChampion ? 5000 : 3000;
+    this.timer = setTimeout(() => {
+      void this.pollLoop();
+    }, delayMs);
   }
 
   private async poll(): Promise<void> {
@@ -63,15 +77,19 @@ export class LiveClientWatcher extends EventEmitter {
         console.log('[LiveClient] 检测到对局进行中 (127.0.0.1:2999)');
       }
       this.wasConnected = true;
+      this.hasActiveChampion = snapshot.currentChampionId !== null;
       this.emit('update', snapshot);
     } catch {
       if (this.wasConnected) {
         this.wasConnected = false;
+        this.hasActiveChampion = false;
         this.emit('update', {
           connected: false,
           currentChampionId: null,
           allyChampionIds: [],
           enemyChampionIds: [],
+          playerLevel: null,
+          gameTime: null,
         } satisfies LiveClientSnapshot);
       }
     }
@@ -116,6 +134,8 @@ export class LiveClientWatcher extends EventEmitter {
       currentChampionId: myChamp?.id ?? null,
       allyChampionIds,
       enemyChampionIds,
+      playerLevel: typeof active?.level === 'number' ? active.level : null,
+      gameTime: typeof data.gameData?.gameTime === 'number' ? data.gameData.gameTime : null,
     };
   }
 }

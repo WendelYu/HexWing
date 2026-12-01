@@ -3,8 +3,14 @@ import test from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ChampionInfo, SiteConfig } from '../shared/types.js';
+import type {
+  CCHappyHeroData,
+  ChampionInfo,
+  HeroHexDetail,
+  SiteConfig,
+} from '../shared/types.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
+import { matchAugmentChoices, selectBestGuideForAugments } from '../server/augmentMatcher.js';
 import { decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
 import { computeAugmentTier } from '../server/hexData.js';
@@ -314,4 +320,165 @@ test('LayoutStore clamps colSpan/heightPx/scale and persists portrait/landscape 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('matchAugmentChoices fuzzily matches OCR lines, assigns slots, and recommends best winrate', () => {
+  const aramhex: HeroHexDetail = {
+    championId: 901,
+    patch: '16.23',
+    heroWinRate: 0.498,
+    augments: {
+      prismatic: [
+        {
+          id: '1048',
+          name: '珠光护手',
+          rarity: 'prismatic',
+          winRate: 0.562,
+          delta: 0.064,
+          games: 18000,
+          lowSample: false,
+          tier: 'S+',
+          isMustPick: true,
+          isTrap: false,
+        },
+        {
+          id: '1134',
+          name: '亮出你的剑',
+          rarity: 'prismatic',
+          winRate: 0.431,
+          delta: -0.067,
+          games: 4200,
+          lowSample: false,
+          tier: 'C',
+          isMustPick: false,
+          isTrap: true,
+        },
+        {
+          id: '1004',
+          name: '回归基本功',
+          rarity: 'prismatic',
+          winRate: 0.531,
+          delta: 0.033,
+          games: 9500,
+          lowSample: false,
+          tier: 'S',
+          isMustPick: false,
+          isTrap: false,
+        },
+      ],
+      gold: [],
+      silver: [],
+    },
+    coreBuilds: [],
+    spells: [],
+    topItems: [],
+  };
+
+  const cchappy: CCHappyHeroData = {
+    championId: 'Smolder',
+    slug: 'smolder',
+    guides: [
+      {
+        id: 'g1',
+        name: '常规出装',
+        startingItems: [],
+        summonerSpells: [],
+        coreItems: [],
+        optionalItems: [],
+        prismaticAugments: [
+          {
+            id: 1048,
+            name: '珠光护手',
+            iconUrl: '',
+            rarity: 'prismatic',
+            isMustPick: true,
+            gameplay: '技能暴击核心',
+          },
+        ],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [
+          {
+            id: 1134,
+            name: '亮出你的剑',
+            iconUrl: '',
+            rarity: 'prismatic',
+            description: '变近战掉射程陷阱',
+          },
+        ],
+      },
+      {
+        id: 'g2',
+        name: '技能流',
+        startingItems: [],
+        summonerSpells: [],
+        coreItems: [],
+        optionalItems: [],
+        prismaticAugments: [
+          { id: 1004, name: '回归基本功', iconUrl: '', rarity: 'prismatic' },
+        ],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+    ],
+  };
+
+  const { choices, inferredRarity } = matchAugmentChoices(
+    [
+      { text: '亮出你的剑', cx: 0.24 },
+      { text: '珠光护干', cx: 0.5 }, // 1-char OCR typo
+      { text: '回归基本功', cx: 0.76 },
+    ],
+    aramhex,
+    cchappy,
+  );
+
+  assert.equal(inferredRarity, 'prismatic');
+  assert.equal(choices.length, 3);
+  assert.equal(choices[0].slot, 0);
+  assert.equal(choices[0].isTrap, true);
+  assert.equal(choices[1].slot, 1);
+  assert.equal(choices[1].name, '珠光护手');
+  assert.equal(choices[1].recommended, true);
+  assert.equal(choices[1].cchappyNote, '技能暴击核心');
+  assert.equal(choices[2].recommended, false);
+
+  assert.equal(selectBestGuideForAugments(cchappy, ['1004']), 1);
+  assert.equal(selectBestGuideForAugments(cchappy, ['1048']), 0);
+});
+
+test('LiveStateManager tracks detectedChoices, pickedAugmentIds, and resets on champion change', () => {
+  const manager = new LiveStateManager(false, true);
+  assert.equal(manager.getState().overlayVisible, true);
+
+  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.setDetectedChoices(
+    [
+      {
+        slot: 0,
+        augmentId: '1048',
+        name: '珠光护手',
+        rarity: 'prismatic',
+        rawText: '珠光护手',
+        confidence: 1,
+        winRate: 0.56,
+        recommended: true,
+        reason: '推荐首选 56.0%',
+      },
+    ],
+    'prismatic',
+    'screen',
+  );
+  assert.equal(manager.getState().detectedChoices.length, 1);
+  assert.equal(manager.getState().activeRarity, 'prismatic');
+
+  manager.addPickedAugment('1048');
+  assert.deepEqual(manager.getState().pickedAugmentIds, ['1048']);
+  assert.equal(manager.getState().detectedChoices.length, 0);
+
+  // Switching champion clears per-match picked augments
+  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 62 });
+  assert.deepEqual(manager.getState().pickedAugmentIds, []);
+  assert.equal(manager.getState().activeRarity, null);
 });

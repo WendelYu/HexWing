@@ -1,4 +1,9 @@
-import type { AugmentRarity, LiveState, RaritySource } from '../shared/types.js';
+import type {
+  AugmentRarity,
+  DetectedAugmentChoice,
+  LiveState,
+  RaritySource,
+} from '../shared/types.js';
 import type { LiveClientSnapshot } from './lol/liveClient.js';
 import type { LcuSnapshot } from './lol/lcu.js';
 
@@ -26,6 +31,8 @@ export class LiveStateManager {
     currentChampionId: null,
     allyChampionIds: [],
     enemyChampionIds: [],
+    playerLevel: null,
+    gameTime: null,
   };
 
   private simulation: SimulationConfig = {
@@ -40,13 +47,20 @@ export class LiveStateManager {
   private activeRarity: AugmentRarity | null = null;
   private raritySource: RaritySource = 'none';
   private rarityAutoDetectEnabled: boolean;
+  private detectedChoices: DetectedAugmentChoice[] = [];
+  private detectedAt: number | null = null;
+  private ocrBusy = false;
+  private ocrError: string | null = null;
+  private pickedAugmentIds: string[] = [];
+  private overlayVisible: boolean;
 
   private listeners = new Set<(state: LiveState) => void>();
   private currentState: LiveState;
   private lastSignature = '';
 
-  constructor(rarityAutoDetectEnabled = false) {
+  constructor(rarityAutoDetectEnabled = false, overlayVisible = false) {
     this.rarityAutoDetectEnabled = rarityAutoDetectEnabled;
+    this.overlayVisible = overlayVisible;
     this.currentState = this.computeState();
     this.lastSignature = this.signatureOf(this.currentState);
   }
@@ -58,6 +72,12 @@ export class LiveStateManager {
       simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
       rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
+      detectedChoices: this.detectedChoices,
+      detectedAt: this.detectedAt,
+      ocrBusy: this.ocrBusy,
+      ocrError: this.ocrError,
+      pickedAugmentIds: [...this.pickedAugmentIds],
+      overlayVisible: this.overlayVisible,
     };
 
     if (this.simulation.enabled) {
@@ -125,14 +145,25 @@ export class LiveStateManager {
     return JSON.stringify(rest);
   }
 
+  private clearPerMatchState(): void {
+    this.activeRarity = null;
+    this.raritySource = 'none';
+    this.detectedChoices = [];
+    this.detectedAt = null;
+    this.ocrError = null;
+    this.pickedAugmentIds = [];
+  }
+
   private recomputeAndNotify(): void {
     const prevPhase = this.currentState?.phase ?? 'Idle';
+    const prevChampId = this.currentState?.currentChampionId ?? null;
     let next = this.computeState();
-    if (prevPhase !== 'Idle' && next.phase === 'Idle') {
-      this.activeRarity = null;
-      this.raritySource = 'none';
+
+    if ((prevPhase !== 'Idle' && next.phase === 'Idle') || (prevChampId !== null && next.currentChampionId !== null && prevChampId !== next.currentChampionId)) {
+      this.clearPerMatchState();
       next = this.computeState();
     }
+
     const sig = this.signatureOf(next);
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
@@ -173,8 +204,7 @@ export class LiveStateManager {
       allyChampionIds: [],
       enemyChampionIds: [],
     };
-    this.activeRarity = null;
-    this.raritySource = 'none';
+    this.clearPerMatchState();
     this.recomputeAndNotify();
     return this.currentState;
   }
@@ -188,6 +218,63 @@ export class LiveStateManager {
 
   setRarityAutoDetectEnabled(enabled: boolean): LiveState {
     this.rarityAutoDetectEnabled = enabled;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setOcrBusy(busy: boolean): LiveState {
+    this.ocrBusy = busy;
+    if (busy) this.ocrError = null;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setDetectedChoices(
+    choices: DetectedAugmentChoice[],
+    inferredRarity: AugmentRarity | null,
+    source: RaritySource = 'screen',
+  ): LiveState {
+    this.ocrBusy = false;
+    this.ocrError = null;
+    this.detectedChoices = choices;
+    this.detectedAt = choices.length > 0 ? Date.now() : null;
+    if (inferredRarity) {
+      this.activeRarity = inferredRarity;
+      this.raritySource = source;
+    }
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setOcrError(error: string | null): LiveState {
+    this.ocrBusy = false;
+    this.ocrError = error;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  clearDetectedChoices(): LiveState {
+    this.detectedChoices = [];
+    this.detectedAt = null;
+    this.ocrError = null;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  addPickedAugment(augmentId: string): LiveState {
+    const clean = String(augmentId).trim();
+    if (clean && !this.pickedAugmentIds.includes(clean)) {
+      this.pickedAugmentIds = [...this.pickedAugmentIds, clean];
+    }
+    this.detectedChoices = [];
+    this.detectedAt = null;
+    this.ocrError = null;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setOverlayVisible(visible: boolean): LiveState {
+    this.overlayVisible = visible;
     this.recomputeAndNotify();
     return this.currentState;
   }
