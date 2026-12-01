@@ -54,6 +54,16 @@ const INITIAL_STATE: LiveState = {
   ocrBusy: false,
   ocrError: null,
   pickedAugmentIds: [],
+  selectedGuideIndex: null,
+  autoOcrEnabled: false,
+  ocrStatus: {
+    ready: false,
+    checking: false,
+    installing: false,
+    platform: 'unknown',
+    availableLanguages: [],
+    installCommand: 'Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"',
+  },
   overlayVisible: true,
   updatedAt: 0,
 };
@@ -439,6 +449,42 @@ export function useHexLink() {
     if (data.state) setState(data.state);
   }, []);
 
+  const setBuildGuide = useCallback(
+    async (payload: { guideIndex?: number | null; step?: 1 | -1 }) => {
+      const res = await fetch('/api/build-guide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { state?: LiveState };
+      if (data.state) setState(data.state);
+    },
+    [],
+  );
+
+  const setAutoOcrEnabled = useCallback(async (enabled: boolean) => {
+    const res = await fetch('/api/ocr/auto-toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const checkOcrEnv = useCallback(async () => {
+    const res = await fetch('/api/ocr/check', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
+  const installOcrPack = useCallback(async () => {
+    const res = await fetch('/api/ocr/install-pack', { method: 'POST' });
+    const data = (await res.json()) as { started: boolean; message: string; state?: LiveState };
+    if (data.state) setState(data.state);
+    return { started: Boolean(data.started), message: data.message || '' };
+  }, []);
+
   return {
     state,
     sites,
@@ -478,5 +524,9 @@ export function useHexLink() {
     clearOcrChoices,
     pickAugment,
     toggleOverlay,
+    setBuildGuide,
+    setAutoOcrEnabled,
+    checkOcrEnv,
+    installOcrPack,
   };
 }

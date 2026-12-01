@@ -33,13 +33,14 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
     }
     .hero-left {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
+      flex: 1;
     }
     .hero-icon {
       width: 24px;
@@ -53,6 +54,41 @@
       font-weight: 700;
       color: #f0e6d2;
       white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .guide-switcher {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 5px;
+      background: rgba(10, 200, 185, 0.16);
+      border: 1px solid rgba(10, 200, 185, 0.48);
+      overflow: hidden;
+      min-width: 0;
+      max-width: 190px;
+    }
+    .sw-btn, .guide-pill-btn {
+      border: 0;
+      background: none;
+      color: #5eead4;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      line-height: 1.4;
+      padding: 1px 5px;
+    }
+    .sw-btn {
+      color: #a7f3d0;
+      padding: 1px 4px;
+      flex-shrink: 0;
+    }
+    .sw-btn:hover, .guide-pill-btn:hover {
+      background: rgba(10, 200, 185, 0.25);
+    }
+    .guide-pill-btn {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .guide-pill {
       font-size: 10px;
@@ -63,6 +99,8 @@
       border: 1px solid rgba(10, 200, 185, 0.45);
       color: #5eead4;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .skill-pill {
       font-size: 10px;
@@ -72,6 +110,7 @@
       background: rgba(200, 170, 110, 0.2);
       color: #fde047;
       white-space: nowrap;
+      flex-shrink: 0;
     }
     .spells-row {
       display: flex;
@@ -105,6 +144,9 @@
       font-size: 10px;
       color: #94a3b8;
       white-space: nowrap;
+    }
+    .hud-hint.auto-on {
+      color: #5eead4;
     }
     .choices-row {
       display: grid;
@@ -168,6 +210,42 @@
       var state = null;
       var championsMap = {};
       var modulesCache = {};
+      var lastClickable = false;
+
+      function setInteractive(clickable) {
+        var next = Boolean(clickable);
+        if (next === lastClickable) return;
+        lastClickable = next;
+        if (window.hexwingOverlay && typeof window.hexwingOverlay.setClickable === 'function') {
+          window.hexwingOverlay.setClickable(next);
+        }
+      }
+
+      document.addEventListener('pointerover', function (e) {
+        var hit = e.target && e.target.closest ? e.target.closest('.interactive-hit') : null;
+        setInteractive(Boolean(hit));
+      });
+
+      document.addEventListener('pointerout', function (e) {
+        var rel = e.relatedTarget;
+        var hit = rel && rel.closest ? rel.closest('.interactive-hit') : null;
+        if (!hit) setInteractive(false);
+      });
+
+      document.addEventListener('mouseleave', function () {
+        setInteractive(false);
+      });
+
+      hud.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-step]') : null;
+        if (!btn) return;
+        var step = Number(btn.getAttribute('data-step')) === -1 ? -1 : 1;
+        fetch('/api/build-guide', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ step: step })
+        }).catch(function () {});
+      });
 
       function esc(s) {
         return String(s || '')
@@ -177,31 +255,76 @@
           .replace(/"/g, '&quot;');
       }
 
-      function pickGuide(cchappy, pickedIds) {
-        if (!cchappy || !cchappy.guides || cchappy.guides.length === 0) return null;
-        if (!pickedIds || pickedIds.length === 0 || cchappy.guides.length === 1) {
-          return cchappy.guides[0];
+      function buildOptions(mod) {
+        var options = [];
+        var cchappy = mod && mod.cchappy ? mod.cchappy : null;
+        var aram = mod && mod.aramhex ? mod.aramhex : null;
+        var defaultSpells = (aram && aram.spells && aram.spells.length) ? aram.spells[0].spells : [];
+
+        if (cchappy && cchappy.guides && cchappy.guides.length) {
+          for (var i = 0; i < cchappy.guides.length; i++) {
+            var g = cchappy.guides[i];
+            var all = [].concat(g.prismaticAugments || [], g.goldAugments || [], g.silverAugments || []);
+            var augIds = [];
+            for (var a = 0; a < all.length; a++) augIds.push(String(all[a].id));
+            var items = (g.coreItems && g.coreItems.length) ? g.coreItems.slice(0, 6) : ((g.startingItems || []).slice(0, 6));
+            options.push({
+              name: g.name,
+              skillText: g.primarySkill ? ('主' + g.primarySkill + '副' + (g.secondarySkill || '-')) : '',
+              spells: (g.summonerSpells && g.summonerSpells.length) ? g.summonerSpells : defaultSpells,
+              items: items,
+              augmentIds: augIds
+            });
+          }
         }
+
+        if (aram && aram.coreBuilds && aram.coreBuilds.length) {
+          var maxAram = options.length > 0 ? 2 : 3;
+          var count = 0;
+          for (var b = 0; b < aram.coreBuilds.length && count < maxAram; b++) {
+            var cb = aram.coreBuilds[b];
+            if (!cb.items || !cb.items.length) continue;
+            count++;
+            options.push({
+              name: '高胜率核心 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)',
+              skillText: '',
+              spells: defaultSpells,
+              items: cb.items.slice(0, 6),
+              augmentIds: []
+            });
+          }
+        }
+
+        return options;
+      }
+
+      function resolveActiveIdx(options, selectedIdx, pickedIds) {
+        if (!options.length) return 0;
+        if (typeof selectedIdx === 'number' && selectedIdx >= 0 && selectedIdx < options.length) {
+          return selectedIdx;
+        }
+        if (!pickedIds || !pickedIds.length) return 0;
         var set = {};
         for (var i = 0; i < pickedIds.length; i++) set[String(pickedIds[i])] = true;
         var bestIdx = 0;
         var bestHits = -1;
-        for (var gIdx = 0; gIdx < cchappy.guides.length; gIdx++) {
-          var g = cchappy.guides[gIdx];
-          var all = [].concat(g.prismaticAugments || [], g.goldAugments || [], g.silverAugments || []);
+        for (var o = 0; o < options.length; o++) {
+          var ids = options[o].augmentIds;
+          if (!ids.length) continue;
           var hits = 0;
-          for (var aIdx = 0; aIdx < all.length; aIdx++) {
-            if (set[String(all[aIdx].id)]) hits++;
+          for (var k = 0; k < ids.length; k++) {
+            if (set[ids[k]]) hits++;
           }
           if (hits > bestHits) {
             bestHits = hits;
-            bestIdx = gIdx;
+            bestIdx = o;
           }
         }
-        return cchappy.guides[bestIdx];
+        return bestIdx;
       }
 
       function render() {
+        setInteractive(false);
         if (!state || !state.currentChampionId) {
           hud.innerHTML = '';
           return;
@@ -211,27 +334,34 @@
           hud.innerHTML = '';
           return;
         }
+
         var mod = modulesCache[champ.id];
-        var guide = mod && mod.cchappy ? pickGuide(mod.cchappy, state.pickedAugmentIds) : null;
-        var aram = mod && mod.aramhex ? mod.aramhex : null;
+        var options = buildOptions(mod);
+        var activeIdx = resolveActiveIdx(options, state.selectedGuideIndex, state.pickedAugmentIds);
+        var active = options[activeIdx] || null;
 
-        var guideName = guide ? guide.name : (aram && aram.coreBuilds && aram.coreBuilds.length ? '高胜率核心装' : '最佳出装');
-        var skillText = guide && guide.primarySkill ? ('主' + guide.primarySkill + '副' + (guide.secondarySkill || '-')) : '';
-        var spells = (guide && guide.summonerSpells && guide.summonerSpells.length)
-          ? guide.summonerSpells
-          : (aram && aram.spells && aram.spells.length ? aram.spells[0].spells : []);
+        var guideName = active ? active.name : '最佳出装';
+        var skillText = active ? active.skillText : '';
+        var spells = active ? active.spells : [];
+        var items = active ? active.items : [];
 
-        var items = [];
-        if (guide && guide.coreItems && guide.coreItems.length) {
-          items = guide.coreItems.slice(0, 6);
-        } else if (aram && aram.coreBuilds && aram.coreBuilds.length) {
-          items = aram.coreBuilds[0].items.slice(0, 6);
+        var guideControl = '';
+        if (options.length > 1) {
+          guideControl = '<div class="guide-switcher interactive-hit">'
+            + '<button type="button" class="sw-btn" data-step="-1" title="上一个玩法 (F3)">◀</button>'
+            + '<button type="button" class="guide-pill-btn" data-step="1" title="点击切换玩法 / 快捷键 F3">'
+            + esc(guideName) + ' ' + (activeIdx + 1) + '/' + options.length
+            + '</button>'
+            + '<button type="button" class="sw-btn" data-step="1" title="下一个玩法 (F3)">▶</button>'
+            + '</div>';
+        } else {
+          guideControl = '<span class="guide-pill">' + esc(guideName) + '</span>';
         }
 
         var html = '<div class="build-bar"><div class="build-top"><div class="hero-left">'
           + '<img class="hero-icon" src="' + esc(champ.iconUrl) + '" />'
           + '<span class="hero-name">' + esc(champ.zhName) + '</span>'
-          + '<span class="guide-pill">' + esc(guideName) + '</span>'
+          + guideControl
           + (skillText ? '<span class="skill-pill">' + esc(skillText) + '</span>' : '')
           + '</div><div class="spells-row">';
 
@@ -245,7 +375,12 @@
         for (var j = 0; j < items.length; j++) {
           html += '<img class="item-icon" src="' + esc(items[j].iconUrl) + '" title="' + esc(items[j].name) + '" />';
         }
-        html += '<span class="hud-hint">' + (state.ocrBusy ? '识别中...' : 'F2 识海克斯 · Alt+H 显隐') + '</span></div></div>';
+
+        var isAutoReady = Boolean(state.autoOcrEnabled && state.ocrStatus && state.ocrStatus.ready);
+        var hintText = state.ocrBusy
+          ? '识别中...'
+          : (isAutoReady ? '自动识海克斯 · F3切流派' : 'F2识海克斯 · F3切流派');
+        html += '<span class="hud-hint' + (isAutoReady ? ' auto-on' : '') + '">' + hintText + '</span></div></div>';
 
         var choices = state.detectedChoices || [];
         if (choices.length > 0) {

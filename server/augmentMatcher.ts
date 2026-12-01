@@ -187,7 +187,9 @@ export function matchAugmentChoices(
   lines: OcrTextLine[],
   aramhex: HeroHexDetail | null,
   cchappy: CCHappyHeroData | null,
+  options?: { minConfidence?: number },
 ): { choices: DetectedAugmentChoice[]; inferredRarity: AugmentRarity | null } {
+  const minConfidence = options?.minConfidence ?? 0.52;
   const dict = buildDictionary(aramhex, cchappy);
   if (dict.length === 0 || lines.length === 0) {
     return { choices: [], inferredRarity: null };
@@ -229,7 +231,7 @@ export function matchAugmentChoices(
       }
     }
 
-    if (bestEntry && bestScore >= 0.52) {
+    if (bestEntry && bestScore >= minConfidence) {
       candidates.push({
         slot,
         augmentId: bestEntry.augmentId,

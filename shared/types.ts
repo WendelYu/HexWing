@@ -50,6 +50,17 @@ export interface DetectedAugmentChoice {
   reason: string;
 }
 
+export interface OcrEnvStatus {
+  ready: boolean;
+  checking: boolean;
+  installing: boolean;
+  platform: string;
+  selectedLanguage?: string;
+  availableLanguages: string[];
+  error?: string;
+  installCommand: string;
+}
+
 export interface LiveState {
   phase: GamePhase;
   source: 'none' | 'lcu' | 'liveclient' | 'simulator';
@@ -69,6 +80,9 @@ export interface LiveState {
   ocrBusy: boolean;
   ocrError: string | null;
   pickedAugmentIds: string[];
+  selectedGuideIndex: number | null;
+  autoOcrEnabled: boolean;
+  ocrStatus: OcrEnvStatus;
   overlayVisible: boolean;
   updatedAt: number;
 }

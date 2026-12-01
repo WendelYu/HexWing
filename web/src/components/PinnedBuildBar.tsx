@@ -1,7 +1,10 @@
-import { AlertTriangle, Check, ScanSearch, Sparkles, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ScanSearch, Sparkles, Wrench, X } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import {
+  buildPlaystyleOptions,
+  resolveActivePlaystyleIndex,
+} from '../../../shared/buildGuides';
 import type {
-  CCHappyHeroData,
   ChampionInfo,
   HeroModulesPayload,
   LiveState,
@@ -12,28 +15,11 @@ interface PinnedBuildBarProps {
   modules: HeroModulesPayload | undefined;
   state: LiveState;
   onRequestModules: (championId: number) => void;
+  onChangeGuide: (payload: { guideIndex?: number | null; step?: 1 | -1 }) => Promise<void>;
   onTriggerOcr: () => Promise<void>;
   onClearChoices: () => Promise<void>;
   onPickAugment: (augmentId: string) => Promise<void>;
-}
-
-function matchBestGuideIndex(cchappy: CCHappyHeroData | null, pickedIds: string[]): number {
-  if (!cchappy || cchappy.guides.length <= 1 || pickedIds.length === 0) return 0;
-  const set = new Set(pickedIds.map(String));
-  let bestIdx = 0;
-  let bestHits = -1;
-  cchappy.guides.forEach((g, idx) => {
-    const all = [...g.prismaticAugments, ...g.goldAugments, ...g.silverAugments];
-    let hits = 0;
-    for (const a of all) {
-      if (set.has(String(a.id))) hits += 1;
-    }
-    if (hits > bestHits) {
-      bestHits = hits;
-      bestIdx = idx;
-    }
-  });
-  return bestIdx;
+  onOpenOcrSetup: () => void;
 }
 
 export function PinnedBuildBar({
@@ -41,73 +27,80 @@ export function PinnedBuildBar({
   modules,
   state,
   onRequestModules,
+  onChangeGuide,
   onTriggerOcr,
   onClearChoices,
   onPickAugment,
+  onOpenOcrSetup,
 }: PinnedBuildBarProps) {
-  const [manualGuideIdx, setManualGuideIdx] = useState<number | null>(null);
-
   useEffect(() => {
     if (champion) {
       onRequestModules(champion.id);
     }
-    setManualGuideIdx(null);
   }, [champion?.id, onRequestModules]);
-
-  useEffect(() => {
-    setManualGuideIdx(null);
-  }, [state.pickedAugmentIds.length]);
 
   const cchappy = modules?.cchappy ?? null;
   const aramhex = modules?.aramhex ?? null;
 
-  const autoGuideIdx = useMemo(
-    () => matchBestGuideIndex(cchappy, state.pickedAugmentIds),
-    [cchappy, state.pickedAugmentIds],
+  const options = useMemo(
+    () => buildPlaystyleOptions(aramhex, cchappy),
+    [aramhex, cchappy],
+  );
+
+  const activeGuideIdx = useMemo(
+    () => resolveActivePlaystyleIndex(options, state.selectedGuideIndex, state.pickedAugmentIds),
+    [options, state.selectedGuideIndex, state.pickedAugmentIds],
   );
 
   if (!champion) return null;
 
-  const guides = cchappy?.guides ?? [];
-  const activeGuideIdx =
-    manualGuideIdx !== null && manualGuideIdx < guides.length ? manualGuideIdx : autoGuideIdx;
-  const activeGuide = guides[activeGuideIdx] ?? null;
+  const activeOption = options[activeGuideIdx] ?? null;
+  const guideLabel = activeOption ? activeOption.name : '加载出装中';
+  const skillText = activeOption?.skillText ?? '';
+  const spells = activeOption?.spells ?? [];
+  const items = activeOption?.items ?? [];
+  const totalGuides = options.length;
 
-  const guideLabel = activeGuide
-    ? activeGuide.name
-    : aramhex?.coreBuilds.length
-      ? '高胜率核心'
-      : '加载出装中';
-
-  const skillText = activeGuide?.primarySkill
-    ? `主${activeGuide.primarySkill}副${activeGuide.secondarySkill || '-'}`
-    : '';
-
-  const spells = activeGuide?.summonerSpells.length
-    ? activeGuide.summonerSpells
-    : (aramhex?.spells[0]?.spells ?? []);
-
-  const items = activeGuide?.coreItems.length
-    ? activeGuide.coreItems.slice(0, 6)
-    : (aramhex?.coreBuilds[0]?.items.slice(0, 6) ?? []);
+  const ocrMissingWin =
+    state.ocrStatus.platform === 'win32' && !state.ocrStatus.checking && !state.ocrStatus.ready;
+  const autoOcrReady = state.autoOcrEnabled && state.ocrStatus.ready;
 
   return (
     <section className="pinned-build-wrap">
       <div className="pinned-build-bar">
         <div className="pinned-build-left">
-          <button
-            type="button"
-            className="pinned-playstyle-btn"
-            onClick={() => {
-              if (guides.length > 1) {
-                setManualGuideIdx((activeGuideIdx + 1) % guides.length);
-              }
-            }}
-            title={guides.length > 1 ? '点击切换流派出装' : '当前流派最佳出装'}
-          >
-            {guideLabel}
-            {guides.length > 1 ? ` (${activeGuideIdx + 1}/${guides.length})` : ''}
-          </button>
+          {totalGuides > 1 ? (
+            <div className="pinned-guide-switcher">
+              <button
+                type="button"
+                className="pinned-guide-step"
+                onClick={() => void onChangeGuide({ step: -1 })}
+                title="上一个流派出装 (桌面与手机同步)"
+                aria-label="上一个流派出装"
+              >
+                <ChevronLeft size={12} />
+              </button>
+              <button
+                type="button"
+                className="pinned-playstyle-btn in-group"
+                onClick={() => void onChangeGuide({ guideIndex: (activeGuideIdx + 1) % totalGuides })}
+                title="点击切换流派出装 (快捷键 F3 / Alt+E)"
+              >
+                {guideLabel} ({activeGuideIdx + 1}/{totalGuides})
+              </button>
+              <button
+                type="button"
+                className="pinned-guide-step"
+                onClick={() => void onChangeGuide({ step: 1 })}
+                title="下一个流派出装 (桌面与手机同步)"
+                aria-label="下一个流派出装"
+              >
+                <ChevronRight size={12} />
+              </button>
+            </div>
+          ) : (
+            <span className="pinned-playstyle-btn">{guideLabel}</span>
+          )}
 
           {skillText && <span className="cw-skill-chip">{skillText}</span>}
 
@@ -115,7 +108,7 @@ export function PinnedBuildBar({
             <div className="pinned-spells">
               {spells.map((sp) =>
                 sp.iconUrl ? (
-                  <img key={sp.id} src={sp.iconUrl} alt={sp.name} title={sp.name} />
+                  <img key={String(sp.id)} src={sp.iconUrl} alt={sp.name} title={sp.name} />
                 ) : null,
               )}
             </div>
@@ -123,29 +116,62 @@ export function PinnedBuildBar({
 
           <div className="pinned-items">
             {items.map((it) => (
-              <img key={it.id} src={it.iconUrl} alt={it.name} title={it.name} />
+              <img key={String(it.id)} src={it.iconUrl} alt={it.name} title={it.name} />
             ))}
           </div>
         </div>
 
-        <button
-          type="button"
-          className={`mini-btn active ${state.ocrBusy ? 'busy' : ''}`}
-          disabled={state.ocrBusy}
-          onClick={() => void onTriggerOcr()}
-          title="识别电脑屏幕当前海克斯三选一 (快捷键 F2 / Alt+Q)"
-        >
-          <ScanSearch size={12} />
-          {state.ocrBusy ? '识别中...' : '识别三选一'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          {ocrMissingWin ? (
+            <button
+              type="button"
+              className="mini-btn"
+              style={{ borderColor: 'rgba(251, 191, 36, 0.55)', color: '#fde68a' }}
+              onClick={onOpenOcrSetup}
+              title="点击查看中文 OCR 一键修复与教程"
+            >
+              <Wrench size={11} />
+              配OCR
+            </button>
+          ) : autoOcrReady ? (
+            <button
+              type="button"
+              className="mini-btn active"
+              onClick={onOpenOcrSetup}
+              title="对局中免快捷键自动识别海克斯中（点击设置）"
+            >
+              自动识图
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className={`mini-btn active ${state.ocrBusy ? 'busy' : ''}`}
+            disabled={state.ocrBusy}
+            onClick={() => void onTriggerOcr()}
+            title="立即识别电脑屏幕当前海克斯三选一 (快捷键 F2 / Alt+Q)"
+          >
+            <ScanSearch size={12} />
+            {state.ocrBusy ? '识别中...' : '识别三选一'}
+          </button>
+        </div>
       </div>
 
       {state.ocrError && (
         <div className="ocr-error-bar">
           <span>{state.ocrError}</span>
-          <button type="button" onClick={() => void onClearChoices()} aria-label="关闭提示">
-            <X size={13} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="ocr-fix-link"
+              onClick={onOpenOcrSetup}
+            >
+              一键修复 / 教程
+            </button>
+            <button type="button" onClick={() => void onClearChoices()} aria-label="关闭提示">
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
 

@@ -9,7 +9,18 @@ import type {
   HeroHexDetail,
   SiteConfig,
 } from '../shared/types.js';
+import {
+  buildPlaystyleOptions,
+  cyclePlaystyleIndex,
+  resolveActivePlaystyleIndex,
+} from '../shared/buildGuides.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
+import {
+  buildAutoOcrWorkerScript,
+  buildCheckOcrScript,
+  buildSingleShotOcrScript,
+  ZH_OCR_INSTALL_COMMAND,
+} from '../electron/augmentOcr.js';
 import { matchAugmentChoices, selectBestGuideForAugments } from '../server/augmentMatcher.js';
 import { decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
@@ -481,4 +492,148 @@ test('LiveStateManager tracks detectedChoices, pickedAugmentIds, and resets on c
   manager.setSimulation({ enabled: true, phase: 'InGame', championId: 62 });
   assert.deepEqual(manager.getState().pickedAugmentIds, []);
   assert.equal(manager.getState().activeRarity, null);
+});
+
+test('LiveStateManager manages selectedGuideIndex, autoOcrEnabled, ocrStatus, and clears auto choices', () => {
+  const manager = new LiveStateManager(false, true, true, { platform: 'win32', ready: true });
+  assert.equal(manager.getState().autoOcrEnabled, true);
+  assert.equal(manager.getState().ocrStatus.ready, true);
+  assert.equal(manager.getState().selectedGuideIndex, null);
+
+  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.setSelectedGuideIndex(2);
+  assert.equal(manager.getState().selectedGuideIndex, 2);
+
+  manager.setDetectedChoices(
+    [
+      {
+        slot: 0,
+        augmentId: '1048',
+        name: '珠光护手',
+        rarity: 'prismatic',
+        rawText: '珠光护手',
+        confidence: 0.95,
+        winRate: 0.56,
+        recommended: true,
+        reason: '推荐首选 56.0%',
+      },
+    ],
+    'prismatic',
+    'screen',
+  );
+  manager.clearAutoDetectedChoices();
+  assert.equal(manager.getState().detectedChoices.length, 0);
+
+  // Simulator-sourced choices remain untouched by auto-close
+  manager.setDetectedChoices(
+    [
+      {
+        slot: 0,
+        augmentId: '1048',
+        name: '珠光护手',
+        rarity: 'prismatic',
+        rawText: '珠光护手',
+        confidence: 1,
+        winRate: 0.56,
+        recommended: true,
+        reason: '推荐首选 56.0%',
+      },
+    ],
+    'prismatic',
+    'simulator',
+  );
+  manager.clearAutoDetectedChoices();
+  assert.equal(manager.getState().detectedChoices.length, 1);
+
+  manager.addPickedAugment('1048');
+  assert.equal(manager.getState().selectedGuideIndex, null);
+
+  manager.setAutoOcrEnabled(false);
+  manager.setOcrStatus({ ready: false, error: 'missing' });
+  assert.equal(manager.getState().autoOcrEnabled, false);
+  assert.equal(manager.getState().ocrStatus.ready, false);
+  assert.equal(manager.getState().ocrStatus.error, 'missing');
+});
+
+test('buildPlaystyleOptions and cycling unify CCHappy guides with AramHex core builds', () => {
+  const cchappy: CCHappyHeroData = {
+    championId: 'Smolder',
+    slug: 'smolder',
+    guides: [
+      {
+        id: 'g1',
+        name: '常规暴击',
+        primarySkill: 'Q',
+        secondarySkill: 'W',
+        startingItems: [],
+        summonerSpells: [],
+        coreItems: [{ id: 3508, name: '吸蓝刀', iconUrl: 'https://example.com/3508.png' }],
+        optionalItems: [],
+        prismaticAugments: [
+          { id: 1048, name: '珠光护手', iconUrl: '', rarity: 'prismatic' },
+        ],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+      {
+        id: 'g2',
+        name: '技能灼烧',
+        primarySkill: 'W',
+        secondarySkill: 'E',
+        startingItems: [],
+        summonerSpells: [],
+        coreItems: [{ id: 6653, name: '大面具', iconUrl: 'https://example.com/6653.png' }],
+        optionalItems: [],
+        prismaticAugments: [
+          { id: 1004, name: '回归基本功', iconUrl: '', rarity: 'prismatic' },
+        ],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+    ],
+  };
+
+  const aramhex: HeroHexDetail = {
+    championId: 901,
+    patch: '16.23',
+    augments: { prismatic: [], gold: [], silver: [] },
+    coreBuilds: [
+      {
+        items: [{ id: '3031', name: '无尽之刃', iconUrl: 'https://example.com/3031.png' }],
+        winRate: 0.548,
+        pickRate: 0.31,
+        games: 1200,
+      },
+    ],
+    spells: [],
+    topItems: [],
+  };
+
+  const options = buildPlaystyleOptions(aramhex, cchappy);
+  assert.equal(options.length, 3);
+  assert.equal(options[0].name, '常规暴击');
+  assert.equal(options[2].name, '高胜率核心 #1 (54.8%)');
+  assert.equal(resolveActivePlaystyleIndex(options, null, ['1004']), 1);
+  assert.equal(resolveActivePlaystyleIndex(options, 2, ['1004']), 2);
+  assert.equal(cyclePlaystyleIndex(3, 2, 1), 0);
+  assert.equal(cyclePlaystyleIndex(3, 0, -1), 2);
+});
+
+test('PowerShell WinRT OCR scripts include required projections and zero-FPS guards', () => {
+  const check = buildCheckOcrScript();
+  const single = buildSingleShotOcrScript();
+  const worker = buildAutoOcrWorkerScript();
+
+  for (const script of [check, single, worker]) {
+    assert.ok(script.includes('[Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]'));
+    assert.ok(script.includes('[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]'));
+    assert.ok(script.includes('AvailableRecognizerLanguages'));
+    assert.ok(script.includes("'IAsyncOperation' + [char]96 + '1'"));
+  }
+  assert.ok(single.includes('SetProcessDPIAware'));
+  assert.ok(worker.includes('BelowNormal'));
+  assert.ok(worker.includes('auto_ocr'));
+  assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });

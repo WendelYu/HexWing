@@ -4,6 +4,7 @@ import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
+import { OcrSetupModal } from './components/OcrSetupModal';
 import { PinnedBuildBar } from './components/PinnedBuildBar';
 import { QrModal } from './components/QrModal';
 import { SimulatorModal } from './components/SimulatorModal';
@@ -14,7 +15,7 @@ import { type LayoutMode, TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
-type ModalType = 'search' | 'simulator' | 'sites' | 'update' | 'qr' | null;
+type ModalType = 'search' | 'ocr' | 'simulator' | 'sites' | 'update' | 'qr' | null;
 
 const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
 
@@ -65,11 +66,16 @@ export function App() {
     clearOcrChoices,
     pickAugment,
     toggleOverlay,
+    setBuildGuide,
+    setAutoOcrEnabled,
+    checkOcrEnv,
+    installOcrPack,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
+  const [dismissedOcrBanner, setDismissedOcrBanner] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
@@ -194,6 +200,12 @@ export function App() {
     !dismissedUpdateBanner &&
     (update.status === 'available' || update.status === 'downloaded');
 
+  const showOcrSetupBanner =
+    !dismissedOcrBanner &&
+    state.ocrStatus.platform === 'win32' &&
+    !state.ocrStatus.checking &&
+    !state.ocrStatus.ready;
+
   const viewerNode = (
     <div className="viewer-inner-stack">
       <PinnedBuildBar
@@ -203,9 +215,11 @@ export function App() {
         onRequestModules={(id) => {
           void fetchHeroModules(id);
         }}
+        onChangeGuide={setBuildGuide}
         onTriggerOcr={triggerOcrScan}
         onClearChoices={clearOcrChoices}
         onPickAugment={pickAugment}
+        onOpenOcrSetup={() => setModal('ocr')}
       />
       <SiteViewer
         champion={effectiveChampion}
@@ -250,6 +264,7 @@ export function App() {
         onCycleLayoutMode={cycleLayoutMode}
         onToggleWakeLock={() => void toggleWakeLock()}
         onOpenSearch={() => setModal('search')}
+        onOpenOcrSetup={() => setModal('ocr')}
         onOpenSimulator={() => setModal('simulator')}
         onOpenSites={() => setModal('sites')}
         onOpenUpdate={() => setModal('update')}
@@ -271,6 +286,26 @@ export function App() {
               type="button"
               className="mini-btn"
               onClick={() => setDismissedUpdateBanner(true)}
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showOcrSetupBanner && (
+        <div className="ocr-banner">
+          <span>
+            当前电脑尚未检测到简体中文 OCR 组件，自动识别海克斯三选一需先安装该组件
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button type="button" className="mini-btn active" onClick={() => setModal('ocr')}>
+              一键安装 / 教程
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => setDismissedOcrBanner(true)}
             >
               忽略
             </button>
@@ -364,6 +399,16 @@ export function App() {
         />
       )}
 
+      {modal === 'ocr' && (
+        <OcrSetupModal
+          state={state}
+          onClose={() => setModal(null)}
+          onCheckOcrEnv={checkOcrEnv}
+          onInstallOcrPack={installOcrPack}
+          onToggleAutoOcr={setAutoOcrEnabled}
+        />
+      )}
+
       {modal === 'simulator' && (
         <SimulatorModal
           state={state}
@@ -377,6 +422,8 @@ export function App() {
           onSetAutoDetect={setAutoDetect}
           onSimulateOcr={triggerSimulateOcr}
           onToggleOverlay={toggleOverlay}
+          onToggleAutoOcr={setAutoOcrEnabled}
+          onOpenOcrSetup={() => setModal('ocr')}
         />
       )}
 

@@ -2,8 +2,24 @@ import type {
   AugmentRarity,
   DetectedAugmentChoice,
   LiveState,
+  OcrEnvStatus,
   RaritySource,
 } from '../shared/types.js';
+
+export const DEFAULT_OCR_INSTALL_COMMAND =
+  'Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"';
+
+export function createDefaultOcrStatus(patch?: Partial<OcrEnvStatus>): OcrEnvStatus {
+  return {
+    ready: false,
+    checking: false,
+    installing: false,
+    platform: process.platform,
+    availableLanguages: [],
+    installCommand: DEFAULT_OCR_INSTALL_COMMAND,
+    ...patch,
+  };
+}
 import type { LiveClientSnapshot } from './lol/liveClient.js';
 import type { LcuSnapshot } from './lol/lcu.js';
 
@@ -52,15 +68,25 @@ export class LiveStateManager {
   private ocrBusy = false;
   private ocrError: string | null = null;
   private pickedAugmentIds: string[] = [];
+  private selectedGuideIndex: number | null = null;
+  private autoOcrEnabled: boolean;
+  private ocrStatus: OcrEnvStatus;
   private overlayVisible: boolean;
 
   private listeners = new Set<(state: LiveState) => void>();
   private currentState: LiveState;
   private lastSignature = '';
 
-  constructor(rarityAutoDetectEnabled = false, overlayVisible = false) {
+  constructor(
+    rarityAutoDetectEnabled = false,
+    overlayVisible = false,
+    autoOcrEnabled = false,
+    initialOcrStatus?: Partial<OcrEnvStatus>,
+  ) {
     this.rarityAutoDetectEnabled = rarityAutoDetectEnabled;
     this.overlayVisible = overlayVisible;
+    this.autoOcrEnabled = autoOcrEnabled;
+    this.ocrStatus = createDefaultOcrStatus(initialOcrStatus);
     this.currentState = this.computeState();
     this.lastSignature = this.signatureOf(this.currentState);
   }
@@ -77,6 +103,9 @@ export class LiveStateManager {
       ocrBusy: this.ocrBusy,
       ocrError: this.ocrError,
       pickedAugmentIds: [...this.pickedAugmentIds],
+      selectedGuideIndex: this.selectedGuideIndex,
+      autoOcrEnabled: this.autoOcrEnabled,
+      ocrStatus: { ...this.ocrStatus },
       overlayVisible: this.overlayVisible,
     };
 
@@ -152,6 +181,7 @@ export class LiveStateManager {
     this.detectedAt = null;
     this.ocrError = null;
     this.pickedAugmentIds = [];
+    this.selectedGuideIndex = null;
   }
 
   private recomputeAndNotify(): void {
@@ -261,6 +291,16 @@ export class LiveStateManager {
     return this.currentState;
   }
 
+  clearAutoDetectedChoices(): LiveState {
+    if (this.detectedChoices.length > 0 && this.raritySource === 'screen') {
+      this.detectedChoices = [];
+      this.detectedAt = null;
+      this.ocrError = null;
+      this.recomputeAndNotify();
+    }
+    return this.currentState;
+  }
+
   addPickedAugment(augmentId: string): LiveState {
     const clean = String(augmentId).trim();
     if (clean && !this.pickedAugmentIds.includes(clean)) {
@@ -269,6 +309,26 @@ export class LiveStateManager {
     this.detectedChoices = [];
     this.detectedAt = null;
     this.ocrError = null;
+    this.selectedGuideIndex = null;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setSelectedGuideIndex(index: number | null): LiveState {
+    this.selectedGuideIndex =
+      index !== null && Number.isFinite(index) ? Math.max(0, Math.floor(index)) : null;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setAutoOcrEnabled(enabled: boolean): LiveState {
+    this.autoOcrEnabled = enabled;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setOcrStatus(patch: Partial<OcrEnvStatus>): LiveState {
+    this.ocrStatus = { ...this.ocrStatus, ...patch };
     this.recomputeAndNotify();
     return this.currentState;
   }

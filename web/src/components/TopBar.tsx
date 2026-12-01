@@ -4,6 +4,7 @@ import {
   MonitorSmartphone,
   QrCode,
   RotateCw,
+  ScanSearch,
   Search,
   Settings2,
   Smartphone,
@@ -26,6 +27,7 @@ interface TopBarProps {
   onCycleLayoutMode: () => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
+  onOpenOcrSetup: () => void;
   onOpenSimulator: () => void;
   onOpenSites: () => void;
   onOpenUpdate: () => void;
@@ -45,6 +47,7 @@ export function TopBar({
   onCycleLayoutMode,
   onToggleWakeLock,
   onOpenSearch,
+  onOpenOcrSetup,
   onOpenSimulator,
   onOpenSites,
   onOpenUpdate,
@@ -74,6 +77,11 @@ export function TopBar({
     update.status === 'available' ||
     update.status === 'downloading' ||
     update.status === 'downloaded';
+
+  const needsOcrAttention =
+    state.ocrStatus.platform === 'win32' &&
+    !state.ocrStatus.checking &&
+    !state.ocrStatus.ready;
 
   const layoutLabel =
     layoutMode === 'auto'
@@ -138,6 +146,15 @@ export function TopBar({
         )}
         <button type="button" className="icon-btn" onClick={onOpenSearch} title="搜索或切换英雄">
           <Search size={17} />
+        </button>
+        <button
+          type="button"
+          className={`icon-btn icon-btn-badge ${state.autoOcrEnabled && state.ocrStatus.ready ? 'active' : ''}`}
+          onClick={onOpenOcrSetup}
+          title="海克斯自动识别与 OCR 环境设置"
+        >
+          <ScanSearch size={17} />
+          {needsOcrAttention && <span className="update-badge-dot" style={{ background: '#fbbf24' }} />}
         </button>
         <button
           type="button"

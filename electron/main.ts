@@ -10,7 +10,7 @@ import {
   shell,
 } from 'electron';
 import { type HexWingServerHandle, startHexWingServer } from '../server/index.js';
-import { captureAndOcrAugmentCards } from './augmentOcr.js';
+import { WindowsOcrService } from './augmentOcr.js';
 import { GameOverlayManager } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
 
@@ -22,6 +22,7 @@ let tray: Tray | null = null;
 let serverHandle: HexWingServerHandle | null = null;
 let updater: ElectronAppUpdater | null = null;
 let overlayManager: GameOverlayManager | null = null;
+let ocrService: WindowsOcrService | null = null;
 let unsubscribeState: (() => void) | null = null;
 let isQuitting = false;
 
@@ -77,6 +78,7 @@ function createOrShowMainWindow(): void {
 
 function refreshTrayMenu(primaryLanUrl: string): void {
   if (!tray) return;
+  const curState = serverHandle?.getState();
   const contextMenu = Menu.buildFromTemplate([
     {
       label: '打开 HexWing 主界面',
@@ -87,9 +89,27 @@ function refreshTrayMenu(primaryLanUrl: string): void {
       click: () => clipboard.writeText(primaryLanUrl),
     },
     {
-      label: '识别当前三选一海克斯 (F2 / Alt+Q)',
+      label: '自动识别海克斯三选一（免快捷键）',
+      type: 'checkbox',
+      checked: curState?.autoOcrEnabled ?? (process.platform === 'win32'),
+      click: (item) => {
+        serverHandle?.setAutoOcrEnabled(item.checked);
+        if (serverHandle && ocrService) {
+          const st = serverHandle.getState();
+          ocrService.syncState(st.phase, item.checked);
+        }
+      },
+    },
+    {
+      label: '手动识别当前三选一海克斯 (F2 / Alt+Q)',
       click: () => {
         void serverHandle?.triggerOcrScan();
+      },
+    },
+    {
+      label: '切换左上角流派出装 (F3 / Alt+E)',
+      click: () => {
+        void serverHandle?.cycleBuildGuide(1);
       },
     },
     {
@@ -145,6 +165,12 @@ function registerHotkeys(): void {
   tryReg('Alt+Q', () => {
     void serverHandle?.triggerOcrScan();
   });
+  tryReg('F3', () => {
+    void serverHandle?.cycleBuildGuide(1);
+  });
+  tryReg('Alt+E', () => {
+    void serverHandle?.cycleBuildGuide(1);
+  });
   tryReg('Alt+H', () => {
     if (!overlayManager || !serverHandle) return;
     const next = !overlayManager.isVisible();
@@ -163,9 +189,24 @@ async function bootApp(): Promise<void> {
   const dataDir = path.join(app.getPath('userData'), 'data');
   const webDistDir = path.join(app.getAppPath(), 'dist', 'web');
 
+  ocrService = new WindowsOcrService({
+    onAutoOcrLines: (lines) => {
+      void serverHandle?.handleAutoOcrLines(lines);
+    },
+    onAutoOcrClosed: () => {
+      serverHandle?.handleAutoOcrClosed();
+    },
+    onWorkerOcrMissing: () => {
+      if (ocrService) {
+        serverHandle?.setOcrStatus(ocrService.getStatus());
+      }
+    },
+  });
+
   updater = new ElectronAppUpdater(async () => {
     isQuitting = true;
     updater?.dispose();
+    ocrService?.dispose();
     overlayManager?.dispose();
     unsubscribeState?.();
     if (serverHandle) {
@@ -175,6 +216,7 @@ async function bootApp(): Promise<void> {
     }
   });
 
+  const initialAutoOcr = process.platform === 'win32';
   serverHandle = await startHexWingServer({
     port: 3000,
     host: '0.0.0.0',
@@ -183,8 +225,18 @@ async function bootApp(): Promise<void> {
     printQr: false,
     updater,
     rarityAutoDetectEnabled: false,
+    autoOcrEnabled: initialAutoOcr,
+    initialOcrStatus: ocrService.getStatus(),
     overlayVisible: true,
-    onTriggerOcrScan: () => captureAndOcrAugmentCards(),
+    onTriggerOcrScan: () => ocrService!.scanOnce(),
+    onToggleAutoOcr: (enabled) => {
+      if (serverHandle && ocrService) {
+        ocrService.syncState(serverHandle.getState().phase, enabled);
+        refreshTrayMenu(serverHandle.primaryLanUrl);
+      }
+    },
+    onCheckOcrEnv: () => ocrService!.checkEnvironment(),
+    onInstallOcrPack: () => ocrService!.installLanguagePack(),
     onToggleOverlay: (visible) => {
       overlayManager?.setVisible(visible);
       if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
@@ -196,12 +248,21 @@ async function bootApp(): Promise<void> {
   overlayManager.updateState(serverHandle.getState());
   unsubscribeState = serverHandle.subscribeState((nextState) => {
     overlayManager?.updateState(nextState);
+    ocrService?.syncState(nextState.phase, nextState.autoOcrEnabled);
   });
 
   createTray(serverHandle.primaryLanUrl);
   registerHotkeys();
   createOrShowMainWindow();
   updater.scheduleStartupCheck(6000);
+
+  void ocrService.checkEnvironment().then((envStatus) => {
+    if (!serverHandle) return;
+    serverHandle.setOcrStatus(envStatus);
+    const st = serverHandle.getState();
+    ocrService?.syncState(st.phase, st.autoOcrEnabled);
+    refreshTrayMenu(serverHandle.primaryLanUrl);
+  });
 }
 
 app.on('second-instance', () => {
@@ -223,6 +284,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   unsubscribeState?.();
+  ocrService?.dispose();
   overlayManager?.dispose();
 });
 
@@ -230,6 +292,7 @@ app.on('before-quit', (event) => {
   if (isQuitting && serverHandle) {
     event.preventDefault();
     updater?.dispose();
+    ocrService?.dispose();
     overlayManager?.dispose();
     unsubscribeState?.();
     const handle = serverHandle;

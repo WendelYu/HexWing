@@ -4,10 +4,16 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  buildPlaystyleOptions,
+  cyclePlaystyleIndex,
+  resolveActivePlaystyleIndex,
+} from '../shared/buildGuides.js';
 import type {
   AugmentRarity,
   GamePhase,
   LiveState,
+  OcrEnvStatus,
   RaritySource,
   SiteConfig,
   WsServerMessage,
@@ -33,8 +39,13 @@ export interface StartHexWingOptions {
   disableWatchers?: boolean;
   updater?: UpdateBridge;
   rarityAutoDetectEnabled?: boolean;
+  autoOcrEnabled?: boolean;
+  initialOcrStatus?: Partial<OcrEnvStatus>;
   overlayVisible?: boolean;
   onToggleAutoDetect?: (enabled: boolean) => void;
+  onToggleAutoOcr?: (enabled: boolean) => void;
+  onCheckOcrEnv?: () => Promise<OcrEnvStatus>;
+  onInstallOcrPack?: () => Promise<{ started: boolean; message: string }>;
   onTriggerOcrScan?: () => Promise<OcrTextLine[]>;
   onToggleOverlay?: (visible: boolean) => void;
 }
@@ -49,7 +60,12 @@ export interface HexWingServerHandle {
   getState: () => LiveState;
   setRarity: (rarity: AugmentRarity | null, source: RaritySource) => void;
   setRarityAutoDetectEnabled: (enabled: boolean) => void;
+  setAutoOcrEnabled: (enabled: boolean) => void;
+  setOcrStatus: (patch: Partial<OcrEnvStatus>) => void;
   setOverlayVisible: (visible: boolean) => void;
+  handleAutoOcrLines: (lines: OcrTextLine[]) => Promise<void>;
+  handleAutoOcrClosed: () => void;
+  cycleBuildGuide: (step?: 1 | -1) => Promise<LiveState>;
   triggerOcrScan: () => Promise<LiveState>;
   subscribeState: (listener: (state: LiveState) => void) => () => void;
   close: () => Promise<void>;
@@ -120,6 +136,8 @@ export async function startHexWingServer(
   const stateManager = new LiveStateManager(
     Boolean(options.rarityAutoDetectEnabled),
     Boolean(options.overlayVisible),
+    Boolean(options.autoOcrEnabled),
+    options.initialOcrStatus,
   );
   const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
 
@@ -273,7 +291,7 @@ export async function startHexWingServer(
 
   const runOcrScan = async (): Promise<LiveState> => {
     if (!options.onTriggerOcrScan) {
-      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版按 F2 识别或点击“模拟识别三选一”');
+      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版自动识别 / 按 F2 识别或点击“模拟识别三选一”');
     }
     if (stateManager.getState().ocrBusy) {
       return stateManager.getState();
@@ -296,8 +314,117 @@ export async function startHexWingServer(
     }
   };
 
+  const handleAutoOcrLines = async (lines: OcrTextLine[]): Promise<void> => {
+    const cur = stateManager.getState();
+    if (cur.phase !== 'InGame' || cur.simulationActive || !cur.currentChampionId || lines.length === 0) {
+      return;
+    }
+    const champ = registry.getById(cur.currentChampionId);
+    if (!champ) return;
+    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    const cchappy = await cchappyStore.getHeroData(champ);
+    const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy, {
+      minConfidence: 0.65,
+    });
+
+    const passesConfidenceGate =
+      choices.length >= 2 &&
+      (choices.length === 3 || choices.some((c) => c.confidence >= 0.78));
+    if (!passesConfidenceGate) return;
+
+    const prevIds = cur.detectedChoices
+      .map((c) => c.augmentId)
+      .sort()
+      .join(',');
+    const nextIds = choices
+      .map((c) => c.augmentId)
+      .sort()
+      .join(',');
+    if (prevIds && prevIds === nextIds) return;
+
+    stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
+  };
+
+  const cycleBuildGuide = async (step: 1 | -1 = 1): Promise<LiveState> => {
+    const cur = stateManager.getState();
+    if (!cur.currentChampionId) return cur;
+    const champ = registry.getById(cur.currentChampionId);
+    if (!champ) return cur;
+    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    const cchappy = await cchappyStore.getHeroData(champ);
+    const playstyles = buildPlaystyleOptions(aramhex, cchappy);
+    if (playstyles.length <= 1) return cur;
+    const currentIdx = resolveActivePlaystyleIndex(
+      playstyles,
+      cur.selectedGuideIndex,
+      cur.pickedAugmentIds,
+    );
+    const nextIdx = cyclePlaystyleIndex(playstyles.length, currentIdx, step);
+    return stateManager.setSelectedGuideIndex(nextIdx);
+  };
+
   app.post('/api/ocr/scan', async (_req, res) => {
     const state = await runOcrScan();
+    res.json({ state });
+  });
+
+  app.post('/api/ocr/auto-toggle', (req, res) => {
+    const body = (req.body ?? {}) as { enabled?: boolean };
+    const enabled = Boolean(body.enabled);
+    const state = stateManager.setAutoOcrEnabled(enabled);
+    options.onToggleAutoOcr?.(enabled);
+    res.json({ state });
+  });
+
+  app.post('/api/ocr/check', async (_req, res) => {
+    if (!options.onCheckOcrEnv) {
+      res.json({
+        state: stateManager.setOcrStatus({
+          checking: false,
+          error: '命令行模式不支持原生 OCR 检测，请使用桌面版 HexWing。',
+        }),
+      });
+      return;
+    }
+    stateManager.setOcrStatus({ checking: true });
+    const status = await options.onCheckOcrEnv();
+    const state = stateManager.setOcrStatus(status);
+    res.json({ state });
+  });
+
+  app.post('/api/ocr/install-pack', async (_req, res) => {
+    if (!options.onInstallOcrPack) {
+      res.json({
+        started: false,
+        message: '请在桌面版 HexWing 中点击一键安装，或用管理员 PowerShell 运行命令。',
+        state: stateManager.getState(),
+      });
+      return;
+    }
+    stateManager.setOcrStatus({ installing: true });
+    try {
+      const result = await options.onInstallOcrPack();
+      const state = stateManager.setOcrStatus({ installing: false });
+      res.json({ ...result, state });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const state = stateManager.setOcrStatus({ installing: false });
+      res.json({ started: false, message, state });
+    }
+  });
+
+  app.post('/api/build-guide', async (req, res) => {
+    const body = (req.body ?? {}) as { guideIndex?: number | null; step?: number };
+    if (body.step === 1 || body.step === -1) {
+      const state = await cycleBuildGuide(body.step);
+      res.json({ state });
+      return;
+    }
+    const idx =
+      typeof body.guideIndex === 'number' && Number.isFinite(body.guideIndex)
+        ? Math.max(0, Math.floor(body.guideIndex))
+        : null;
+    const state = stateManager.setSelectedGuideIndex(idx);
     res.json({ state });
   });
 
@@ -573,9 +700,20 @@ export async function startHexWingServer(
     setRarityAutoDetectEnabled: (enabled) => {
       stateManager.setRarityAutoDetectEnabled(enabled);
     },
+    setAutoOcrEnabled: (enabled) => {
+      stateManager.setAutoOcrEnabled(enabled);
+    },
+    setOcrStatus: (patch) => {
+      stateManager.setOcrStatus(patch);
+    },
     setOverlayVisible: (visible) => {
       stateManager.setOverlayVisible(visible);
     },
+    handleAutoOcrLines: (lines) => handleAutoOcrLines(lines),
+    handleAutoOcrClosed: () => {
+      stateManager.clearAutoDetectedChoices();
+    },
+    cycleBuildGuide: (step = 1) => cycleBuildGuide(step),
     triggerOcrScan: () => runOcrScan(),
     subscribeState: (listener) => stateManager.subscribe(listener),
     close,

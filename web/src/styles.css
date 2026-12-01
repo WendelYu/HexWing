@@ -2193,3 +2193,111 @@ select {
   max-height: 42px;
   overflow-y: auto;
 }
+
+.pinned-guide-switcher {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  background: rgba(200, 170, 110, 0.14);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.pinned-guide-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 4px;
+  border: 0;
+  background: none;
+  color: var(--gold);
+  cursor: pointer;
+}
+
+.pinned-guide-step:hover {
+  background: rgba(200, 170, 110, 0.24);
+  color: var(--gold-bright);
+}
+
+.pinned-playstyle-btn.in-group {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 2px 5px;
+}
+
+.ocr-fix-link {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(251, 191, 36, 0.55) !important;
+  background: rgba(251, 191, 36, 0.16) !important;
+  color: #fde68a !important;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ocr-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: rgba(251, 191, 36, 0.13);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+  font-size: 12px;
+}
+
+.ocr-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.ocr-status-card.ok {
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(20, 42, 30, 0.55);
+}
+
+.ocr-status-card.warn {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(48, 35, 14, 0.55);
+}
+
+.ocr-status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ocr-cmd-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #070a10;
+  border: 1px solid var(--border);
+}
+
+.ocr-cmd-box code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #5eead4;
+  word-break: break-all;
+}
+
+.ocr-step-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.65;
+}

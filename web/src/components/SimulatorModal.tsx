@@ -19,6 +19,8 @@ interface SimulatorModalProps {
   onSetAutoDetect: (enabled: boolean) => Promise<void>;
   onSimulateOcr: (rarity?: AugmentRarity) => Promise<void>;
   onToggleOverlay: (visible: boolean) => Promise<void>;
+  onToggleAutoOcr: (enabled: boolean) => Promise<void>;
+  onOpenOcrSetup: () => void;
 }
 
 export function SimulatorModal({
@@ -33,6 +35,8 @@ export function SimulatorModal({
   onSetAutoDetect,
   onSimulateOcr,
   onToggleOverlay,
+  onToggleAutoOcr,
+  onOpenOcrSetup,
 }: SimulatorModalProps) {
   const [selectedChampId, setSelectedChampId] = useState<number>(
     state.currentChampionId ?? champions.find((c) => c.id === 901)?.id ?? champions[0]?.id ?? 901,
@@ -257,11 +261,30 @@ export function SimulatorModal({
             </div>
 
             <div className="diag-item" style={{ padding: '8px 10px' }}>
-              <span style={{ fontSize: 12 }}>按需识图热键 (不占游戏帧率)</span>
-              <span style={{ fontSize: 11, color: '#0ac8b9', fontWeight: 700 }}>F2 / Alt+Q</span>
+              <span style={{ fontSize: 12 }}>自动识别海克斯三选一（免快捷键）</span>
+              <button
+                type="button"
+                className={`mini-btn ${state.autoOcrEnabled ? 'active' : ''}`}
+                onClick={() => void onToggleAutoOcr(!state.autoOcrEnabled)}
+              >
+                {state.autoOcrEnabled ? '已开启' : '已关闭'}
+              </button>
+            </div>
+            <div className="diag-item" style={{ padding: '8px 10px' }}>
+              <span style={{ fontSize: 12 }}>中文 OCR 组件状态与修复命令</span>
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenOcrSetup();
+                }}
+              >
+                {state.ocrStatus.ready ? '已就绪 · 查看详情' : '点击修复 / 教程'}
+              </button>
             </div>
             <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.5 }}>
-              注：已移除后台持续截屏以保证游戏满帧。游戏内弹出三选一时按 F2 或 Alt+Q 瞬间识别 3 个海克斯并推荐最高胜率选项；无边框窗口模式效果最佳。
+              注：对局内低优先级后台探测海克斯弹窗并自动识别（免按键且不占游戏帧率）；F2/Alt+Q 可随时手动识图，F3/Alt+E 切换左上角流派出装，Alt+H 显隐悬浮窗。
             </div>
           </div>
         </div>
