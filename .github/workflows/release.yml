@@ -14,15 +14,26 @@ jobs:
     name: Prepare GitHub Release
     runs-on: ubuntu-latest
     steps:
-      - name: Ensure release exists for tag
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ensure release exists with detailed changelog
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           if [[ "$TAG_NAME" == v* ]]; then
-            gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1 || \
-              gh release create "$TAG_NAME" --repo "$REPO" --title "HexWing $TAG_NAME" --generate-notes
+            node scripts/extract-release-notes.mjs "$TAG_NAME" > /tmp/release-notes.md
+            cat /tmp/release-notes.md
+            if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
+              gh release edit "$TAG_NAME" --repo "$REPO" --title "HexWing $TAG_NAME" --notes-file /tmp/release-notes.md
+            else
+              gh release create "$TAG_NAME" --repo "$REPO" --title "HexWing $TAG_NAME" --notes-file /tmp/release-notes.md
+            fi
           else
             echo "Not a tag push ($TAG_NAME); skipping release creation."
           fi
