@@ -221,12 +221,16 @@ export function CanvasWidgetBody({
 
   if (type === 'aramhex-core-builds') {
     if (!aram) return <div className="cw-empty">正在加载 AramHex 出装数据...</div>;
+    const followUps = [...aram.topItems].sort((a, b) => {
+      if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+      return b.winRate - a.winRate;
+    });
     return (
       <div className="cw-scroll-list">
         {aram.spells.length > 0 && (
           <div className="spells-strip" style={{ marginBottom: 6 }}>
             <div className="spells-strip-left">
-              <span className="spells-label">召唤师技能</span>
+              <span className="spells-label">召唤师技能配比</span>
               <div className="spells-icons">
                 {aram.spells[0].spells.map((sp) => (
                   <span key={sp.id} className="spell-pill">
@@ -240,22 +244,45 @@ export function CanvasWidgetBody({
           </div>
         )}
         <div className="core-builds-box">
-          {aram.coreBuilds.map((b, idx) => (
-            <div key={idx} className="core-build-row">
-              <div className="core-build-items">
-                {b.items.map((item) => (
-                  <div key={item.id} className="core-item-chip" title={item.name}>
-                    <img src={item.iconUrl} alt={item.name} className="core-item-icon" />
-                    <span className="core-item-name">{item.name}</span>
-                  </div>
-                ))}
+          {aram.coreBuilds.map((b, idx) => {
+            const coreIds = new Set(b.items.map((x) => String(x.id)));
+            const coreNames = new Set(b.items.map((x) => x.name));
+            const extras = followUps
+              .filter((it) => !coreIds.has(String(it.id)) && !coreNames.has(it.name))
+              .slice(0, 3);
+            return (
+              <div key={idx} className="core-build-row">
+                <div className="core-build-items" style={{ flexWrap: 'wrap' }}>
+                  <span className="cw-core-tag">核心{b.items.length}件</span>
+                  {b.items.map((item) => (
+                    <div key={item.id} className="core-item-chip" title={item.name}>
+                      <img src={item.iconUrl} alt={item.name} className="core-item-icon" />
+                      <span className="core-item-name">{item.name}</span>
+                    </div>
+                  ))}
+                  {extras.length > 0 && (
+                    <>
+                      <span className="cw-core-tag followup">后续补装</span>
+                      {extras.map((ex) => (
+                        <div
+                          key={ex.id}
+                          className="core-item-chip followup"
+                          title={`${ex.name} · 胜率 ${(ex.winRate * 100).toFixed(1)}%`}
+                        >
+                          <img src={ex.iconUrl} alt={ex.name} className="core-item-icon" />
+                          <span className="core-item-name">{ex.name}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <div className="core-build-stats">
+                  <span className="core-build-wr">{(b.winRate * 100).toFixed(1)}%</span>
+                  <span className="core-build-pick">登场 {(b.pickRate * 100).toFixed(1)}%</span>
+                </div>
               </div>
-              <div className="core-build-stats">
-                <span className="core-build-wr">{(b.winRate * 100).toFixed(1)}%</span>
-                <span className="core-build-pick">登场 {(b.pickRate * 100).toFixed(1)}%</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
           {aram.coreBuilds.length === 0 && <div className="cw-empty">暂无三件套统计</div>}
         </div>
       </div>
@@ -579,10 +606,15 @@ function AramHexAugmentsWidget({
 
 function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'] }) {
   const [guideIdx, setGuideIdx] = useState(0);
+  useEffect(() => {
+    setGuideIdx(0);
+  }, [cchappy?.slug]);
+
   if (!cchappy) return <div className="cw-empty">正在加载 CCHappy 出装攻略...</div>;
   const guides = cchappy.guides;
   if (guides.length === 0) return <div className="cw-empty">CCHappy 暂无该英雄攻略数据</div>;
   const g = guides[Math.min(guideIdx, guides.length - 1)];
+  const itemGroups = g.itemGroups?.filter((grp) => grp.items.length > 0) ?? [];
 
   return (
     <div className="cw-scroll-list">
@@ -607,6 +639,12 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
             常规加点 主{g.primarySkill}副{g.secondarySkill || '-'}
           </span>
         )}
+        {(g.pentakillFirstSkill || g.pentakillSecondSkill) && (
+          <span className="cw-skill-chip">
+            五杀摇滚 {g.pentakillFirstSkill ? `1级${g.pentakillFirstSkill}` : ''}{' '}
+            {g.pentakillSecondSkill ? `18级${g.pentakillSecondSkill}` : ''}
+          </span>
+        )}
         {g.summonerSpells.map((sp) => (
           <span key={sp.id} className="spell-pill">
             {sp.iconUrl && <img src={sp.iconUrl} alt={sp.name} />}
@@ -614,6 +652,8 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
           </span>
         ))}
       </div>
+
+      {g.notes && <div className="cw-guide-notes">提示：{g.notes}</div>}
 
       {g.startingItems.length > 0 && (
         <div className="cw-item-row">
@@ -629,32 +669,66 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
         </div>
       )}
 
-      {g.coreItems.length > 0 && (
-        <div className="cw-item-row">
-          <span className="cw-row-label">核心</span>
-          <div className="cw-item-chips">
-            {g.coreItems.map((it) => (
-              <div key={it.id} className="core-item-chip" title={it.description}>
-                <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
-                <span className="core-item-name">{it.name}</span>
+      {itemGroups.length > 0 ? (
+        itemGroups.map((grp) => (
+          <div key={grp.id} className="cw-group-box">
+            <div className="cw-group-head">{grp.title}</div>
+            <div className="cw-item-chips">
+              {grp.items.map((it, idx) => (
+                <div key={`${it.id}-${idx}`} className="cw-item-with-tip">
+                  <div className="core-item-chip" title={it.tip || it.description || it.name}>
+                    <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
+                    <span className="core-item-name">{it.name}</span>
+                  </div>
+                  {it.tip && <span className="cw-item-tip">{it.tip}</span>}
+                </div>
+              ))}
+            </div>
+            {grp.optionalItems.length > 0 && (
+              <div className="cw-item-row" style={{ marginTop: 4 }}>
+                <span className="cw-row-label">{grp.optionalTitle || '备选'}</span>
+                <div className="cw-item-chips">
+                  {grp.optionalItems.map((it, idx) => (
+                    <div key={`${it.id}-${idx}`} className="core-item-chip" title={it.description || it.name}>
+                      <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
+                      <span className="core-item-name">{it.name}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            ))}
+            )}
           </div>
-        </div>
-      )}
+        ))
+      ) : (
+        <>
+          {g.coreItems.length > 0 && (
+            <div className="cw-item-row">
+              <span className="cw-row-label">核心</span>
+              <div className="cw-item-chips">
+                {g.coreItems.map((it) => (
+                  <div key={it.id} className="core-item-chip" title={it.description}>
+                    <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
+                    <span className="core-item-name">{it.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-      {g.optionalItems.length > 0 && (
-        <div className="cw-item-row">
-          <span className="cw-row-label">备选</span>
-          <div className="cw-item-chips">
-            {g.optionalItems.map((it) => (
-              <div key={it.id} className="core-item-chip" title={it.description}>
-                <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
-                <span className="core-item-name">{it.name}</span>
+          {g.optionalItems.length > 0 && (
+            <div className="cw-item-row">
+              <span className="cw-row-label">备选</span>
+              <div className="cw-item-chips">
+                {g.optionalItems.map((it) => (
+                  <div key={it.id} className="core-item-chip" title={it.description}>
+                    <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
+                    <span className="core-item-name">{it.name}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

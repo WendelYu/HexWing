@@ -173,9 +173,9 @@ export class GameOverlayManager {
     this.badgeWin = new BrowserWindow({
       title: 'HexWing Card Badges',
       width: 1007,
-      height: 78,
+      height: 276,
       x: 350,
-      y: 216,
+      y: 21,
       transparent: true,
       frame: false,
       alwaysOnTop: true,
@@ -209,7 +209,11 @@ export class GameOverlayManager {
     this.syncVisibilityAndBounds();
   }
 
-  private computeBounds(hasChoices: boolean, top20Expanded: boolean): Rectangle {
+  private computeBounds(
+    hasChoices: boolean,
+    top20Expanded: boolean,
+    hasSpellReminder = false,
+  ): Rectangle {
     const wa =
       this.position.mode === 'custom' &&
       typeof this.position.x === 'number' &&
@@ -224,6 +228,9 @@ export class GameOverlayManager {
       height = top20Expanded ? Math.min(435, maxH) : Math.min(152, maxH);
     } else if (top20Expanded) {
       height = Math.min(405, maxH);
+    }
+    if (hasSpellReminder) {
+      height = Math.min(height + 34, maxH);
     }
 
     let rawX: number;
@@ -301,13 +308,16 @@ export class GameOverlayManager {
     }
 
     const hasChoices = (state!.detectedChoices?.length ?? 0) > 0;
+    const hasSpellReminder =
+      (state!.phase === 'ChampSelect' || state!.phase === 'Simulated') &&
+      (state!.equippedSpellIds?.length ?? 0) > 0;
     if (hasChoices !== this.lastHasChoices) {
       this.lastHasChoices = hasChoices;
-      this.top20Expanded = hasChoices;
+      this.top20Expanded = false;
     }
 
     if (!this.dragOrigin) {
-      const nextBounds = this.computeBounds(hasChoices, this.top20Expanded);
+      const nextBounds = this.computeBounds(hasChoices, this.top20Expanded, hasSpellReminder);
       const boundsKey = `${nextBounds.x},${nextBounds.y},${nextBounds.width}x${nextBounds.height}`;
       if (boundsKey !== this.lastBoundsKey) {
         this.lastBoundsKey = boundsKey;

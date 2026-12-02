@@ -1903,6 +1903,66 @@ select {
   flex: 1;
 }
 
+.cw-group-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border-subtle);
+}
+
+.cw-group-head {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+
+.cw-item-with-tip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.cw-item-tip {
+  font-size: 10px;
+  color: #94a3b8;
+  max-width: 112px;
+  line-height: 1.25;
+}
+
+.cw-guide-notes {
+  font-size: 11px;
+  color: #fde68a;
+  background: rgba(200, 170, 110, 0.12);
+  border: 1px solid rgba(200, 170, 110, 0.3);
+  border-radius: 7px;
+  padding: 4px 8px;
+}
+
+.cw-core-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  border-radius: 5px;
+  padding: 1px 5px;
+  align-self: center;
+}
+
+.cw-core-tag.followup {
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.12);
+  border-color: rgba(45, 212, 191, 0.36);
+}
+
+.core-item-chip.followup {
+  border-color: rgba(45, 212, 191, 0.36);
+}
+
 .cw-cc-aug-list {
   display: flex;
   flex-direction: column;
@@ -2055,6 +2115,61 @@ select {
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
   background: var(--bg);
+}
+
+.pinned-items img.followup {
+  border-color: rgba(45, 212, 191, 0.5);
+}
+
+.pinned-item-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: rgba(200, 170, 110, 0.48);
+  margin: 0 2px;
+}
+
+.spell-reminder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.spell-reminder-bar.mismatch {
+  background: rgba(120, 53, 15, 0.48);
+  border-top-color: rgba(251, 191, 36, 0.55);
+  color: #fef08a;
+}
+
+.spell-reminder-bar.ok {
+  background: rgba(6, 78, 59, 0.38);
+  border-top-color: rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+}
+
+.spell-reminder-left,
+.spell-reminder-right,
+.spell-mini-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spell-reminder-wr {
+  font-size: 10.5px;
+  color: #2dd4bf;
+}
+
+.spell-mini-row img {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
 .ocr-error-bar {

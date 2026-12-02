@@ -9,6 +9,7 @@ import {
   buildPlaystyleOptions,
   resolveActivePlaystyleIndex,
 } from '../../../shared/buildGuides';
+import { evaluateSummonerSpellReminder } from '../../../shared/summonerSpells';
 import type {
   AugmentRarity,
   AugmentStage,
@@ -92,6 +93,17 @@ export function PinnedBuildBar({
     [state.detectedChoices, aramhex, effectiveRarity],
   );
 
+  const spellReminder = useMemo(
+    () =>
+      evaluateSummonerSpellReminder({
+        phase: state.phase,
+        equippedSpellIds: state.equippedSpellIds,
+        cchappy,
+        aramhex,
+      }),
+    [state.phase, state.equippedSpellIds, cchappy, aramhex],
+  );
+
   if (!champion) return null;
 
   const activeOption = options[activeGuideIdx] ?? null;
@@ -155,9 +167,21 @@ export function PinnedBuildBar({
           )}
 
           <div className="pinned-items">
-            {items.map((it) => (
-              <img key={String(it.id)} src={it.iconUrl} alt={it.name} title={it.name} />
-            ))}
+            {items.map((it, idx) => {
+              const coreCutoff = activeOption?.coreCount ?? 0;
+              const isFollowup = coreCutoff > 0 && idx >= coreCutoff;
+              return (
+                <span key={`${it.id}-${idx}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  {coreCutoff > 0 && idx === coreCutoff && <span className="pinned-item-sep" title="后3件高胜率补装推荐" />}
+                  <img
+                    src={it.iconUrl}
+                    alt={it.name}
+                    className={isFollowup ? 'followup' : ''}
+                    title={isFollowup ? `高胜率补装 · ${it.name}` : it.name}
+                  />
+                </span>
+              );
+            })}
           </div>
         </div>
 
@@ -196,6 +220,36 @@ export function PinnedBuildBar({
           </button>
         </div>
       </div>
+
+      {spellReminder && (
+        <div className={`spell-reminder-bar ${spellReminder.status}`}>
+          <div className="spell-reminder-left">
+            <span className="spell-reminder-headline">{spellReminder.headline}</span>
+            {typeof spellReminder.winRate === 'number' && (
+              <span className="spell-reminder-wr">胜率 {(spellReminder.winRate * 100).toFixed(1)}%</span>
+            )}
+          </div>
+          <div className="spell-reminder-right">
+            {spellReminder.status === 'mismatch' && (
+              <>
+                <span className="spell-mini-row" title="当前已带召唤师技能">
+                  当前
+                  {spellReminder.equipped.map((sp) =>
+                    sp.iconUrl ? <img key={sp.id} src={sp.iconUrl} alt={sp.name} title={sp.name} /> : null,
+                  )}
+                </span>
+                <span style={{ color: '#fbbf24', fontWeight: 800 }}>→</span>
+              </>
+            )}
+            <span className="spell-mini-row" title="推荐召唤师技能">
+              推荐
+              {spellReminder.recommended.map((sp) =>
+                sp.iconUrl ? <img key={sp.id} src={sp.iconUrl} alt={sp.name} title={sp.name} /> : null,
+              )}
+            </span>
+          </div>
+        </div>
+      )}
 
       {state.ocrError && (
         <div className="ocr-error-bar">

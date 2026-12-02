@@ -9,6 +9,7 @@ import {
   cyclePlaystyleIndex,
   resolveActivePlaystyleIndex,
 } from '../shared/buildGuides.js';
+import { evaluateSummonerSpellReminder, type SummonerSpellReminder } from '../shared/summonerSpells.js';
 import type {
   AugmentRarity,
   AugmentStage,
@@ -93,6 +94,7 @@ export interface HexWingServerHandle {
   handleAutoOcrClosed: () => void;
   cycleBuildGuide: (step?: 1 | -1) => Promise<LiveState>;
   triggerOcrScan: () => Promise<LiveState>;
+  getChampSelectSpellReminder: (state: LiveState) => Promise<SummonerSpellReminder | null>;
   buildDiagnosticLogExport: () => Promise<{ filename: string; content: string }>;
   subscribeState: (listener: (state: LiveState) => void) => () => void;
   close: () => Promise<void>;
@@ -963,6 +965,21 @@ export async function startHexWingServer(
     },
     cycleBuildGuide: (step = 1) => cycleBuildGuide(step),
     triggerOcrScan: () => runOcrScan(),
+    getChampSelectSpellReminder: async (state) => {
+      if (state.phase !== 'ChampSelect' || !state.currentChampionId) return null;
+      if (!state.equippedSpellIds || state.equippedSpellIds.length === 0) return null;
+      const champ = registry.getById(state.currentChampionId);
+      if (!champ) return null;
+      const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
+      const cchappy = await cchappyStore.getHeroData(champ);
+      return evaluateSummonerSpellReminder({
+        phase: state.phase,
+        equippedSpellIds: state.equippedSpellIds,
+        cchappy,
+        aramhex,
+        ddragonVersion: registry.getVersion(),
+      });
+    },
     buildDiagnosticLogExport,
     subscribeState: (listener) => stateManager.subscribe(listener),
     close,

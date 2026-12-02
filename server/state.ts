@@ -38,6 +38,7 @@ export interface SimulationConfig {
   benchChampionIds: number[];
   allyChampionIds: number[];
   enemyChampionIds: number[];
+  equippedSpellIds?: number[];
 }
 
 export class LiveStateManager {
@@ -66,6 +67,7 @@ export class LiveStateManager {
     benchChampionIds: [],
     allyChampionIds: [],
     enemyChampionIds: [],
+    equippedSpellIds: [],
   };
 
   private activeRarity: AugmentRarity | null = null;
@@ -146,6 +148,7 @@ export class LiveStateManager {
       ocrStatus: { ...this.ocrStatus },
       hotkeys: { ...this.hotkeys },
       connectionHint: this.lcu.hint,
+      equippedSpellIds: [] as number[],
       overlayVisible: this.overlayVisible,
       overlayPosition: { ...this.overlayPosition },
     };
@@ -160,6 +163,7 @@ export class LiveStateManager {
           this.simulation.phase === 'InGame' ? [] : [...this.simulation.benchChampionIds],
         allyChampionIds: [...this.simulation.allyChampionIds],
         enemyChampionIds: [...this.simulation.enemyChampionIds],
+        equippedSpellIds: [...(this.simulation.equippedSpellIds ?? [])],
         activeRarity: this.activeRarity,
         raritySource: this.raritySource,
         updatedAt: Date.now(),
@@ -210,6 +214,7 @@ export class LiveStateManager {
         benchChampionIds: [...this.lcu.benchChampionIds],
         allyChampionIds: [...this.lcu.allyChampionIds],
         enemyChampionIds: [],
+        equippedSpellIds: [...(this.lcu.equippedSpellIds ?? [])],
         activeRarity: this.activeRarity,
         raritySource: this.raritySource,
         updatedAt: Date.now(),
@@ -317,6 +322,7 @@ export class LiveStateManager {
       benchChampionIds: patch.benchChampionIds ?? this.simulation.benchChampionIds,
       allyChampionIds: patch.allyChampionIds ?? this.simulation.allyChampionIds,
       enemyChampionIds: patch.enemyChampionIds ?? this.simulation.enemyChampionIds,
+      equippedSpellIds: patch.equippedSpellIds ?? this.simulation.equippedSpellIds,
     };
     this.recomputeAndNotify();
     return this.currentState;
@@ -330,6 +336,7 @@ export class LiveStateManager {
       benchChampionIds: [],
       allyChampionIds: [],
       enemyChampionIds: [],
+      equippedSpellIds: [],
     };
     this.clearPerMatchState();
     this.recomputeAndNotify();

@@ -209,8 +209,10 @@ export function computeCardBadgeStripLayout(gameDipRect: {
   const rawWidth = Math.round(slotSpacing * 2 + cardWidthPx);
   const width = Math.max(320, Math.min(gameW, rawWidth));
   const x = Math.round(gameDipRect.x + (gameW - width) / 2);
-  const y = Math.round(gameDipRect.y + h * 0.202);
-  const height = 78;
+  const bottomY = Math.round(gameDipRect.y + h * 0.278);
+  const desiredHeight = Math.min(276, Math.max(196, Math.round(h * 0.26)));
+  const y = Math.max(Math.round(gameDipRect.y + 8), bottomY - desiredHeight);
+  const height = Math.max(78, bottomY - y);
   const slotWidthPct = Number(((cardWidthPx / width) * 100).toFixed(2));
   return { x, y, width, height, cardWidthPx, slotWidthPct };
 }

@@ -167,7 +167,15 @@ public static class HexWingScreenHelper {
   private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
   [DllImport("user32.dll")]
+  private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  private static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+
+  [DllImport("user32.dll")]
   private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+  private static IntPtr lastGameHwnd = IntPtr.Zero;
 
   public static void EnableDpiAwareness() {
     try {
@@ -195,26 +203,54 @@ public static class HexWingScreenHelper {
     return true;
   }
 
-  private static bool IsGameOrOverlayForeground(IntPtr gameHwnd) {
+  private static bool IsGameStrictlyForeground(IntPtr gameHwnd) {
     try {
       IntPtr fg = GetForegroundWindow();
       if (fg == IntPtr.Zero) return false;
       if (fg == gameHwnd) return true;
-      IntPtr hud = FindWindowW(null, "HexWing HUD");
-      if (hud != IntPtr.Zero && fg == hud) return true;
-      IntPtr mainWin = FindWindowW(null, "HexWing \u00B7 海克斯僚机");
-      if (mainWin != IntPtr.Zero && fg == mainWin) return true;
       uint pid = 0;
       GetWindowThreadProcessId(fg, out pid);
       if (pid > 0) {
         Process p = Process.GetProcessById((int)pid);
         if (p != null && p.ProcessName != null) {
-          if (p.ProcessName.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0) return true;
-          if (p.ProcessName.IndexOf("HexWing", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+          if (string.Equals(p.ProcessName, "League of Legends", StringComparison.OrdinalIgnoreCase)) return true;
         }
       }
     } catch {}
     return false;
+  }
+
+  private static bool IsBandOccludedByHexWingWindow(IntPtr gameHwnd, int bandX, int bandY, int bandW, int bandH) {
+    try {
+      IntPtr cur = gameHwnd;
+      int bx1 = bandX + bandW;
+      int by1 = bandY + bandH;
+      for (int step = 0; step < 64 && cur != IntPtr.Zero; step++) {
+        cur = GetWindow(cur, 3); // GW_HWNDPREV: windows above gameHwnd in Z-order
+        if (cur == IntPtr.Zero || !IsWindowVisible(cur) || IsIconic(cur)) continue;
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
+        int len = GetWindowTextW(cur, sb, sb.Capacity);
+        if (len <= 0) continue;
+        string title = sb.ToString();
+        if (string.Equals(title, "HexWing HUD", StringComparison.OrdinalIgnoreCase)) continue;
+        if (string.Equals(title, "HexWing Card Badges", StringComparison.OrdinalIgnoreCase)) continue;
+        if (title.IndexOf("HexWing", StringComparison.OrdinalIgnoreCase) >= 0) {
+          RECT rc;
+          if (!GetWindowRect(cur, out rc)) continue;
+          if (rc.Right > bandX && rc.Left < bx1 && rc.Bottom > bandY && rc.Top < by1) {
+            return true;
+          }
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  public static bool IsCaptureClean(int bandX, int bandY, int bandW, int bandH) {
+    if (lastGameHwnd == IntPtr.Zero) return false;
+    if (!IsGameStrictlyForeground(lastGameHwnd)) return false;
+    if (IsBandOccludedByHexWingWindow(lastGameHwnd, bandX, bandY, bandW, bandH)) return false;
+    return true;
   }
 
   public static bool FindGameWindowRect(bool requireForeground, out int x, out int y, out int w, out int h) {
@@ -236,7 +272,7 @@ public static class HexWingScreenHelper {
             if (pid > 0) {
               Process p = Process.GetProcessById((int)pid);
               if (p != null && p.ProcessName != null &&
-                  p.ProcessName.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                  string.Equals(p.ProcessName, "League of Legends", StringComparison.OrdinalIgnoreCase) &&
                   TryExtractClientRect(fg, out x, out y, out w, out h)) {
                 foundHwnd = fg;
               }
@@ -245,8 +281,12 @@ public static class HexWingScreenHelper {
         } catch {}
       }
     }
-    if (foundHwnd == IntPtr.Zero) return false;
-    if (requireForeground && !IsGameOrOverlayForeground(foundHwnd)) {
+    if (foundHwnd == IntPtr.Zero) {
+      lastGameHwnd = IntPtr.Zero;
+      return false;
+    }
+    lastGameHwnd = foundHwnd;
+    if (requireForeground && !IsGameStrictlyForeground(foundHwnd)) {
       x = y = w = h = 0;
       return false;
     }
@@ -885,8 +925,30 @@ try {
       $windowMissingTicks = 0
 
       $geom = Get-HexWingTitleBandGeometry -Win $win
+      if (-not [HexWingScreenHelper]::IsCaptureClean($geom.bx, $geom.by, $geom.bw, $geom.bh)) {
+        if ($cardsShowing) {
+          $windowMissingTicks++
+          if ($windowMissingTicks -ge 2) {
+            $cardsShowing = $false
+            $windowMissingTicks = 0
+            Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'closed' }) -Depth 2
+          }
+        }
+        continue
+      }
       Ensure-BandBitmap -w $geom.bw -h $geom.bh
       $script:gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $script:bmp.Size)
+      if (-not [HexWingScreenHelper]::IsCaptureClean($geom.bx, $geom.by, $geom.bw, $geom.bh)) {
+        if ($cardsShowing) {
+          $windowMissingTicks++
+          if ($windowMissingTicks -ge 2) {
+            $cardsShowing = $false
+            $windowMissingTicks = 0
+            Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'closed' }) -Depth 2
+          }
+        }
+        continue
+      }
       $null = [HexWingScreenHelper]::MaskOverlayWindow($script:bmp, $geom.bx, $geom.by)
 
       [uint64]$bandHash = 0

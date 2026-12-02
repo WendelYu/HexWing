@@ -78,6 +78,7 @@ const INITIAL_STATE: LiveState = {
     toggleOverlay: 'Alt+H',
   },
   overlayVisible: true,
+  equippedSpellIds: [],
   overlayPosition: { mode: 'right' },
   updatedAt: 0,
 };

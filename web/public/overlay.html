@@ -201,6 +201,62 @@
       background: #0b0f17;
       flex-shrink: 0;
     }
+    .item-icon.followup {
+      border-color: rgba(45, 212, 191, 0.45);
+    }
+    .item-sep {
+      width: 1px;
+      height: 16px;
+      background: rgba(200, 170, 110, 0.45);
+      margin: 0 1px;
+      flex-shrink: 0;
+    }
+    .spell-alert-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      font-size: 10.5px;
+      font-weight: 800;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(15, 23, 42, 0.94);
+    }
+    .spell-alert-bar.mismatch {
+      border-color: rgba(251, 191, 36, 0.85);
+      background: rgba(66, 32, 6, 0.94);
+      color: #fef08a;
+    }
+    .spell-alert-bar.ok {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(10, 36, 28, 0.92);
+      color: #6ee7b7;
+    }
+    .spell-alert-text {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .spell-alert-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .spell-alert-icons img {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+    .spell-alert-arrow {
+      font-size: 10px;
+      color: #fbbf24;
+      margin: 0 1px;
+    }
     .hud-scan-btn {
       display: inline-flex;
       align-items: center;
@@ -761,6 +817,11 @@
           .replace(/"/g, '&quot;');
       }
 
+      function extractSkillFromTitle(title) {
+        var m = String(title || '').match(/主\s*([QWER])\s*副\s*([QWER])/i);
+        return m ? ('主' + m[1].toUpperCase() + '副' + m[2].toUpperCase()) : '';
+      }
+
       function buildOptions(mod) {
         var options = [];
         var cchappy = mod && mod.cchappy ? mod.cchappy : null;
@@ -773,12 +834,42 @@
             var all = [].concat(g.prismaticAugments || [], g.goldAugments || [], g.silverAugments || []);
             var augIds = [];
             for (var a = 0; a < all.length; a++) augIds.push(String(all[a].id));
-            var items = (g.coreItems && g.coreItems.length) ? g.coreItems.slice(0, 6) : ((g.startingItems || []).slice(0, 6));
+            var baseSkill = g.primarySkill ? ('主' + g.primarySkill + '副' + (g.secondarySkill || '-')) : '';
+            var gSpells = (g.summonerSpells && g.summonerSpells.length) ? g.summonerSpells : defaultSpells;
+            var rawGroups = g.itemGroups || [];
+            var groups = [];
+            for (var gi = 0; gi < rawGroups.length; gi++) {
+              if (rawGroups[gi] && rawGroups[gi].items && rawGroups[gi].items.length) groups.push(rawGroups[gi]);
+            }
+
+            if (groups.length > 1) {
+              for (var k = 0; k < groups.length; k++) {
+                var grp = groups[k];
+                var ovSkill = extractSkillFromTitle(grp.title);
+                var cleanT = String(grp.title || '').replace(/[（(]\s*主\s*[QWER]\s*副\s*[QWER]\s*[）)]/gi, '').trim() || grp.title;
+                var dName = g.name === '常规出装' ? cleanT : (g.name + '·' + cleanT);
+                options.push({
+                  name: dName,
+                  skillText: ovSkill || baseSkill,
+                  spells: gSpells,
+                  items: grp.items.slice(0, 6),
+                  coreCount: 0,
+                  augmentIds: augIds
+                });
+              }
+              continue;
+            }
+
+            var oneGrp = groups[0];
+            var items = (oneGrp && oneGrp.items && oneGrp.items.length)
+              ? oneGrp.items.slice(0, 6)
+              : ((g.coreItems && g.coreItems.length) ? g.coreItems.slice(0, 6) : ((g.startingItems || []).slice(0, 6)));
             options.push({
               name: g.name,
-              skillText: g.primarySkill ? ('主' + g.primarySkill + '副' + (g.secondarySkill || '-')) : '',
-              spells: (g.summonerSpells && g.summonerSpells.length) ? g.summonerSpells : defaultSpells,
+              skillText: (oneGrp ? extractSkillFromTitle(oneGrp.title) : '') || baseSkill,
+              spells: gSpells,
               items: items,
+              coreCount: 0,
               augmentIds: augIds
             });
           }
@@ -787,21 +878,120 @@
         if (aram && aram.coreBuilds && aram.coreBuilds.length) {
           var maxAram = options.length > 0 ? 2 : 3;
           var count = 0;
+          var followUps = (aram.topItems || []).slice().sort(function (x, y) {
+            if (Boolean(x.lowSample) !== Boolean(y.lowSample)) return x.lowSample ? 1 : -1;
+            return (y.winRate || 0) - (x.winRate || 0);
+          });
           for (var b = 0; b < aram.coreBuilds.length && count < maxAram; b++) {
             var cb = aram.coreBuilds[b];
             if (!cb.items || !cb.items.length) continue;
             count++;
+            var core = cb.items.slice(0, 6);
+            var seenIds = {};
+            var seenNames = {};
+            var merged = [];
+            for (var ci = 0; ci < core.length; ci++) {
+              seenIds[String(core[ci].id)] = true;
+              seenNames[core[ci].name] = true;
+              merged.push(core[ci]);
+            }
+            for (var fi = 0; fi < followUps.length && merged.length < 6; fi++) {
+              var fx = followUps[fi];
+              if (seenIds[String(fx.id)] || seenNames[fx.name]) continue;
+              seenIds[String(fx.id)] = true;
+              seenNames[fx.name] = true;
+              merged.push({ id: fx.id, name: fx.name, iconUrl: fx.iconUrl });
+            }
+            var extraCount = Math.max(0, merged.length - core.length);
             options.push({
-              name: '高胜率 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)',
+              name: extraCount > 0
+                ? ('核心' + core.length + '件+' + extraCount + '补装 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)')
+                : ('高胜率核心 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)'),
               skillText: '',
               spells: defaultSpells,
-              items: cb.items.slice(0, 6),
+              items: merged,
+              coreCount: core.length,
               augmentIds: []
             });
           }
         }
 
         return options;
+      }
+
+      var SPELL_META = {
+        1: { key: 'SummonerBoost', name: '净化' },
+        3: { key: 'SummonerExhaust', name: '虚弱' },
+        4: { key: 'SummonerFlash', name: '闪现' },
+        6: { key: 'SummonerHaste', name: '疾跑' },
+        7: { key: 'SummonerHeal', name: '治疗' },
+        13: { key: 'SummonerMana', name: '清晰术' },
+        14: { key: 'SummonerDot', name: '引燃' },
+        21: { key: 'SummonerBarrier', name: '屏障' },
+        32: { key: 'SummonerSnowball', name: '雪球' }
+      };
+
+      function normSpellId(id) {
+        var n = Number(id);
+        return n === 39 ? 32 : n;
+      }
+
+      function describeSpell(id, iconOverride, nameOverride) {
+        var sid = normSpellId(id);
+        var meta = SPELL_META[sid];
+        return {
+          id: sid,
+          name: (meta && meta.name) || nameOverride || ('技能' + sid),
+          iconUrl: iconOverride || (meta ? ('https://ddragon.leagueoflegends.com/cdn/16.23.1/img/spell/' + meta.key + '.png') : '')
+        };
+      }
+
+      function resolveSpellReminder(curState, mod) {
+        if (!curState || (curState.phase !== 'ChampSelect' && curState.phase !== 'Simulated')) return null;
+        var eqRaw = curState.equippedSpellIds || [];
+        var eqIds = [];
+        for (var i = 0; i < eqRaw.length; i++) {
+          var n = normSpellId(eqRaw[i]);
+          if (n > 0 && eqIds.indexOf(n) < 0) eqIds.push(n);
+        }
+        if (!eqIds.length) return null;
+
+        var cchappy = mod && mod.cchappy ? mod.cchappy : null;
+        var aram = mod && mod.aramhex ? mod.aramhex : null;
+        var rec = [];
+        var ccSp = (cchappy && cchappy.guides && cchappy.guides[0] && cchappy.guides[0].summonerSpells) || [];
+        if (ccSp.length >= 2) {
+          for (var c = 0; c < 2; c++) rec.push(describeSpell(ccSp[c].id, ccSp[c].iconUrl, ccSp[c].name));
+        } else if (aram && aram.spells && aram.spells[0] && aram.spells[0].spells && aram.spells[0].spells.length) {
+          var topSp = aram.spells[0].spells;
+          for (var a = 0; a < Math.min(2, topSp.length); a++) rec.push(describeSpell(topSp[a].id, topSp[a].iconUrl, topSp[a].name));
+        }
+        if (!rec.length) return null;
+
+        var eqList = [];
+        var eqSet = {};
+        for (var j = 0; j < eqIds.length; j++) {
+          eqSet[eqIds[j]] = true;
+          eqList.push(describeSpell(eqIds[j], '', ''));
+        }
+        var recSet = {};
+        var missing = [];
+        for (var r = 0; r < rec.length; r++) {
+          recSet[rec[r].id] = true;
+          if (!eqSet[rec[r].id]) missing.push(rec[r]);
+        }
+        var extra = false;
+        for (var e = 0; e < eqIds.length; e++) {
+          if (!recSet[eqIds[e]]) extra = true;
+        }
+        var recNames = rec.map(function (s) { return s.name; }).join('+');
+        if (!missing.length && !extra) {
+          return { cls: 'ok', text: '✓ 召唤师技能已对齐 (' + recNames + ')', eq: eqList, rec: rec };
+        }
+        var missSnow = missing.some(function (s) { return s.id === 32; });
+        var missFlash = missing.some(function (s) { return s.id === 4; });
+        var prefix = missSnow && missFlash ? '⚠ 忘带雪球与闪现!' : (missSnow ? '⚠ 忘记带雪球!' : (missFlash ? '⚠ 忘记带闪现!' : '⚠ 建议换技能!'));
+        return { cls: 'mismatch', text: prefix + ' 推荐 ' + recNames, eq: eqList, rec: rec };
       }
 
       function resolveActiveIdx(options, selectedIdx, pickedIds) {
@@ -892,8 +1082,14 @@
           }
         }
         html += '</div><div class="items-row">';
+        var coreCutoff = active && typeof active.coreCount === 'number' ? active.coreCount : 0;
         for (var j = 0; j < items.length; j++) {
-          html += '<img class="item-icon" src="' + esc(items[j].iconUrl) + '" title="' + esc(items[j].name) + '" />';
+          if (coreCutoff > 0 && j === coreCutoff) {
+            html += '<span class="item-sep" title="后3件为同英雄高胜率补装推荐"></span>';
+          }
+          var isFollowup = coreCutoff > 0 && j >= coreCutoff;
+          var itemTitle = isFollowup ? ('高胜率补装 · ' + items[j].name) : (coreCutoff > 0 ? ('核心3件 · ' + items[j].name) : items[j].name);
+          html += '<img class="item-icon' + (isFollowup ? ' followup' : '') + '" src="' + esc(items[j].iconUrl) + '" title="' + esc(itemTitle) + '" />';
         }
         html += '</div></div>';
 
@@ -906,6 +1102,23 @@
           + '">'
           + (isAutoReady ? '<span class="auto-dot"></span>' : '')
           + esc(btnText) + '</button></div></div>';
+
+        var spellRem = resolveSpellReminder(state, mod);
+        if (spellRem) {
+          html += '<div class="spell-alert-bar ' + spellRem.cls + '">'
+            + '<span class="spell-alert-text" title="' + esc(spellRem.text) + '">' + esc(spellRem.text) + '</span>'
+            + '<span class="spell-alert-icons">';
+          if (spellRem.cls === 'mismatch') {
+            for (var se = 0; se < spellRem.eq.length; se++) {
+              if (spellRem.eq[se].iconUrl) html += '<img src="' + esc(spellRem.eq[se].iconUrl) + '" title="当前：' + esc(spellRem.eq[se].name) + '" />';
+            }
+            html += '<span class="spell-alert-arrow">→</span>';
+          }
+          for (var sr = 0; sr < spellRem.rec.length; sr++) {
+            if (spellRem.rec[sr].iconUrl) html += '<img src="' + esc(spellRem.rec[sr].iconUrl) + '" title="推荐：' + esc(spellRem.rec[sr].name) + '" />';
+          }
+          html += '</span></div>';
+        }
 
         var choices = state.detectedChoices || [];
         var stageMap = state.stageRarities || {};
@@ -1027,7 +1240,7 @@
               state = msg.state;
               var hasCh = Boolean(state && state.detectedChoices && state.detectedChoices.length > 0);
               if (hasCh && !lastHadChoices) {
-                syncTop20Expanded(true);
+                syncTop20Expanded(false);
               } else if (!hasCh && lastHadChoices) {
                 syncTop20Expanded(false);
               }

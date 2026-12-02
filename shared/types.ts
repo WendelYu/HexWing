@@ -122,6 +122,7 @@ export interface LiveState {
   ocrStatus: OcrEnvStatus;
   hotkeys: HotkeyConfig;
   connectionHint?: string;
+  equippedSpellIds: number[];
   overlayVisible: boolean;
   overlayPosition: OverlayPositionConfig;
   updatedAt: number;
@@ -232,6 +233,15 @@ export interface CCHappyItem {
   iconUrl: string;
   price?: number;
   description?: string;
+  tip?: string;
+}
+
+export interface CCHappyItemGroup {
+  id: string;
+  title: string;
+  items: CCHappyItem[];
+  optionalTitle?: string;
+  optionalItems: CCHappyItem[];
 }
 
 export interface CCHappySpell {
@@ -257,10 +267,14 @@ export interface CCHappyGuide {
   name: string;
   primarySkill?: string;
   secondarySkill?: string;
+  pentakillFirstSkill?: string;
+  pentakillSecondSkill?: string;
+  notes?: string;
   startingItems: CCHappyItem[];
   summonerSpells: CCHappySpell[];
   coreItems: CCHappyItem[];
   optionalItems: CCHappyItem[];
+  itemGroups?: CCHappyItemGroup[];
   prismaticAugments: CCHappyAugment[];
   goldAugments: CCHappyAugment[];
   silverAugments: CCHappyAugment[];

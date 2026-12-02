@@ -6,11 +6,13 @@ import type {
   CCHappyGuide,
   CCHappyHeroData,
   CCHappyItem,
+  CCHappyItemGroup,
   CCHappySpell,
   ChampionInfo,
 } from '../shared/types.js';
 
 const CCHAPPY_TTL_MS = 6 * 60 * 60 * 1000;
+const CCHAPPY_SCHEMA_VERSION = 2;
 const WRAPPER_TAGS = new Set(['ShallowReactive', 'Reactive', 'Ref', 'Set']);
 
 /**
@@ -82,9 +84,29 @@ function mapItems(list: unknown): CCHappyItem[] {
         iconUrl: String(o.iconUrl ?? ''),
         price: typeof o.price === 'number' ? o.price : undefined,
         description: typeof o.description === 'string' ? o.description : undefined,
+        tip: typeof o.tip === 'string' && o.tip.trim() ? o.tip.trim() : undefined,
       };
     })
     .filter((i) => i.name.length > 0);
+}
+
+function mapItemGroups(list: unknown): CCHappyItemGroup[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((raw, idx) => {
+      const o = (raw ?? {}) as Record<string, unknown>;
+      const opt = (o.optionalGroup ?? {}) as Record<string, unknown>;
+      const optionalItems = mapItems(opt.items ?? o.optionalItems);
+      return {
+        id: String(o.id ?? `group-${idx}`),
+        title: String(o.title ?? '推荐出装').trim() || '推荐出装',
+        items: mapItems(o.items),
+        optionalTitle:
+          typeof opt.title === 'string' && opt.title.trim() ? opt.title.trim() : undefined,
+        optionalItems,
+      };
+    })
+    .filter((grp) => grp.items.length > 0);
 }
 
 function mapSpells(list: unknown): CCHappySpell[] {
@@ -122,6 +144,7 @@ function mapAugments(list: unknown, fallbackRarity?: AugmentRarity): CCHappyAugm
 }
 
 interface CachedCCHappyFile {
+  schemaVersion?: number;
   fetchedAt: number;
   data: CCHappyHeroData;
 }
@@ -154,7 +177,10 @@ export class CCHappyStore {
         const parsed = JSON.parse(raw) as CachedCCHappyFile;
         if (parsed?.data) {
           this.memory.set(slug, parsed);
-          if (Date.now() - (parsed.fetchedAt || 0) < CCHAPPY_TTL_MS) {
+          if (
+            parsed.schemaVersion === CCHAPPY_SCHEMA_VERSION &&
+            Date.now() - (parsed.fetchedAt || 0) < CCHAPPY_TTL_MS
+          ) {
             return parsed.data;
           }
           staleData = parsed.data;
@@ -209,15 +235,27 @@ export class CCHappyStore {
 
       const guides: CCHappyGuide[] = rawGuides.map((g, idx) => {
         const go = (g ?? {}) as Record<string, unknown>;
+        const itemGroups = mapItemGroups(go.itemGroups);
         return {
           id: String(go.id ?? `guide-${idx}`),
           name: String(go.name ?? '常规出装'),
           primarySkill: typeof go.primarySkill === 'string' ? go.primarySkill : undefined,
           secondarySkill: typeof go.secondarySkill === 'string' ? go.secondarySkill : undefined,
+          pentakillFirstSkill:
+            typeof go.pentakillFirstSkill === 'string' && go.pentakillFirstSkill.trim()
+              ? go.pentakillFirstSkill.trim()
+              : undefined,
+          pentakillSecondSkill:
+            typeof go.pentakillSecondSkill === 'string' && go.pentakillSecondSkill.trim()
+              ? go.pentakillSecondSkill.trim()
+              : undefined,
+          notes:
+            typeof go.notes === 'string' && go.notes.trim() ? go.notes.trim() : undefined,
           startingItems: mapItems(go.startingItems),
           summonerSpells: mapSpells(go.summonerSpells),
           coreItems: mapItems(go.coreItems),
           optionalItems: mapItems(go.optionalItems),
+          itemGroups: itemGroups.length > 0 ? itemGroups : undefined,
           prismaticAugments: mapAugments(go.prismaticAugments, 'prismatic'),
           goldAugments: mapAugments(go.goldAugments, 'gold'),
           silverAugments: mapAugments(go.silverAugments, 'silver'),
@@ -236,7 +274,11 @@ export class CCHappyStore {
         guides,
       };
 
-      const entry: CachedCCHappyFile = { fetchedAt: Date.now(), data: result };
+      const entry: CachedCCHappyFile = {
+        schemaVersion: CCHAPPY_SCHEMA_VERSION,
+        fetchedAt: Date.now(),
+        data: result,
+      };
       this.memory.set(slug, entry);
       await mkdir(this.cacheDir, { recursive: true });
       await writeFile(

@@ -4,6 +4,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   clipboard,
   dialog,
@@ -31,6 +32,7 @@ let ocrService: WindowsOcrService | null = null;
 let ocrStartupCheckTimer: NodeJS.Timeout | null = null;
 let unsubscribeState: (() => void) | null = null;
 let isQuitting = false;
+let lastSpellAlertKey = '';
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -380,6 +382,32 @@ async function bootApp(): Promise<void> {
       nextState.playerLevel,
       nextState.playerTakedowns ?? null,
     );
+    if (nextState.phase !== 'ChampSelect') {
+      lastSpellAlertKey = '';
+      return;
+    }
+    if (
+      serverHandle &&
+      nextState.currentChampionId &&
+      nextState.equippedSpellIds &&
+      nextState.equippedSpellIds.length > 0 &&
+      Notification.isSupported()
+    ) {
+      void serverHandle.getChampSelectSpellReminder(nextState).then((rem) => {
+        if (!rem || rem.status !== 'mismatch') return;
+        const key = `${nextState.currentChampionId}:${rem.equipped.map((s) => s.id).join(',')}:${rem.recommended.map((s) => s.id).join(',')}`;
+        if (key === lastSpellAlertKey) return;
+        lastSpellAlertKey = key;
+        try {
+          new Notification({
+            title: 'HexWing 召唤师技能提醒',
+            body: `${rem.headline}（当前：${rem.equipped.map((s) => s.name).join(' + ')}）`,
+          }).show();
+        } catch {
+          // Ignore OS toast failure.
+        }
+      });
+    }
   });
 
   createTray(serverHandle.primaryLanUrl);

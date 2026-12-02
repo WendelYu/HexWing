@@ -22,6 +22,7 @@ import {
   cyclePlaystyleIndex,
   resolveActivePlaystyleIndex,
 } from '../shared/buildGuides.js';
+import { evaluateSummonerSpellReminder } from '../shared/summonerSpells.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
 import {
   buildAutoOcrWorkerScript,
@@ -664,6 +665,11 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('CreateHighContrastInverted'));
   assert.ok(worker.includes('MaskOverlayWindow'));
   assert.ok(worker.includes('HexWing Card Badges'));
+  assert.ok(worker.includes('IsGameStrictlyForeground'));
+  assert.ok(worker.includes('IsBandOccludedByHexWingWindow'));
+  assert.ok(worker.includes('IsCaptureClean'));
+  assert.ok(!worker.includes('IsGameOrOverlayForeground'));
+  assert.ok(!worker.includes('p.ProcessName.IndexOf("HexWing"'));
   assert.ok(worker.includes('GetWindowRect'));
   assert.ok(worker.includes('RequireForeground'));
   assert.ok(worker.includes("if ($c -eq 'BURST')"));
@@ -1237,9 +1243,11 @@ test('LiveStateManager initializes overlayPosition right by default and persists
   assert.deepEqual(mgr.getState().overlayPosition, { mode: 'custom', x: 1180, y: 92 });
 });
 
-test('computeCardBadgeStripLayout aligns three card badges cleanly above cards without colliding with OCR band or right HUD', () => {
+test('computeCardBadgeStripLayout aligns Top20 and three card badges cleanly above cards without colliding with OCR band or right HUD', () => {
   // 2560x1600 @ 1.5x Windows DPI -> 1707x1067 DIP
   const layout1610 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1707, height: 1067 });
+  assert.ok(layout1610.y >= 8);
+  assert.ok(layout1610.height >= 240);
   assert.ok(layout1610.y + layout1610.height < Math.round(1067 * 0.30));
   assert.ok(layout1610.x + layout1610.width <= 1707 - 324 - 12);
 
@@ -1252,6 +1260,187 @@ test('computeCardBadgeStripLayout aligns three card badges cleanly above cards w
 
   // 1920x1080 @ 1.0x DIP
   const layout169 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1920, height: 1080 });
+  assert.ok(layout169.y >= 8);
+  assert.ok(layout169.height >= 240);
   assert.ok(layout169.y + layout169.height < Math.round(1080 * 0.30));
   assert.ok(layout169.x + layout169.width <= 1920 - 324 - 12);
+
+  // Compact 1280x720 display
+  const layout720 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1280, height: 720 });
+  assert.ok(layout720.y >= 8);
+  assert.ok(layout720.height >= 190);
+  assert.ok(layout720.y + layout720.height < Math.round(720 * 0.30));
+});
+
+test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and completes AramHex 3-core builds up to 6 items', () => {
+  const sylasCC: CCHappyHeroData = {
+    championId: 'Sylas',
+    slug: 'sylas',
+    guides: [
+      {
+        id: 'guide-0',
+        name: '常规出装',
+        primarySkill: 'Q',
+        secondarySkill: 'E',
+        startingItems: [],
+        summonerSpells: [
+          { id: 32, key: 'SummonerSnowball', name: '雪球', iconUrl: 'sp32' },
+          { id: 4, key: 'SummonerFlash', name: '闪现', iconUrl: 'sp4' },
+        ],
+        coreItems: [{ id: 3100, name: '巫妖之祸', iconUrl: 'i3100' }],
+        optionalItems: [{ id: 3146, name: '海克斯科技枪刃', iconUrl: 'i3146' }],
+        itemGroups: [
+          {
+            id: 'grp-ap',
+            title: 'AP出装',
+            items: [
+              { id: 3100, name: '巫妖之祸', iconUrl: 'i3100' },
+              { id: 4645, name: '影焰', iconUrl: 'i4645' },
+              { id: 3089, name: '灭世者的死亡之帽', iconUrl: 'i3089' },
+            ],
+            optionalItems: [{ id: 3146, name: '海克斯科技枪刃', iconUrl: 'i3146' }],
+          },
+          {
+            id: 'grp-crit',
+            title: '暴击出装 （主W副E）',
+            items: [
+              { id: 3177, name: '守护者之刃', iconUrl: 'i3177', tip: '出门装守护者+长剑' },
+              { id: 3508, name: '夺萃之镰', iconUrl: 'i3508' },
+              { id: 3031, name: '无尽之刃', iconUrl: 'i3031' },
+            ],
+            optionalItems: [
+              { id: 2517, name: '无穷饥渴', iconUrl: 'i2517' },
+              { id: 6675, name: '纳沃利烁刃', iconUrl: 'i6675' },
+            ],
+          },
+        ],
+        prismaticAugments: [],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+    ],
+  };
+
+  const mockAram: HeroHexDetail = {
+    championId: 517,
+    patch: '16.23',
+    augments: { prismatic: [], gold: [], silver: [] },
+    coreBuilds: [
+      {
+        items: [
+          { id: '3100', name: '巫妖之祸', iconUrl: 'i3100' },
+          { id: '4645', name: '影焰', iconUrl: 'i4645' },
+          { id: '3157', name: '中娅沙漏', iconUrl: 'i3157' },
+        ],
+        winRate: 0.562,
+        pickRate: 0.18,
+        games: 1200,
+      },
+    ],
+    spells: [],
+    topItems: [
+      { id: '4645', name: '影焰', iconUrl: 'i4645', winRate: 0.58, delta: 0.04, games: 900, lowSample: false },
+      { id: '3089', name: '灭世者的死亡之帽', iconUrl: 'i3089', winRate: 0.59, delta: 0.05, games: 800, lowSample: false },
+      { id: '3135', name: '虚空之杖', iconUrl: 'i3135', winRate: 0.55, delta: 0.02, games: 700, lowSample: false },
+      { id: '4646', name: '风暴狂涌', iconUrl: 'i4646', winRate: 0.54, delta: 0.01, games: 600, lowSample: false },
+    ],
+  };
+
+  const opts = buildPlaystyleOptions(mockAram, sylasCC);
+  assert.equal(opts.length, 3);
+  assert.equal(opts[0]?.name, 'AP出装');
+  assert.equal(opts[0]?.skillText, '主Q副E');
+  assert.equal(opts[1]?.name, '暴击出装');
+  assert.equal(opts[1]?.skillText, '主W副E');
+  assert.equal(opts[1]?.optionalItems?.length, 2);
+  assert.equal(opts[2]?.coreCount, 3);
+  assert.equal(opts[2]?.items.length, 6);
+  const ids = opts[2]!.items.map((x) => String(x.id));
+  assert.equal(new Set(ids).size, 6);
+});
+
+test('evaluateSummonerSpellReminder alerts when Snowball or recommended spells are missing in ChampSelect', () => {
+  const cchappy: CCHappyHeroData = {
+    championId: 'Sylas',
+    slug: 'sylas',
+    guides: [
+      {
+        id: 'g0',
+        name: '常规出装',
+        startingItems: [],
+        summonerSpells: [
+          { id: 32, key: 'SummonerSnowball', name: '标记', iconUrl: '' },
+          { id: 4, key: 'SummonerFlash', name: '闪现', iconUrl: '' },
+        ],
+        coreItems: [],
+        optionalItems: [],
+        prismaticAugments: [],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+    ],
+  };
+
+  const aram: HeroHexDetail = {
+    championId: 517,
+    patch: '16.23',
+    augments: { prismatic: [], gold: [], silver: [] },
+    coreBuilds: [],
+    spells: [
+      {
+        spells: [
+          { id: '32', name: '雪球', iconUrl: 'sp32' },
+          { id: '4', name: '闪现', iconUrl: 'sp4' },
+        ],
+        winRate: 0.542,
+        games: 5000,
+      },
+    ],
+    topItems: [],
+  };
+
+  const miss = evaluateSummonerSpellReminder({
+    phase: 'ChampSelect',
+    equippedSpellIds: [4, 7],
+    cchappy,
+    aramhex: aram,
+  });
+  assert.ok(miss);
+  assert.equal(miss.status, 'mismatch');
+  assert.equal(miss.missingSnowball, true);
+  assert.equal(miss.missingFlash, false);
+  assert.match(miss.headline, /忘记带雪球/);
+
+  const ok = evaluateSummonerSpellReminder({
+    phase: 'ChampSelect',
+    equippedSpellIds: [4, 32],
+    cchappy,
+    aramhex: aram,
+  });
+  assert.ok(ok);
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.winRate, 0.542);
+
+  const aramFallback = evaluateSummonerSpellReminder({
+    phase: 'ChampSelect',
+    equippedSpellIds: [14, 7],
+    cchappy: null,
+    aramhex: aram,
+  });
+  assert.ok(aramFallback);
+  assert.equal(aramFallback.status, 'mismatch');
+  assert.equal(aramFallback.missingSnowball, true);
+  assert.equal(aramFallback.missingFlash, true);
+
+  assert.equal(
+    evaluateSummonerSpellReminder({
+      phase: 'InGame',
+      equippedSpellIds: [4, 7],
+      cchappy,
+      aramhex: aram,
+    }),
+    null,
+  );
 });

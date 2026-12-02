@@ -21,6 +21,7 @@ export interface LcuSnapshot {
   currentChampionId: number | null;
   benchChampionIds: number[];
   allyChampionIds: number[];
+  equippedSpellIds?: number[];
   hint?: string;
 }
 
@@ -52,6 +53,8 @@ interface ChampSelectSession {
     cellId?: number;
     championId?: number;
     championPickIntent?: number;
+    spell1Id?: number;
+    spell2Id?: number;
   }>;
 }
 
@@ -123,6 +126,7 @@ export class LcuWatcher extends EventEmitter {
     currentChampionId: null,
     benchChampionIds: [],
     allyChampionIds: [],
+    equippedSpellIds: [],
   };
 
   start(): void {
@@ -182,6 +186,7 @@ export class LcuWatcher extends EventEmitter {
             currentChampionId: null,
             benchChampionIds: [],
             allyChampionIds: [],
+            equippedSpellIds: [],
           });
         }
         return;
@@ -423,6 +428,7 @@ export class LcuWatcher extends EventEmitter {
               connected: true,
               gameflowPhase: phase,
               benchChampionIds: [],
+              equippedSpellIds: [],
               hint: undefined,
             });
             if (!this.lastSnapshot.currentChampionId) {
@@ -436,6 +442,7 @@ export class LcuWatcher extends EventEmitter {
               currentChampionId: null,
               benchChampionIds: [],
               allyChampionIds: [],
+              equippedSpellIds: [],
               hint: undefined,
             });
           }
@@ -463,6 +470,7 @@ export class LcuWatcher extends EventEmitter {
         currentChampionId: null,
         benchChampionIds: [],
         allyChampionIds: [],
+        equippedSpellIds: [],
       });
     });
 
@@ -556,6 +564,7 @@ export class LcuWatcher extends EventEmitter {
           currentChampionId: champId,
           benchChampionIds: [],
           allyChampionIds: this.lastSnapshot.allyChampionIds,
+          equippedSpellIds: [],
           hint: undefined,
         });
       } else {
@@ -566,6 +575,7 @@ export class LcuWatcher extends EventEmitter {
           currentChampionId: null,
           benchChampionIds: [],
           allyChampionIds: [],
+          equippedSpellIds: [],
           hint: undefined,
         });
       }
@@ -594,6 +604,9 @@ export class LcuWatcher extends EventEmitter {
       .map((p) => (p.championId && p.championId > 0 ? p.championId : p.championPickIntent ?? 0))
       .filter((id) => Number.isFinite(id) && id > 0);
 
+    const equippedSpellIds = [me?.spell1Id, me?.spell2Id]
+      .filter((id): id is number => typeof id === 'number' && Number.isFinite(id) && id > 0 && id < 1000);
+
     this.emitSnapshot({
       connected: true,
       gameflowPhase: 'ChampSelect',
@@ -601,6 +614,7 @@ export class LcuWatcher extends EventEmitter {
       currentChampionId,
       benchChampionIds,
       allyChampionIds,
+      equippedSpellIds,
       hint: undefined,
     });
   }
