@@ -222,6 +222,9 @@ export function App() {
         onTriggerOcr={triggerOcrScan}
         onClearChoices={clearOcrChoices}
         onPickAugment={pickAugment}
+        onSetRarity={(rarity, source, stage) => {
+          void setRarity(rarity, source, stage);
+        }}
         onOpenOcrSetup={() => setModal('ocr')}
       />
       <SiteViewer

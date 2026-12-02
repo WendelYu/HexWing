@@ -5,6 +5,7 @@ import type {
   DetectedAugmentChoice,
   HeroHexDetail,
 } from '../shared/types.js';
+import { findRankInRarity } from '../shared/augmentStages.js';
 
 export interface OcrTextLine {
   text: string;
@@ -490,22 +491,27 @@ export function matchAugmentChoices(
   }
 
   const candidates: Array<Omit<DetectedAugmentChoice, 'recommended' | 'reason'>> = finalMatches.map(
-    (m) => ({
-      slot: m.slot,
-      augmentId: m.entry.augmentId,
-      name: m.entry.name,
-      rarity: m.entry.rarity,
-      rawText: m.rawText,
-      confidence: Math.round(m.score * 100) / 100,
-      winRate: m.entry.winRate,
-      delta: m.entry.delta,
-      games: m.entry.games,
-      lowSample: m.entry.lowSample,
-      tier: m.entry.tier,
-      isMustPick: m.entry.isMustPick,
-      isTrap: m.entry.isTrap,
-      cchappyNote: m.entry.cchappyNote,
-    }),
+    (m) => {
+      const { rank, poolSize } = findRankInRarity(aramhex, m.entry.rarity, m.entry.augmentId);
+      return {
+        slot: m.slot,
+        augmentId: m.entry.augmentId,
+        name: m.entry.name,
+        rarity: m.entry.rarity,
+        rawText: m.rawText,
+        confidence: Math.round(m.score * 100) / 100,
+        winRate: m.entry.winRate,
+        delta: m.entry.delta,
+        games: m.entry.games,
+        lowSample: m.entry.lowSample,
+        tier: m.entry.tier,
+        isMustPick: m.entry.isMustPick,
+        isTrap: m.entry.isTrap,
+        cchappyNote: m.entry.cchappyNote,
+        rankInRarity: rank,
+        rarityPoolSize: poolSize > 0 ? poolSize : undefined,
+      };
+    },
   );
 
   const scoreChoice = (c: Omit<DetectedAugmentChoice, 'recommended' | 'reason'>): number => {

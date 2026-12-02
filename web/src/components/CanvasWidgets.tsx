@@ -12,6 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AugmentRarity,
+  AugmentStage,
   AugmentTier,
   CCHappyAugment,
   CanvasWidgetType,
@@ -20,7 +21,9 @@ import type {
   HeroModulesPayload,
   LiveState,
   RaritySource,
+  StageRarityMap,
 } from '../../../shared/types';
+import { AUGMENT_STAGE_META } from '../../../shared/augmentStages';
 
 export interface WidgetCatalogEntry {
   type: CanvasWidgetType;
@@ -207,6 +210,10 @@ export function CanvasWidgetBody({
         aram={aram}
         activeRarity={state.activeRarity}
         raritySource={state.raritySource}
+        currentStage={state.currentStage}
+        stageRarities={state.stageRarities}
+        offeredIds={state.detectedChoices.map((c) => String(c.augmentId))}
+        onSetRarity={onSetRarity}
         onClearRarity={() => onSetRarity(null, 'manual')}
       />
     );
@@ -353,11 +360,19 @@ function AramHexAugmentsWidget({
   aram,
   activeRarity,
   raritySource,
+  currentStage,
+  stageRarities,
+  offeredIds,
+  onSetRarity,
   onClearRarity,
 }: {
   aram: HeroModulesPayload['aramhex'];
   activeRarity: AugmentRarity | null;
   raritySource: RaritySource;
+  currentStage: AugmentStage;
+  stageRarities: StageRarityMap;
+  offeredIds: string[];
+  onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
   onClearRarity: () => void;
 }) {
   const [subTab, setSubTab] = useState<'overview' | AugmentRarity>(activeRarity ?? 'overview');
@@ -408,14 +423,16 @@ function AramHexAugmentsWidget({
             : aug.tier === 'B'
               ? 'tier-b'
               : 'tier-c';
+    const isOffered = offeredIds.includes(String(aug.id));
     return (
-      <div key={aug.id} className={`aug-card ${RARITY_META[aug.rarity].cls}`}>
+      <div key={aug.id} className={`aug-card ${RARITY_META[aug.rarity].cls} ${isOffered ? 'offered-highlight' : ''}`}>
         <div className="aug-card-left">
           <span className="aug-rank">#{idx + 1}</span>
           <div className="aug-title-col">
             <div className="aug-name-line">
               <span className={`aug-tier-badge ${tierCls}`}>{TIER_LABEL[aug.tier]}</span>
               <span className="aug-name">{aug.name}</span>
+              {isOffered && <span className="top20-tag offered">当前</span>}
               {aug.lowSample && <span className="aug-low-tag">样本少</span>}
             </div>
             <div className="aug-games">
@@ -447,6 +464,30 @@ function AramHexAugmentsWidget({
           </button>
         </div>
       )}
+
+      <div className="stage-chips" style={{ marginBottom: 4 }}>
+        {AUGMENT_STAGE_META.map((st) => {
+          const c = stageRarities?.[st.stage];
+          const isCur = currentStage === st.stage;
+          return (
+            <button
+              key={st.stage}
+              type="button"
+              className={`stage-chip ${c ?? 'empty'} ${isCur ? 'current' : ''}`}
+              onClick={() => {
+                if (c) {
+                  setSubTab(c);
+                  onSetRarity(c, 'manual');
+                }
+              }}
+              title={`${st.label}（${st.levelHint}）：${c ? RARITY_META[c].label : '待识别'}`}
+            >
+              <span>{st.shortLabel}</span>
+              <span className="stage-chip-color">{c ? RARITY_META[c].short : '-'}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="cw-subtabs-4">
         <button

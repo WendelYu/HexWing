@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AugmentRarity,
+  AugmentStage,
   CanvasLayouts,
   ChampionInfo,
   ChampionsPayload,
@@ -50,6 +51,8 @@ const INITIAL_STATE: LiveState = {
   queueId: null,
   activeRarity: null,
   raritySource: 'none',
+  currentStage: 1,
+  stageRarities: {},
   rarityAutoDetectEnabled: false,
   detectedChoices: [],
   detectedAt: null,
@@ -346,11 +349,11 @@ export function useHexLink() {
     }
   }, []);
 
-  const setRarity = useCallback(async (rarity: AugmentRarity | null, source: RaritySource = 'manual') => {
+  const setRarity = useCallback(async (rarity: AugmentRarity | null, source: RaritySource = 'manual', stage?: AugmentStage) => {
     const res = await fetch('/api/rarity', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rarity, source }),
+      body: JSON.stringify({ rarity, source, stage }),
     });
     const data = (await res.json()) as { state?: LiveState };
     if (data.state) setState(data.state);

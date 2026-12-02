@@ -1,14 +1,28 @@
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ScanSearch, Sparkles, Wrench, X } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ScanSearch, Sparkles, Trophy, Wrench, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AUGMENT_STAGE_META,
+  buildRarityTopAugments,
+  evaluateRerollAdvice,
+} from '../../../shared/augmentStages';
 import {
   buildPlaystyleOptions,
   resolveActivePlaystyleIndex,
 } from '../../../shared/buildGuides';
 import type {
+  AugmentRarity,
+  AugmentStage,
   ChampionInfo,
   HeroModulesPayload,
   LiveState,
+  RaritySource,
 } from '../../../shared/types';
+
+const RARITY_LABELS: Record<AugmentRarity, string> = {
+  prismatic: '棱彩',
+  gold: '金色',
+  silver: '银色',
+};
 
 interface PinnedBuildBarProps {
   champion: ChampionInfo | null;
@@ -19,6 +33,7 @@ interface PinnedBuildBarProps {
   onTriggerOcr: () => Promise<void>;
   onClearChoices: () => Promise<void>;
   onPickAugment: (augmentId: string) => Promise<void>;
+  onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource, stage?: AugmentStage) => void;
   onOpenOcrSetup: () => void;
 }
 
@@ -31,13 +46,22 @@ export function PinnedBuildBar({
   onTriggerOcr,
   onClearChoices,
   onPickAugment,
+  onSetRarity,
   onOpenOcrSetup,
 }: PinnedBuildBarProps) {
+  const [showTop20, setShowTop20] = useState(false);
+
   useEffect(() => {
     if (champion) {
       onRequestModules(champion.id);
     }
   }, [champion?.id, onRequestModules]);
+
+  useEffect(() => {
+    if (state.detectedChoices.length > 0) {
+      setShowTop20(true);
+    }
+  }, [state.detectedChoices.length]);
 
   const cchappy = modules?.cchappy ?? null;
   const aramhex = modules?.aramhex ?? null;
@@ -50,6 +74,22 @@ export function PinnedBuildBar({
   const activeGuideIdx = useMemo(
     () => resolveActivePlaystyleIndex(options, state.selectedGuideIndex, state.pickedAugmentIds),
     [options, state.selectedGuideIndex, state.pickedAugmentIds],
+  );
+
+  const effectiveRarity: AugmentRarity =
+    state.activeRarity ??
+    state.stageRarities?.[state.currentStage] ??
+    state.detectedChoices[0]?.rarity ??
+    'prismatic';
+
+  const top20List = useMemo(
+    () => buildRarityTopAugments(aramhex, effectiveRarity, 20),
+    [aramhex, effectiveRarity],
+  );
+
+  const rerollAdvice = useMemo(
+    () => evaluateRerollAdvice(state.detectedChoices, aramhex, effectiveRarity, 20),
+    [state.detectedChoices, aramhex, effectiveRarity],
   );
 
   if (!champion) return null;
@@ -192,6 +232,12 @@ export function PinnedBuildBar({
             </button>
           </div>
 
+          {rerollAdvice.summary && (
+            <div className={`ocr-reroll-banner ${rerollAdvice.verdict}`}>
+              {rerollAdvice.summary}
+            </div>
+          )}
+
           <div className="ocr-grid">
             {state.detectedChoices.map((ch) => {
               const wrStr =
@@ -216,7 +262,14 @@ export function PinnedBuildBar({
                     ) : (
                       <span className="ocr-badge">备选</span>
                     )}
-                    {ch.tier && <span className="ocr-tier">{ch.tier}</span>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      {typeof ch.rankInRarity === 'number' && (
+                        <span className={`ocr-rank-pill ${ch.rankInRarity <= 20 ? 'in-top' : ''}`}>
+                          同色 #{ch.rankInRarity}
+                        </span>
+                      )}
+                      {ch.tier && <span className="ocr-tier">{ch.tier}</span>}
+                    </div>
                   </div>
 
                   <div className="ocr-name" title={ch.name}>
@@ -254,6 +307,107 @@ export function PinnedBuildBar({
               );
             })}
           </div>
+        </div>
+      )}
+
+      <div className="stage-bar">
+        <div className="stage-chips">
+          {AUGMENT_STAGE_META.map((st) => {
+            const color = state.stageRarities?.[st.stage];
+            const isCurrent = state.currentStage === st.stage;
+            return (
+              <button
+                key={st.stage}
+                type="button"
+                className={`stage-chip ${color ?? 'empty'} ${isCurrent ? 'current' : ''}`}
+                onClick={() => {
+                  if (color) onSetRarity(color, 'manual');
+                  setShowTop20(true);
+                }}
+                title={`${st.label}（${st.levelHint}）：${color ? RARITY_LABELS[color] : '待识别，点击可查颜色排行'}`}
+              >
+                <span>{st.label}</span>
+                <span className="stage-chip-level">{st.levelHint}</span>
+                <span className="stage-chip-color">{color ? RARITY_LABELS[color] : '待定'}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="stage-tools">
+          {(['prismatic', 'gold', 'silver'] as AugmentRarity[]).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`stage-rarity-btn ${r} ${effectiveRarity === r ? 'active' : ''}`}
+              onClick={() => {
+                onSetRarity(r, 'manual');
+                setShowTop20(true);
+              }}
+            >
+              {RARITY_LABELS[r]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`mini-btn ${showTop20 ? 'active' : ''}`}
+            onClick={() => setShowTop20((v) => !v)}
+          >
+            <Trophy size={11} />
+            {showTop20 ? '收起Top20' : '胜率Top20'}
+          </button>
+        </div>
+      </div>
+
+      {showTop20 && (
+        <div className={`top20-panel ${effectiveRarity}`}>
+          <div className="top20-panel-head">
+            <span className="top20-panel-title">
+              <Trophy size={13} />
+              {champion.zhName} · {RARITY_LABELS[effectiveRarity]}海克斯胜率 Top 20（刷新参考）
+            </span>
+            <button
+              type="button"
+              className="cw-tool-btn"
+              onClick={() => setShowTop20(false)}
+              title="收起 Top 20 榜单"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          {top20List.length > 0 ? (
+            <div className="top20-grid">
+              {top20List.map((aug, idx) => {
+                const isOffered = state.detectedChoices.some(
+                  (c) => String(c.augmentId) === String(aug.id),
+                );
+                const isPicked = state.pickedAugmentIds.includes(String(aug.id));
+                const wrPct = (aug.winRate * 100).toFixed(1);
+                const deltaPct = `${aug.delta >= 0 ? '+' : ''}${(aug.delta * 100).toFixed(1)}%`;
+                return (
+                  <div
+                    key={aug.id}
+                    className={`top20-row ${idx < 3 ? 'top3' : ''} ${isOffered ? 'offered' : ''} ${isPicked ? 'picked' : ''}`}
+                  >
+                    <span className="top20-rank">#{idx + 1}</span>
+                    <span className="top20-name" title={aug.name}>
+                      {aug.name}
+                    </span>
+                    {isOffered && <span className="top20-tag offered">备选</span>}
+                    {!isOffered && isPicked && <span className="top20-tag picked">已选</span>}
+                    <span className="top20-wr">{wrPct}%</span>
+                    <span className={`top20-delta ${aug.delta >= 0 ? 'pos' : 'neg'}`}>
+                      {deltaPct}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="cw-empty" style={{ padding: '8px 0' }}>
+              正在加载 {champion.zhName} {RARITY_LABELS[effectiveRarity]}海克斯胜率榜...
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -29,6 +29,10 @@ export type GamePhase = 'Idle' | 'ChampSelect' | 'InGame' | 'Simulated';
 
 export type AugmentRarity = 'prismatic' | 'gold' | 'silver';
 
+export type AugmentStage = 1 | 2 | 3 | 4;
+
+export type StageRarityMap = Partial<Record<AugmentStage, AugmentRarity>>;
+
 export type RaritySource = 'none' | 'screen' | 'hotkey' | 'simulator' | 'manual';
 
 export interface DetectedAugmentChoice {
@@ -46,6 +50,8 @@ export interface DetectedAugmentChoice {
   isMustPick?: boolean;
   isTrap?: boolean;
   cchappyNote?: string;
+  rankInRarity?: number;
+  rarityPoolSize?: number;
   recommended: boolean;
   reason: string;
 }
@@ -93,6 +99,8 @@ export interface LiveState {
   queueId: number | null;
   activeRarity: AugmentRarity | null;
   raritySource: RaritySource;
+  currentStage: AugmentStage;
+  stageRarities: StageRarityMap;
   rarityAutoDetectEnabled: boolean;
   detectedChoices: DetectedAugmentChoice[];
   detectedAt: number | null;

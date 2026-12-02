@@ -1,0 +1,168 @@
+import type {
+  AugmentRarity,
+  AugmentStage,
+  DetectedAugmentChoice,
+  HeroAugmentStat,
+  HeroHexDetail,
+} from './types.js';
+
+export const AUGMENT_STAGE_META: ReadonlyArray<{
+  stage: AugmentStage;
+  label: string;
+  shortLabel: string;
+  levelHint: string;
+}> = [
+  { stage: 1, label: '一阶', shortLabel: '①', levelHint: '3级' },
+  { stage: 2, label: '二阶', shortLabel: '②', levelHint: '7级' },
+  { stage: 3, label: '三阶', shortLabel: '③', levelHint: '11级' },
+  { stage: 4, label: '四阶', shortLabel: '④', levelHint: '15级' },
+];
+
+export function resolveCurrentAugmentStage(
+  playerLevel: number | null,
+  pickedCount = 0,
+): AugmentStage {
+  if (playerLevel !== null && Number.isFinite(playerLevel)) {
+    if (playerLevel >= 15) return 4;
+    if (playerLevel >= 11) return 3;
+    if (playerLevel >= 7) return 2;
+    return 1;
+  }
+  const next = Math.max(1, Math.min(4, Math.floor(pickedCount) + 1));
+  return next as AugmentStage;
+}
+
+export function sortRarityAugments(list: HeroAugmentStat[]): HeroAugmentStat[] {
+  return [...list].sort((a, b) => {
+    if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+    return b.games - a.games;
+  });
+}
+
+export function buildRarityTopAugments(
+  aramhex: HeroHexDetail | null,
+  rarity: AugmentRarity,
+  limit = 20,
+): HeroAugmentStat[] {
+  if (!aramhex) return [];
+  const list = aramhex.augments[rarity] ?? [];
+  return sortRarityAugments(list).slice(0, Math.max(0, limit));
+}
+
+export function findRankInRarity(
+  aramhex: HeroHexDetail | null,
+  rarity: AugmentRarity,
+  augmentId: string,
+): { rank?: number; poolSize: number } {
+  if (!aramhex) return { poolSize: 0 };
+  const sorted = sortRarityAugments(aramhex.augments[rarity] ?? []);
+  const poolSize = sorted.length;
+  if (poolSize === 0) return { poolSize: 0 };
+  const target = String(augmentId);
+  const idx = sorted.findIndex((a) => String(a.id) === target);
+  return idx >= 0 ? { rank: idx + 1, poolSize } : { poolSize };
+}
+
+export interface RerollAdvice {
+  verdict: 'keep-great' | 'keep-good' | 'borderline' | 'reroll' | 'unknown';
+  bestRank: number | null;
+  bestName: string | null;
+  poolSize: number;
+  inTop20Count: number;
+  summary: string;
+}
+
+export function evaluateRerollAdvice(
+  choices: DetectedAugmentChoice[],
+  aramhex: HeroHexDetail | null,
+  rarity: AugmentRarity | null,
+  topLimit = 20,
+): RerollAdvice {
+  if (!choices || choices.length === 0) {
+    return {
+      verdict: 'unknown',
+      bestRank: null,
+      bestName: null,
+      poolSize: 0,
+      inTop20Count: 0,
+      summary: '',
+    };
+  }
+
+  let bestRank: number | null = null;
+  let bestName: string | null = null;
+  let maxPoolSize = 0;
+  let inTop20Count = 0;
+
+  for (const ch of choices) {
+    const targetRarity = rarity ?? ch.rarity;
+    let rank = typeof ch.rankInRarity === 'number' && ch.rankInRarity > 0 ? ch.rankInRarity : undefined;
+    let poolSize = typeof ch.rarityPoolSize === 'number' && ch.rarityPoolSize > 0 ? ch.rarityPoolSize : 0;
+
+    if (rank === undefined || poolSize === 0) {
+      const lookup = findRankInRarity(aramhex, ch.rarity ?? targetRarity, ch.augmentId);
+      if (rank === undefined) rank = lookup.rank;
+      if (poolSize === 0) poolSize = lookup.poolSize;
+    }
+
+    if (poolSize > maxPoolSize) maxPoolSize = poolSize;
+    if (rank !== undefined && rank > 0) {
+      if (rank <= topLimit) inTop20Count += 1;
+      if (bestRank === null || rank < bestRank) {
+        bestRank = rank;
+        bestName = ch.name;
+      }
+    }
+  }
+
+  if (bestRank === null || !bestName) {
+    return {
+      verdict: 'unknown',
+      bestRank: null,
+      bestName: null,
+      poolSize: maxPoolSize,
+      inTop20Count: 0,
+      summary: '暂无当前英雄该颜色海克斯胜率样本，可参考 Top 20 榜单',
+    };
+  }
+
+  if (bestRank <= 5) {
+    return {
+      verdict: 'keep-great',
+      bestRank,
+      bestName,
+      poolSize: maxPoolSize,
+      inTop20Count,
+      summary: `必留 ·「${bestName}」同色第 ${bestRank} 名（前5顶级）`,
+    };
+  }
+  if (bestRank <= 12) {
+    return {
+      verdict: 'keep-good',
+      bestRank,
+      bestName,
+      poolSize: maxPoolSize,
+      inTop20Count,
+      summary: `推荐留 ·「${bestName}」同色第 ${bestRank} 名（前12优质）`,
+    };
+  }
+  if (bestRank <= topLimit) {
+    return {
+      verdict: 'borderline',
+      bestRank,
+      bestName,
+      poolSize: maxPoolSize,
+      inTop20Count,
+      summary: `前${topLimit}内 ·「${bestName}」同色第 ${bestRank} 名，可结合流派决定是否刷新`,
+    };
+  }
+  return {
+    verdict: 'reroll',
+    bestRank,
+    bestName,
+    poolSize: maxPoolSize,
+    inTop20Count,
+    summary: `建议考虑刷新 · 当前均未进同色前${topLimit}（最优第 ${bestRank} 名）`,
+  };
+}

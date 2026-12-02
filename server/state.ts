@@ -1,12 +1,15 @@
 import type {
   AugmentRarity,
+  AugmentStage,
   DetectedAugmentChoice,
   HotkeyConfig,
   LiveState,
   OcrDebugInfo,
   OcrEnvStatus,
   RaritySource,
+  StageRarityMap,
 } from '../shared/types.js';
+import { resolveCurrentAugmentStage } from '../shared/augmentStages.js';
 import { DEFAULT_HOTKEYS } from './hotkeys.js';
 
 export const DEFAULT_OCR_INSTALL_COMMAND =
@@ -66,6 +69,7 @@ export class LiveStateManager {
 
   private activeRarity: AugmentRarity | null = null;
   private raritySource: RaritySource = 'none';
+  private stageRarities: StageRarityMap = {};
   private rarityAutoDetectEnabled: boolean;
   private detectedChoices: DetectedAugmentChoice[] = [];
   private detectedAt: number | null = null;
@@ -99,13 +103,22 @@ export class LiveStateManager {
     this.lastSignature = this.signatureOf(this.currentState);
   }
 
+  private currentStageValue(): AugmentStage {
+    const level = this.liveClient.connected ? this.liveClient.playerLevel : null;
+    return resolveCurrentAugmentStage(level, this.pickedAugmentIds.length);
+  }
+
   private computeState(): LiveState {
+    const playerLevel = this.liveClient.connected ? this.liveClient.playerLevel : null;
+    const currentStage = resolveCurrentAugmentStage(playerLevel, this.pickedAugmentIds.length);
     const base = {
       lcuConnected: this.lcu.connected,
       liveClientConnected: this.liveClient.connected,
       simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
-      playerLevel: this.liveClient.connected ? this.liveClient.playerLevel : null,
+      playerLevel,
+      currentStage,
+      stageRarities: { ...this.stageRarities },
       rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
       detectedChoices: this.detectedChoices,
       detectedAt: this.detectedAt,
@@ -209,6 +222,7 @@ export class LiveStateManager {
   private clearPerMatchState(): void {
     this.activeRarity = null;
     this.raritySource = 'none';
+    this.stageRarities = {};
     this.detectedChoices = [];
     this.detectedAt = null;
     this.ocrError = null;
@@ -238,6 +252,8 @@ export class LiveStateManager {
       prev.source !== next.source ||
       prev.currentChampionId !== next.currentChampionId ||
       prev.playerLevel !== next.playerLevel ||
+      prev.activeRarity !== next.activeRarity ||
+      JSON.stringify(prev.stageRarities) !== JSON.stringify(next.stageRarities) ||
       prev.ocrStatus.ready !== next.ocrStatus.ready ||
       prev.ocrStatus.workerState !== next.ocrStatus.workerState ||
       prev.detectedChoices.length !== next.detectedChoices.length ||
@@ -248,6 +264,9 @@ export class LiveStateManager {
         source: next.source,
         championId: next.currentChampionId,
         playerLevel: next.playerLevel,
+        currentStage: next.currentStage,
+        activeRarity: next.activeRarity,
+        stageRarities: next.stageRarities,
         lcu: next.lcuConnected,
         liveApi: next.liveClientConnected,
         autoOcr: next.autoOcrEnabled,
@@ -299,9 +318,13 @@ export class LiveStateManager {
     return this.currentState;
   }
 
-  setRarity(rarity: AugmentRarity | null, source: RaritySource): LiveState {
+  setRarity(rarity: AugmentRarity | null, source: RaritySource, stage?: AugmentStage): LiveState {
     this.activeRarity = rarity;
     this.raritySource = rarity ? source : 'none';
+    if (rarity !== null && (stage !== undefined || source === 'screen' || source === 'hotkey' || source === 'simulator')) {
+      const targetStage = stage ?? this.currentStageValue();
+      this.stageRarities = { ...this.stageRarities, [targetStage]: rarity };
+    }
     this.recomputeAndNotify();
     return this.currentState;
   }
@@ -331,6 +354,8 @@ export class LiveStateManager {
     if (inferredRarity) {
       this.activeRarity = inferredRarity;
       this.raritySource = source;
+      const stage = this.currentStageValue();
+      this.stageRarities = { ...this.stageRarities, [stage]: inferredRarity };
     }
     this.recomputeAndNotify();
     return this.currentState;

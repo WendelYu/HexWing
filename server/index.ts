@@ -11,6 +11,7 @@ import {
 } from '../shared/buildGuides.js';
 import type {
   AugmentRarity,
+  AugmentStage,
   GamePhase,
   HotkeyConfig,
   LiveState,
@@ -308,13 +309,21 @@ export async function startHexWingServer(
   });
 
   app.post('/api/rarity', (req, res) => {
-    const body = (req.body ?? {}) as { rarity?: AugmentRarity | null; source?: RaritySource };
+    const body = (req.body ?? {}) as {
+      rarity?: AugmentRarity | null;
+      source?: RaritySource;
+      stage?: number;
+    };
     const validRarity =
       body.rarity === 'prismatic' || body.rarity === 'gold' || body.rarity === 'silver'
         ? body.rarity
         : null;
+    const validStage: AugmentStage | undefined =
+      body.stage === 1 || body.stage === 2 || body.stage === 3 || body.stage === 4
+        ? body.stage
+        : undefined;
     const source: RaritySource = body.source ?? 'manual';
-    const state = stateManager.setRarity(validRarity, source);
+    const state = stateManager.setRarity(validRarity, source, validStage);
     res.json({ state });
   });
 

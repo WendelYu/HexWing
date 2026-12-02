@@ -10,6 +10,12 @@ import type {
   SiteConfig,
 } from '../shared/types.js';
 import {
+  buildRarityTopAugments,
+  evaluateRerollAdvice,
+  findRankInRarity,
+  resolveCurrentAugmentStage,
+} from '../shared/augmentStages.js';
+import {
   buildPlaystyleOptions,
   cyclePlaystyleIndex,
   resolveActivePlaystyleIndex,
@@ -785,4 +791,172 @@ test('DiagnosticLogger redacts credentials, persists logs, exports snapshot, and
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveCurrentAugmentStage, buildRarityTopAugments, and evaluateRerollAdvice compute Top 20 and reroll hints', () => {
+  assert.equal(resolveCurrentAugmentStage(3, 0), 1);
+  assert.equal(resolveCurrentAugmentStage(7, 1), 2);
+  assert.equal(resolveCurrentAugmentStage(11, 2), 3);
+  assert.equal(resolveCurrentAugmentStage(15, 3), 4);
+  assert.equal(resolveCurrentAugmentStage(null, 0), 1);
+  assert.equal(resolveCurrentAugmentStage(null, 2), 3);
+
+  const syntheticGold = Array.from({ length: 25 }, (_, i) => ({
+    id: String(2000 + i),
+    name: `金色海克斯${i + 1}`,
+    rarity: 'gold' as const,
+    winRate: 0.62 - i * 0.005 + (i === 24 ? 0.25 : 0),
+    delta: 0.12 - i * 0.005,
+    games: 1000 - i * 10,
+    lowSample: i === 24,
+    tier: (i < 4 ? 'S+' : i < 10 ? 'S' : 'A') as 'S+' | 'S' | 'A',
+    isMustPick: i < 4,
+    isTrap: false,
+  }));
+
+  const detail: HeroHexDetail = {
+    championId: 121,
+    patch: '16.23',
+    heroWinRate: 0.5,
+    augments: {
+      prismatic: [],
+      gold: syntheticGold,
+      silver: [],
+    },
+    coreBuilds: [],
+    spells: [],
+    topItems: [],
+  };
+
+  const top20 = buildRarityTopAugments(detail, 'gold', 20);
+  assert.equal(top20.length, 20);
+  assert.equal(top20[0].id, '2000');
+  assert.equal(top20[19].id, '2019');
+  assert.ok(!top20.some((a) => a.id === '2024'));
+
+  assert.deepEqual(findRankInRarity(detail, 'gold', '2002'), { rank: 3, poolSize: 25 });
+  assert.deepEqual(findRankInRarity(detail, 'gold', '2024'), { rank: 25, poolSize: 25 });
+
+  const makeChoice = (idx: number, rank?: number) => ({
+    slot: 0 as const,
+    augmentId: String(2000 + idx),
+    name: `金色海克斯${idx + 1}`,
+    rarity: 'gold' as const,
+    rawText: `金色海克斯${idx + 1}`,
+    confidence: 0.99,
+    winRate: 0.55,
+    rankInRarity: rank,
+    rarityPoolSize: 25,
+    recommended: idx === 0,
+    reason: '',
+  });
+
+  assert.equal(evaluateRerollAdvice([makeChoice(2, 3), makeChoice(21, 22)], detail, 'gold').verdict, 'keep-great');
+  assert.equal(evaluateRerollAdvice([makeChoice(7, 8), makeChoice(21, 22)], detail, 'gold').verdict, 'keep-good');
+  assert.equal(evaluateRerollAdvice([makeChoice(15, 16), makeChoice(21, 22)], detail, 'gold').verdict, 'borderline');
+  assert.equal(evaluateRerollAdvice([makeChoice(20, 21), makeChoice(22, 23)], detail, 'gold').verdict, 'reroll');
+});
+
+test('matchAugmentChoices attaches rankInRarity and LiveStateManager tracks per-stage rarities', () => {
+  const detail: HeroHexDetail = {
+    championId: 901,
+    patch: '16.23',
+    heroWinRate: 0.51,
+    augments: {
+      prismatic: [
+        {
+          id: '1001',
+          name: '珠光护手',
+          rarity: 'prismatic',
+          winRate: 0.58,
+          delta: 0.07,
+          games: 5000,
+          lowSample: false,
+          tier: 'S+',
+          isMustPick: true,
+          isTrap: false,
+        },
+        {
+          id: '1002',
+          name: '秘术冲拳',
+          rarity: 'prismatic',
+          winRate: 0.54,
+          delta: 0.03,
+          games: 4200,
+          lowSample: false,
+          tier: 'S',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '1003',
+          name: '歌利亚巨人',
+          rarity: 'prismatic',
+          winRate: 0.49,
+          delta: -0.02,
+          games: 3100,
+          lowSample: false,
+          tier: 'B',
+          isMustPick: false,
+          isTrap: false,
+        },
+      ],
+      gold: [],
+      silver: [],
+    },
+    coreBuilds: [],
+    spells: [],
+    topItems: [],
+  };
+
+  const { choices, inferredRarity } = matchAugmentChoices(
+    [
+      { text: '歌利亚巨人', cx: 0.25 },
+      { text: '珠光护手', cx: 0.5 },
+      { text: '秘术冲拳', cx: 0.75 },
+    ],
+    detail,
+    null,
+  );
+  assert.equal(inferredRarity, 'prismatic');
+  const jeweled = choices.find((c) => c.augmentId === '1001');
+  assert.equal(jeweled?.rankInRarity, 1);
+  assert.equal(jeweled?.rarityPoolSize, 3);
+
+  const manager = new LiveStateManager();
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 901,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 3,
+    gameTime: 60,
+  });
+  assert.equal(manager.getState().currentStage, 1);
+  manager.setDetectedChoices(choices, 'prismatic', 'screen');
+  assert.equal(manager.getState().stageRarities[1], 'prismatic');
+
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 901,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 7,
+    gameTime: 360,
+  });
+  assert.equal(manager.getState().currentStage, 2);
+  manager.setRarity('gold', 'manual', 2);
+  assert.equal(manager.getState().stageRarities[1], 'prismatic');
+  assert.equal(manager.getState().stageRarities[2], 'gold');
+
+  // Switching champion resets stageRarities
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 121,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 3,
+    gameTime: 10,
+  });
+  assert.deepEqual(manager.getState().stageRarities, {});
 });

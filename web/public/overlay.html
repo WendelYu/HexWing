@@ -217,6 +217,243 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .choice-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .choice-rank-pill {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.16);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .choice-rank-pill.in-top {
+      background: rgba(10, 200, 185, 0.18);
+      border-color: rgba(10, 200, 185, 0.55);
+      color: #5eead4;
+    }
+    .stage-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      background: rgba(11, 15, 23, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      border-radius: 8px;
+      padding: 4px 6px;
+    }
+    .stage-pills {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      flex: 1;
+      flex-wrap: nowrap;
+    }
+    .stage-pill {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.72);
+      color: #94a3b8;
+      border-radius: 5px;
+      padding: 1px 5px;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .stage-pill.current {
+      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.55);
+      color: #f8fafc;
+    }
+    .stage-pill.prismatic {
+      border-color: rgba(192, 132, 252, 0.6);
+      background: rgba(168, 85, 247, 0.2);
+      color: #e9d5ff;
+    }
+    .stage-pill.gold {
+      border-color: rgba(250, 204, 21, 0.6);
+      background: rgba(234, 179, 8, 0.18);
+      color: #fef08a;
+    }
+    .stage-pill.silver {
+      border-color: rgba(203, 213, 225, 0.5);
+      background: rgba(148, 163, 184, 0.18);
+      color: #e2e8f0;
+    }
+    .stage-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .mini-rarity-btn {
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.78);
+      color: #94a3b8;
+      border-radius: 5px;
+      padding: 1px 5px;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mini-rarity-btn.prismatic.active {
+      border-color: #c084fc;
+      background: rgba(168, 85, 247, 0.28);
+      color: #f3e8ff;
+    }
+    .mini-rarity-btn.gold.active {
+      border-color: #facc15;
+      background: rgba(234, 179, 8, 0.26);
+      color: #fef08a;
+    }
+    .mini-rarity-btn.silver.active {
+      border-color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.26);
+      color: #f8fafc;
+    }
+    .top20-toggle-btn {
+      border: 1px solid rgba(10, 200, 185, 0.48);
+      background: rgba(10, 200, 185, 0.15);
+      color: #5eead4;
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .top20-toggle-btn.active {
+      background: rgba(10, 200, 185, 0.3);
+      color: #ccfbf1;
+    }
+    .reroll-bar {
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: #e2e8f0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .reroll-bar.keep-great {
+      border-color: rgba(250, 204, 21, 0.72);
+      background: rgba(45, 34, 10, 0.94);
+      color: #fef08a;
+    }
+    .reroll-bar.keep-good {
+      border-color: rgba(16, 185, 129, 0.65);
+      background: rgba(10, 36, 30, 0.94);
+      color: #6ee7b7;
+    }
+    .reroll-bar.borderline {
+      border-color: rgba(56, 189, 248, 0.58);
+      background: rgba(12, 30, 48, 0.94);
+      color: #bae6fd;
+    }
+    .reroll-bar.reroll {
+      border-color: rgba(248, 113, 113, 0.7);
+      background: rgba(48, 16, 20, 0.94);
+      color: #fecaca;
+    }
+    .top20-panel {
+      width: 288px;
+      max-width: 100%;
+      background: rgba(11, 15, 23, 0.94);
+      border: 1px solid rgba(200, 170, 110, 0.45);
+      border-radius: 9px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .top20-panel.prismatic { border-color: rgba(192, 132, 252, 0.58); }
+    .top20-panel.gold { border-color: rgba(250, 204, 21, 0.58); }
+    .top20-panel.silver { border-color: rgba(203, 213, 225, 0.48); }
+    .top20-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .top20-title {
+      font-size: 11px;
+      font-weight: 800;
+      color: #f0e6d2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .top20-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 3px;
+    }
+    .top20-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(17, 24, 39, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      font-size: 10px;
+      min-width: 0;
+    }
+    .top20-item.is-offered {
+      border-color: #facc15;
+      background: rgba(48, 36, 12, 0.92);
+      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.35);
+    }
+    .top20-item.is-picked {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(12, 36, 28, 0.82);
+    }
+    .top20-left {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      flex: 1;
+    }
+    .top20-rank {
+      font-size: 9px;
+      font-weight: 800;
+      color: #94a3b8;
+      width: 14px;
+      flex-shrink: 0;
+    }
+    .top20-item.top3 .top20-rank { color: #facc15; }
+    .top20-name {
+      color: #e2e8f0;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .top20-item.is-offered .top20-name {
+      color: #fef08a;
+      font-weight: 800;
+    }
+    .top20-wr {
+      font-size: 10px;
+      font-weight: 800;
+      color: #2dd4bf;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
@@ -228,6 +465,23 @@
       var championsMap = {};
       var modulesCache = {};
       var lastClickable = false;
+      var top20Open = false;
+      var lastSentTop20 = null;
+      var lastHadChoices = false;
+
+      var RARITY_LABEL = { prismatic: '棱彩', gold: '金色', silver: '银色' };
+      var RARITY_SHORT = { prismatic: '彩', gold: '金', silver: '银' };
+      var STAGE_NUMS = ['①', '②', '③', '④'];
+
+      function syncTop20Expanded(nextOpen) {
+        top20Open = Boolean(nextOpen);
+        if (top20Open !== lastSentTop20) {
+          lastSentTop20 = top20Open;
+          if (window.hexwingOverlay && typeof window.hexwingOverlay.setTop20Expanded === 'function') {
+            window.hexwingOverlay.setTop20Expanded(top20Open);
+          }
+        }
+      }
 
       function setInteractive(clickable) {
         var next = Boolean(clickable);
@@ -254,6 +508,38 @@
       });
 
       hud.addEventListener('click', function (e) {
+        var topBtn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-top20"]') : null;
+        if (topBtn) {
+          syncTop20Expanded(!top20Open);
+          render();
+          return;
+        }
+        var rarBtn = e.target && e.target.closest ? e.target.closest('[data-rarity]') : null;
+        if (rarBtn) {
+          var rar = rarBtn.getAttribute('data-rarity');
+          syncTop20Expanded(true);
+          fetch('/api/rarity', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rarity: rar, source: 'manual' })
+          }).catch(function () {});
+          render();
+          return;
+        }
+        var stageBtn = e.target && e.target.closest ? e.target.closest('[data-stage]') : null;
+        if (stageBtn) {
+          var stColor = stageBtn.getAttribute('data-stage-rarity');
+          syncTop20Expanded(true);
+          if (stColor) {
+            fetch('/api/rarity', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ rarity: stColor, source: 'manual' })
+            }).catch(function () {});
+          }
+          render();
+          return;
+        }
         var scanBtn = e.target && e.target.closest ? e.target.closest('[data-action="scan"]') : null;
         if (scanBtn) {
           fetch('/api/ocr/scan', { method: 'POST' }).catch(function () {});
@@ -268,6 +554,50 @@
           body: JSON.stringify({ step: step })
         }).catch(function () {});
       });
+
+      function sortRarity(list) {
+        return (list || []).slice().sort(function (a, b) {
+          if (Boolean(a.lowSample) !== Boolean(b.lowSample)) return a.lowSample ? 1 : -1;
+          if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+          return (b.games || 0) - (a.games || 0);
+        });
+      }
+
+      function resolveReroll(choices, aram, rarity) {
+        if (!choices || !choices.length) return null;
+        var bestRank = null;
+        var bestName = null;
+        for (var i = 0; i < choices.length; i++) {
+          var c = choices[i];
+          var r = typeof c.rankInRarity === 'number' && c.rankInRarity > 0 ? c.rankInRarity : null;
+          if (r === null && aram && aram.augments) {
+            var pool = sortRarity(aram.augments[c.rarity || rarity] || []);
+            for (var p = 0; p < pool.length; p++) {
+              if (String(pool[p].id) === String(c.augmentId)) {
+                r = p + 1;
+                break;
+              }
+            }
+          }
+          if (r !== null && (bestRank === null || r < bestRank)) {
+            bestRank = r;
+            bestName = c.name;
+          }
+        }
+        if (bestRank === null || !bestName) {
+          return { cls: '', text: '暂无当前英雄同色胜率样本，可参考下方 Top 20' };
+        }
+        if (bestRank <= 5) {
+          return { cls: 'keep-great', text: '必留 ·「' + bestName + '」同色第 ' + bestRank + ' 名（前5顶级）' };
+        }
+        if (bestRank <= 12) {
+          return { cls: 'keep-good', text: '推荐留 ·「' + bestName + '」同色第 ' + bestRank + ' 名（前12优质）' };
+        }
+        if (bestRank <= 20) {
+          return { cls: 'borderline', text: '前20内 ·「' + bestName + '」同色第 ' + bestRank + ' 名，看流派决定' };
+        }
+        return { cls: 'reroll', text: '建议考虑刷新 · 当前均未进同色前20（最优第 ' + bestRank + ' 名）' };
+      }
 
       function esc(s) {
         return String(s || '')
@@ -411,6 +741,35 @@
           + '">' + esc(btnText) + '</button></div></div>';
 
         var choices = state.detectedChoices || [];
+        var stageMap = state.stageRarities || {};
+        var curStage = state.currentStage || 1;
+        var activeRar = state.activeRarity || stageMap[curStage] || (choices[0] && choices[0].rarity) || 'prismatic';
+        var aram = mod && mod.aramhex ? mod.aramhex : null;
+
+        html += '<div class="stage-strip"><div class="stage-pills">';
+        for (var st = 1; st <= 4; st++) {
+          var stRar = stageMap[st] || '';
+          var isCurSt = st === curStage;
+          var stCls = 'stage-pill interactive-hit'
+            + (stRar ? (' ' + stRar) : '')
+            + (isCurSt ? ' current' : '');
+          var stText = STAGE_NUMS[st - 1] + (stRar ? RARITY_SHORT[stRar] : '-');
+          var stTitle = '第' + st + '阶段海克斯' + (stRar ? ('：' + RARITY_LABEL[stRar]) : '（待识别）');
+          html += '<button type="button" class="' + stCls + '" data-stage="' + st + '" data-stage-rarity="' + esc(stRar) + '" title="' + esc(stTitle) + '">'
+            + esc(stText) + '</button>';
+        }
+        html += '</div><div class="stage-actions">';
+        var rarOrder = ['prismatic', 'gold', 'silver'];
+        for (var rIdx = 0; rIdx < rarOrder.length; rIdx++) {
+          var rKey = rarOrder[rIdx];
+          var rCls = 'mini-rarity-btn interactive-hit ' + rKey + (activeRar === rKey ? ' active' : '');
+          html += '<button type="button" class="' + rCls + '" data-rarity="' + rKey + '" title="查看' + RARITY_LABEL[rKey] + '胜率前20">'
+            + RARITY_SHORT[rKey] + '</button>';
+        }
+        html += '<button type="button" class="top20-toggle-btn interactive-hit' + (top20Open ? ' active' : '') + '" data-action="toggle-top20">'
+          + (top20Open ? '收起Top20' : 'Top20') + '</button>';
+        html += '</div></div>';
+
         if (choices.length > 0) {
           html += '<div class="choices-row">';
           for (var c = 0; c < choices.length; c++) {
@@ -420,12 +779,65 @@
             var deltaStr = typeof ch.delta === 'number'
               ? (' ' + (ch.delta >= 0 ? '+' : '') + (ch.delta * 100).toFixed(1) + '%')
               : '';
+            var badgeHtml = ch.recommended
+              ? '<span class="choice-badge">★ 推荐</span>'
+              : (ch.isTrap ? '<span class="choice-badge" style="color:#fca5a5;">⚠ 避坑</span>' : '<span class="choice-badge" style="color:#94a3b8;">备选</span>');
+            var rankHtml = typeof ch.rankInRarity === 'number'
+              ? ('<span class="choice-rank-pill' + (ch.rankInRarity <= 20 ? ' in-top' : '') + '">#' + ch.rankInRarity + '</span>')
+              : '';
             html += '<div class="' + cls + '">'
-              + (ch.recommended ? '<div class="choice-badge">★ 推荐选这个</div>' : (ch.isTrap ? '<div class="choice-badge" style="color:#fca5a5;">⚠ 避坑</div>' : '<div class="choice-badge" style="color:#94a3b8;">备选</div>'))
+              + '<div class="choice-head">' + badgeHtml + rankHtml + '</div>'
               + '<div class="choice-name">' + esc(ch.name) + '</div>'
               + '<div class="choice-wr">' + esc(wrStr + deltaStr) + '</div>'
               + '<div class="choice-meta">' + esc(ch.games ? (ch.games + '局') : (ch.cchappyNote || '')) + '</div>'
               + '</div>';
+          }
+          html += '</div>';
+
+          var advice = resolveReroll(choices, aram, activeRar);
+          if (advice && advice.text) {
+            html += '<div class="reroll-bar ' + advice.cls + '">' + esc(advice.text) + '</div>';
+          }
+        }
+
+        if (top20Open) {
+          var offeredMap = {};
+          for (var oc = 0; oc < choices.length; oc++) offeredMap[String(choices[oc].augmentId)] = true;
+          var pickedMap = {};
+          var pickedIds = state.pickedAugmentIds || [];
+          for (var pk = 0; pk < pickedIds.length; pk++) pickedMap[String(pickedIds[pk])] = true;
+
+          var top20List = (aram && aram.augments && aram.augments[activeRar])
+            ? sortRarity(aram.augments[activeRar]).slice(0, 20)
+            : [];
+
+          html += '<div class="top20-panel ' + activeRar + ' interactive-hit">'
+            + '<div class="top20-head">'
+            + '<span class="top20-title">' + esc(champ.zhName) + ' · ' + esc(RARITY_LABEL[activeRar]) + '胜率 Top 20</span>'
+            + '<div class="stage-actions">'
+            + '<button type="button" class="top20-toggle-btn" data-action="toggle-top20">收起</button>'
+            + '</div></div>';
+
+          if (top20List.length > 0) {
+            html += '<div class="top20-grid">';
+            for (var t = 0; t < top20List.length; t++) {
+              var item = top20List[t];
+              var isOff = Boolean(offeredMap[String(item.id)]);
+              var isPkd = Boolean(pickedMap[String(item.id)]);
+              var tCls = 'top20-item'
+                + (t < 3 ? ' top3' : '')
+                + (isOff ? ' is-offered' : '')
+                + (isPkd ? ' is-picked' : '');
+              var tWr = typeof item.winRate === 'number' ? ((item.winRate * 100).toFixed(1) + '%') : '--';
+              html += '<div class="' + tCls + '" title="' + esc(item.name + ' ' + tWr) + '">'
+                + '<span class="top20-left"><span class="top20-rank">#' + (t + 1) + '</span>'
+                + '<span class="top20-name">' + esc(item.name) + '</span></span>'
+                + '<span class="top20-wr">' + esc(tWr) + '</span>'
+                + '</div>';
+            }
+            html += '</div>';
+          } else {
+            html += '<div class="choice-meta">暂无该颜色海克斯排行数据...</div>';
           }
           html += '</div>';
         }
@@ -464,6 +876,13 @@
             var msg = JSON.parse(ev.data);
             if (msg.type === 'state') {
               state = msg.state;
+              var hasCh = Boolean(state && state.detectedChoices && state.detectedChoices.length > 0);
+              if (hasCh && !lastHadChoices) {
+                syncTop20Expanded(true);
+              } else if (!hasCh && lastHadChoices) {
+                syncTop20Expanded(false);
+              }
+              lastHadChoices = hasCh;
               if (state && state.currentChampionId) {
                 ensureModules(state.currentChampionId);
               }
