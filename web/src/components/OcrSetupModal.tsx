@@ -214,6 +214,32 @@ export function OcrSetupModal({
                       ? ocrStatus.availableLanguages.join(', ')
                       : '无'}
                   </div>
+                  {isWin && (
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                      后台自动识图进程：
+                      <span
+                        style={{
+                          color:
+                            ocrStatus.workerState === 'running'
+                              ? '#4ade80'
+                              : ocrStatus.workerState === 'error'
+                                ? '#fca5a5'
+                                : ocrStatus.workerState === 'starting'
+                                  ? '#fde047'
+                                  : '#94a3b8',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {ocrStatus.workerState === 'running'
+                          ? '运行中'
+                          : ocrStatus.workerState === 'starting'
+                            ? '启动中'
+                            : ocrStatus.workerState === 'error'
+                              ? '启动失败'
+                              : '待机中（进入对局后自动启动）'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
               <button
@@ -226,6 +252,11 @@ export function OcrSetupModal({
                 {ocrStatus.checking ? '检测中' : '重新检测'}
               </button>
             </div>
+            {ocrStatus.workerError && (
+              <div style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.5 }}>
+                {ocrStatus.workerError}
+              </div>
+            )}
             {!ocrStatus.ready && ocrStatus.error && (
               <div style={{ fontSize: 11, color: '#fde68a', lineHeight: 1.5 }}>
                 {ocrStatus.error}

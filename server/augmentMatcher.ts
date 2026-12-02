@@ -130,6 +130,22 @@ function bigramDice(a: string, b: string): number {
   return (2 * matches) / (a.length - 1 + (b.length - 1));
 }
 
+function unigramDice(a: string, b: string): number {
+  const counts = new Map<string, number>();
+  for (const ch of a) {
+    counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  let matches = 0;
+  for (const ch of b) {
+    const c = counts.get(ch) ?? 0;
+    if (c > 0) {
+      matches++;
+      counts.set(ch, c - 1);
+    }
+  }
+  return (2 * matches) / (a.length + b.length);
+}
+
 export function similarityScore(aRaw: string, bRaw: string): number {
   const a = normalizeCnText(aRaw);
   const b = normalizeCnText(bRaw);
@@ -145,7 +161,8 @@ export function similarityScore(aRaw: string, bRaw: string): number {
   const minLen = Math.min(a.length, b.length);
   const levScore = 1 - levenshtein(a, b) / maxLen;
   const dice = bigramDice(a, b);
-  let score = 0.65 * levScore + 0.35 * dice;
+  const charDice = unigramDice(a, b);
+  let score = 0.55 * levScore + 0.1 * dice + 0.35 * charDice;
 
   // Allow clean substring match when OCR includes a prefix/suffix (e.g., "棱彩阶珠光护手")
   if (minLen >= 2 && Math.abs(maxLen - minLen) <= 4 && (a.includes(b) || b.includes(a))) {

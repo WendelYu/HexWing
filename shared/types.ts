@@ -75,6 +75,8 @@ export interface OcrEnvStatus {
   availableLanguages: string[];
   error?: string;
   installCommand: string;
+  workerState?: 'stopped' | 'starting' | 'running' | 'error';
+  workerError?: string;
 }
 
 export interface LiveState {

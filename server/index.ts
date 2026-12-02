@@ -355,6 +355,8 @@ export async function startHexWingServer(
     }
   };
 
+  let lastUnmatchedDebugAt = 0;
+
   const handleAutoOcrResult = async (scan: OcrScanInput): Promise<boolean> => {
     const cur = stateManager.getState();
     if (cur.phase !== 'InGame' || cur.simulationActive || !cur.currentChampionId) {
@@ -369,14 +371,29 @@ export async function startHexWingServer(
     const cchappy = await cchappyStore.getHeroData(champ);
     const allAugments = hexDataStore.getAllAugmentMeta();
     const { choices, inferredRarity } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
-      minConfidence: 0.64,
+      minConfidence: 0.58,
       allAugments,
     });
 
     const passesConfidenceGate =
       choices.length >= 2 &&
-      (choices.length === 3 || choices.some((c) => c.confidence >= 0.78));
-    if (!passesConfidenceGate) return false;
+      (choices.length === 3 || choices.some((c) => c.confidence >= 0.72));
+    if (!passesConfidenceGate) {
+      const now = Date.now();
+      if (now - lastUnmatchedDebugAt >= 5000) {
+        lastUnmatchedDebugAt = now;
+        stateManager.setLastOcrDebug({
+          timestamp: now,
+          mode: 'auto',
+          passUsed: scan.passUsed ?? 'title-band',
+          windowSource: scan.windowSource ?? 'game-window',
+          windowRect: scan.windowRect,
+          rawLines: scan.lines.slice(0, 18),
+          matchedCount: choices.length,
+        });
+      }
+      return false;
+    }
 
     stateManager.setLastOcrDebug({
       timestamp: Date.now(),

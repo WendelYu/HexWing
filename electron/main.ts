@@ -206,10 +206,8 @@ async function bootApp(): Promise<void> {
     onAutoOcrClosed: () => {
       serverHandle?.handleAutoOcrClosed();
     },
-    onWorkerOcrMissing: () => {
-      if (ocrService) {
-        serverHandle?.setOcrStatus(ocrService.getStatus());
-      }
+    onStatusChanged: (st) => {
+      serverHandle?.setOcrStatus(st);
     },
   });
 

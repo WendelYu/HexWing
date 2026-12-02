@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -19,9 +19,14 @@ import {
   buildAutoOcrWorkerScript,
   buildCheckOcrScript,
   buildSingleShotOcrScript,
+  writeTempPowerShellScript,
   ZH_OCR_INSTALL_COMMAND,
 } from '../electron/augmentOcr.js';
-import { matchAugmentChoices, selectBestGuideForAugments } from '../server/augmentMatcher.js';
+import {
+  matchAugmentChoices,
+  selectBestGuideForAugments,
+  similarityScore,
+} from '../server/augmentMatcher.js';
 import { decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
 import { computeAugmentTier } from '../server/hexData.js';
@@ -722,4 +727,25 @@ test('LiveStateManager preserves InGame via LCU InProgress/GameStart before Live
   const registry = new ChampionRegistry(SAMPLE_CHAMPIONS);
   assert.equal(registry.resolveLivePlayer('game_character_displayname_Wukong')?.id, 62);
   assert.equal(registry.resolveLivePlayer(undefined, '奥瑞利安 索尔')?.id, 136);
+});
+
+test('writeTempPowerShellScript writes UTF-8 BOM file avoiding 32KB EncodedCommand overflow', () => {
+  const workerScript = buildAutoOcrWorkerScript();
+  const scriptPath = writeTempPowerShellScript('test-worker', workerScript);
+  try {
+    assert.ok(scriptPath.endsWith('.ps1'));
+    const rawBuf = readFileSync(scriptPath);
+    assert.equal(rawBuf[0], 0xef);
+    assert.equal(rawBuf[1], 0xbb);
+    assert.equal(rawBuf[2], 0xbf);
+    assert.ok(rawBuf.toString('utf8').includes('Invoke-HexWingDualPassOcr'));
+    assert.equal(writeTempPowerShellScript('test-worker', workerScript), scriptPath);
+  } finally {
+    rmSync(scriptPath, { force: true });
+  }
+});
+
+test('similarityScore handles 1-char OCR typos on 3-char Chinese augment names', () => {
+  assert.ok(similarityScore('别贬眼', '别眨眼') >= 0.58);
+  assert.ok(similarityScore('回归基本切', '回归基本功') >= 0.72);
 });
