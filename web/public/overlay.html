@@ -943,35 +943,6 @@
         html += '</div></div>';
 
         if (choices.length > 0) {
-          html += '<div class="choices-list">';
-          for (var c = 0; c < choices.length; c++) {
-            var ch = choices[c];
-            var cls = 'choice-row' + (ch.recommended ? ' best' : '') + (ch.isTrap ? ' trap' : '');
-            var slotName = SLOT_POS[ch.slot] || '';
-            var wrStr = typeof ch.winRate === 'number' ? ((ch.winRate * 100).toFixed(1) + '%') : '--';
-            var deltaStr = typeof ch.delta === 'number'
-              ? (' ' + (ch.delta >= 0 ? '+' : '') + (ch.delta * 100).toFixed(1) + '%')
-              : '';
-            var badgeHtml = ch.recommended
-              ? '<span class="choice-badge">★推荐</span>'
-              : (ch.isTrap ? '<span class="choice-badge">⚠避坑</span>' : '<span class="choice-badge">备选</span>');
-            var rankHtml = typeof ch.rankInRarity === 'number'
-              ? ('<span class="choice-rank-pill' + (ch.rankInRarity <= 20 ? ' in-top' : '') + '">#' + ch.rankInRarity + '</span>')
-              : '';
-            html += '<div class="' + cls + '">'
-              + '<div class="choice-left">'
-              + (slotName ? ('<span class="slot-pill">' + slotName + '</span>') : '')
-              + badgeHtml
-              + '<span class="choice-name" title="' + esc(ch.name) + '">' + esc(ch.name) + '</span>'
-              + '</div>'
-              + '<div class="choice-right">'
-              + rankHtml
-              + '<span class="choice-wr">' + esc(wrStr + deltaStr) + '</span>'
-              + '</div>'
-              + '</div>';
-          }
-          html += '</div>';
-
           var advice = resolveReroll(choices, aram, activeRar);
           if (advice && advice.text) {
             html += '<div class="reroll-bar ' + advice.cls + '">' + esc(advice.text) + '</div>';

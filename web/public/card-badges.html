@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>HexWing Card Badges</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+      user-select: none;
+      font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #f8fafc;
+    }
+    .strip {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding-bottom: 6px;
+      pointer-events: none;
+    }
+    .slot {
+      flex: 0 0 27.54%;
+      width: 27.54%;
+      display: flex;
+      justify-content: center;
+      align-items: flex-end;
+      pointer-events: none;
+    }
+    .badge-card {
+      position: relative;
+      width: 100%;
+      max-width: 256px;
+      background: rgba(9, 13, 21, 0.94);
+      border: 1.5px solid rgba(148, 163, 184, 0.45);
+      border-radius: 10px;
+      padding: 6px 10px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .badge-card::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: -6px;
+      width: 10px;
+      height: 10px;
+      background: rgba(9, 13, 21, 0.94);
+      border-right: 1.5px solid rgba(148, 163, 184, 0.45);
+      border-bottom: 1.5px solid rgba(148, 163, 184, 0.45);
+      transform: translateX(-50%) rotate(45deg);
+    }
+    .badge-card.best {
+      background: linear-gradient(180deg, rgba(46, 35, 11, 0.96), rgba(20, 16, 8, 0.96));
+      border-color: #facc15;
+      box-shadow: 0 0 14px rgba(250, 204, 21, 0.34), 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    .badge-card.best::after {
+      background: rgba(20, 16, 8, 0.96);
+      border-right-color: #facc15;
+      border-bottom-color: #facc15;
+    }
+    .badge-card.trap {
+      background: linear-gradient(180deg, rgba(50, 14, 18, 0.96), rgba(24, 9, 12, 0.96));
+      border-color: #f87171;
+      box-shadow: 0 0 12px rgba(248, 113, 113, 0.28), 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    .badge-card.trap::after {
+      background: rgba(24, 9, 12, 0.96);
+      border-right-color: #f87171;
+      border-bottom-color: #f87171;
+    }
+    .top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .verdict {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(148, 163, 184, 0.2);
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+    .badge-card.best .verdict {
+      background: rgba(250, 204, 21, 0.22);
+      color: #fde047;
+    }
+    .badge-card.trap .verdict {
+      background: rgba(248, 113, 113, 0.22);
+      color: #fca5a5;
+    }
+    .pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .rank-pill {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+    .rank-pill.in-top {
+      border-color: rgba(250, 204, 21, 0.58);
+      color: #fde047;
+    }
+    .tier-pill {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(45, 212, 191, 0.16);
+      border: 1px solid rgba(45, 212, 191, 0.42);
+      color: #5eead4;
+      white-space: nowrap;
+    }
+    .bottom-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .stats-main {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .wr {
+      font-size: 17px;
+      font-weight: 900;
+      line-height: 1.1;
+      color: #2dd4bf;
+      letter-spacing: 0.2px;
+    }
+    .badge-card.best .wr { color: #fef08a; }
+    .badge-card.trap .wr { color: #fca5a5; }
+    .delta {
+      font-size: 12px;
+      font-weight: 800;
+      color: #94a3b8;
+    }
+    .delta.pos { color: #4ade80; }
+    .delta.neg { color: #f87171; }
+    .games {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="strip" id="strip"></div>
+  <script>
+    (function () {
+      var strip = document.getElementById('strip');
+      var state = null;
+      var renderPending = false;
+
+      function esc(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function scheduleRender() {
+        if (renderPending) return;
+        renderPending = true;
+        requestAnimationFrame(function () {
+          renderPending = false;
+          render();
+        });
+      }
+
+      function renderBadge(ch) {
+        if (!ch) return '';
+        var cls = 'badge-card' + (ch.recommended ? ' best' : '') + (ch.isTrap ? ' trap' : '');
+        var verdict = ch.recommended ? '★ 推荐首选' : (ch.isTrap ? '⚠ 避坑' : '备选');
+        var wrStr = typeof ch.winRate === 'number' ? ((ch.winRate * 100).toFixed(1) + '%') : '--';
+        var deltaCls = 'delta';
+        var deltaStr = '';
+        if (typeof ch.delta === 'number') {
+          var pct = (ch.delta * 100).toFixed(1);
+          deltaStr = (ch.delta >= 0 ? '+' : '') + pct + '%';
+          deltaCls += ch.delta > 0 ? ' pos' : (ch.delta < 0 ? ' neg' : '');
+        }
+        var rankHtml = typeof ch.rankInRarity === 'number'
+          ? ('<span class="rank-pill' + (ch.rankInRarity <= 20 ? ' in-top' : '') + '">同色 #' + ch.rankInRarity + '</span>')
+          : '';
+        var tierHtml = ch.tier
+          ? ('<span class="tier-pill">' + esc(ch.tier) + '</span>')
+          : '';
+        var gamesParts = [];
+        if (typeof ch.games === 'number' && ch.games > 0) {
+          gamesParts.push(ch.games + '局');
+        }
+        if (ch.lowSample) {
+          gamesParts.push('低样本');
+        }
+        return '<div class="' + cls + '">'
+          + '<div class="top-row">'
+          + '<span class="verdict">' + verdict + '</span>'
+          + '<span class="pills">' + rankHtml + tierHtml + '</span>'
+          + '</div>'
+          + '<div class="bottom-row">'
+          + '<span class="stats-main">'
+          + '<span class="wr">' + esc(wrStr) + '</span>'
+          + (deltaStr ? ('<span class="' + deltaCls + '">' + esc(deltaStr) + '</span>') : '')
+          + '</span>'
+          + (gamesParts.length ? ('<span class="games">' + esc(gamesParts.join(' · ')) + '</span>') : '')
+          + '</div>'
+          + '</div>';
+      }
+
+      function render() {
+        if (!state || state.phase === 'Idle' || state.currentChampionId == null) {
+          strip.innerHTML = '';
+          return;
+        }
+        var choices = state.detectedChoices || [];
+        if (!choices.length) {
+          strip.innerHTML = '';
+          return;
+        }
+        var bySlot = { 0: null, 1: null, 2: null };
+        for (var i = 0; i < choices.length; i++) {
+          var ch = choices[i];
+          if (ch && (ch.slot === 0 || ch.slot === 1 || ch.slot === 2)) {
+            bySlot[ch.slot] = ch;
+          }
+        }
+        var html = '';
+        for (var s = 0; s < 3; s++) {
+          html += '<div class="slot">' + renderBadge(bySlot[s]) + '</div>';
+        }
+        strip.innerHTML = html;
+      }
+
+      function connectWs() {
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var ws = new WebSocket(proto + '//' + location.host + '/ws');
+        ws.onmessage = function (ev) {
+          try {
+            var msg = JSON.parse(ev.data);
+            if (msg.type === 'state') {
+              state = msg.state;
+              scheduleRender();
+            }
+          } catch {}
+        };
+        ws.onclose = function () {
+          setTimeout(connectWs, 1500);
+        };
+      }
+
+      connectWs();
+    })();
+  </script>
+</body>
+</html>

@@ -255,19 +255,24 @@ public static class HexWingScreenHelper {
 
   public static bool MaskOverlayWindow(Bitmap bandBmp, int bandX, int bandY) {
     try {
-      IntPtr ov = FindWindowW(null, "HexWing HUD");
-      if (ov == IntPtr.Zero || !IsWindowVisible(ov) || IsIconic(ov)) return false;
-      RECT rc;
-      if (!GetWindowRect(ov, out rc)) return false;
-      int ix0 = Math.Max(bandX, rc.Left - 4);
-      int iy0 = Math.Max(bandY, rc.Top - 4);
-      int ix1 = Math.Min(bandX + bandBmp.Width, rc.Right + 4);
-      int iy1 = Math.Min(bandY + bandBmp.Height, rc.Bottom + 4);
-      if (ix1 <= ix0 || iy1 <= iy0) return false;
-      using (Graphics g = Graphics.FromImage(bandBmp)) {
-        g.FillRectangle(Brushes.Black, new Rectangle(ix0 - bandX, iy0 - bandY, ix1 - ix0, iy1 - iy0));
+      bool masked = false;
+      string[] titles = new string[] { "HexWing HUD", "HexWing Card Badges" };
+      foreach (string title in titles) {
+        IntPtr ov = FindWindowW(null, title);
+        if (ov == IntPtr.Zero || !IsWindowVisible(ov) || IsIconic(ov)) continue;
+        RECT rc;
+        if (!GetWindowRect(ov, out rc)) continue;
+        int ix0 = Math.Max(bandX, rc.Left - 4);
+        int iy0 = Math.Max(bandY, rc.Top - 4);
+        int ix1 = Math.Min(bandX + bandBmp.Width, rc.Right + 4);
+        int iy1 = Math.Min(bandY + bandBmp.Height, rc.Bottom + 4);
+        if (ix1 <= ix0 || iy1 <= iy0) continue;
+        using (Graphics g = Graphics.FromImage(bandBmp)) {
+          g.FillRectangle(Brushes.Black, new Rectangle(ix0 - bandX, iy0 - bandY, ix1 - ix0, iy1 - iy0));
+        }
+        masked = true;
       }
-      return true;
+      return masked;
     } catch {
       return false;
     }

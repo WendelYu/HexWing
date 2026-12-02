@@ -186,3 +186,31 @@ export function evaluateRerollAdvice(
     summary: `建议考虑刷新 · 当前均未进同色前${topLimit}（最优第 ${bestRank} 名）`,
   };
 }
+
+export interface CardBadgeStripLayout {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cardWidthPx: number;
+  slotWidthPct: number;
+}
+
+export function computeCardBadgeStripLayout(gameDipRect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): CardBadgeStripLayout {
+  const h = Math.max(320, Math.round(gameDipRect.height));
+  const gameW = Math.max(480, Math.round(gameDipRect.width));
+  const slotSpacing = h * 0.342;
+  const cardWidthPx = Math.max(150, Math.round(h * 0.26));
+  const rawWidth = Math.round(slotSpacing * 2 + cardWidthPx);
+  const width = Math.max(320, Math.min(gameW, rawWidth));
+  const x = Math.round(gameDipRect.x + (gameW - width) / 2);
+  const y = Math.round(gameDipRect.y + h * 0.202);
+  const height = 78;
+  const slotWidthPct = Number(((cardWidthPx / width) * 100).toFixed(2));
+  return { x, y, width, height, cardWidthPx, slotWidthPct };
+}

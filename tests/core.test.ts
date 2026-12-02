@@ -11,6 +11,7 @@ import type {
 } from '../shared/types.js';
 import {
   buildRarityTopAugments,
+  computeCardBadgeStripLayout,
   evaluateRerollAdvice,
   findRankInRarity,
   getVisibleAugmentStages,
@@ -662,6 +663,7 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('Emit-WorkerJson'));
   assert.ok(worker.includes('CreateHighContrastInverted'));
   assert.ok(worker.includes('MaskOverlayWindow'));
+  assert.ok(worker.includes('HexWing Card Badges'));
   assert.ok(worker.includes('GetWindowRect'));
   assert.ok(worker.includes('RequireForeground'));
   assert.ok(worker.includes("if ($c -eq 'BURST')"));
@@ -1233,4 +1235,23 @@ test('LiveStateManager initializes overlayPosition right by default and persists
     gameTime: null,
   });
   assert.deepEqual(mgr.getState().overlayPosition, { mode: 'custom', x: 1180, y: 92 });
+});
+
+test('computeCardBadgeStripLayout aligns three card badges cleanly above cards without colliding with OCR band or right HUD', () => {
+  // 2560x1600 @ 1.5x Windows DPI -> 1707x1067 DIP
+  const layout1610 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1707, height: 1067 });
+  assert.ok(layout1610.y + layout1610.height < Math.round(1067 * 0.30));
+  assert.ok(layout1610.x + layout1610.width <= 1707 - 324 - 12);
+
+  const slotW1610 = (layout1610.width * layout1610.slotWidthPct) / 100;
+  const center1610 = 1707 / 2;
+  const spacing1610 = 1067 * 0.342;
+  assert.ok(Math.abs(layout1610.x + slotW1610 / 2 - (center1610 - spacing1610)) <= 2);
+  assert.ok(Math.abs(layout1610.x + layout1610.width / 2 - center1610) <= 2);
+  assert.ok(Math.abs(layout1610.x + layout1610.width - slotW1610 / 2 - (center1610 + spacing1610)) <= 2);
+
+  // 1920x1080 @ 1.0x DIP
+  const layout169 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1920, height: 1080 });
+  assert.ok(layout169.y + layout169.height < Math.round(1080 * 0.30));
+  assert.ok(layout169.x + layout169.width <= 1920 - 324 - 12);
 });

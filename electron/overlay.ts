@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from 'electron';
+import { computeCardBadgeStripLayout } from '../shared/augmentStages.js';
 import type { LiveState, OverlayPositionConfig } from '../shared/types.js';
 
 const OVERLAY_WIDTH = 324;
@@ -47,11 +48,13 @@ export function saveOverlayPosition(dataDir: string | undefined, pos: OverlayPos
 
 export class GameOverlayManager {
   private win: BrowserWindow | null = null;
+  private badgeWin: BrowserWindow | null = null;
   private visible = true;
   private lastState: LiveState | null = null;
   private lastHasChoices = false;
   private top20Expanded = false;
   private lastBoundsKey = '';
+  private lastBadgeBoundsKey = '';
   private position: OverlayPositionConfig;
   private dragOrigin: Rectangle | null = null;
 
@@ -166,6 +169,30 @@ export class GameOverlayManager {
     this.win.on('closed', () => {
       this.win = null;
     });
+
+    this.badgeWin = new BrowserWindow({
+      title: 'HexWing Card Badges',
+      width: 1007,
+      height: 78,
+      x: 350,
+      y: 216,
+      transparent: true,
+      frame: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      focusable: false,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#00000000',
+    });
+    this.badgeWin.setIgnoreMouseEvents(true);
+    this.badgeWin.setAlwaysOnTop(true, 'screen-saver');
+    void this.badgeWin.loadURL(`${this.localUrl}/card-badges.html`);
+
+    this.badgeWin.on('closed', () => {
+      this.badgeWin = null;
+    });
   }
 
   setVisible(visible: boolean): void {
@@ -194,7 +221,7 @@ export class GameOverlayManager {
     const maxH = Math.max(240, wa.height - 28);
     let height = 118;
     if (hasChoices) {
-      height = top20Expanded ? Math.min(525, maxH) : Math.min(242, maxH);
+      height = top20Expanded ? Math.min(435, maxH) : Math.min(152, maxH);
     } else if (top20Expanded) {
       height = Math.min(405, maxH);
     }
@@ -222,6 +249,37 @@ export class GameOverlayManager {
     return { x, y, width, height };
   }
 
+  private computeBadgeBounds(state: LiveState): Rectangle {
+    const primary = screen.getPrimaryDisplay();
+    let dipRect: Rectangle = primary.bounds;
+    const wr = state.lastOcrDebug?.windowRect;
+    if (wr && wr.w > 0 && wr.h > 0) {
+      const physRect: Rectangle = { x: wr.x, y: wr.y, width: wr.w, height: wr.h };
+      if (process.platform === 'win32') {
+        try {
+          dipRect = screen.screenToDipRect(this.badgeWin ?? this.win, physRect);
+        } catch {
+          const sf = primary.scaleFactor || 1;
+          dipRect = {
+            x: Math.round(physRect.x / sf),
+            y: Math.round(physRect.y / sf),
+            width: Math.round(physRect.width / sf),
+            height: Math.round(physRect.height / sf),
+          };
+        }
+      } else {
+        dipRect = physRect;
+      }
+    }
+    const layout = computeCardBadgeStripLayout(dipRect);
+    return {
+      x: layout.x,
+      y: layout.y,
+      width: layout.width,
+      height: layout.height,
+    };
+  }
+
   private syncVisibilityAndBounds(): void {
     if (!this.win || this.win.isDestroyed()) return;
     const state = this.lastState;
@@ -235,6 +293,9 @@ export class GameOverlayManager {
       if (this.win.isVisible()) {
         this.win.setIgnoreMouseEvents(true, { forward: true });
         this.win.hide();
+      }
+      if (this.badgeWin && !this.badgeWin.isDestroyed() && this.badgeWin.isVisible()) {
+        this.badgeWin.hide();
       }
       return;
     }
@@ -258,6 +319,25 @@ export class GameOverlayManager {
       this.win.showInactive();
       this.win.setAlwaysOnTop(true, 'screen-saver');
     }
+
+    if (this.badgeWin && !this.badgeWin.isDestroyed()) {
+      if (!hasChoices) {
+        if (this.badgeWin.isVisible()) {
+          this.badgeWin.hide();
+        }
+      } else {
+        const badgeBounds = this.computeBadgeBounds(state!);
+        const badgeKey = `${badgeBounds.x},${badgeBounds.y},${badgeBounds.width}x${badgeBounds.height}`;
+        if (badgeKey !== this.lastBadgeBoundsKey) {
+          this.lastBadgeBoundsKey = badgeKey;
+          this.badgeWin.setBounds(badgeBounds);
+        }
+        if (!this.badgeWin.isVisible()) {
+          this.badgeWin.showInactive();
+          this.badgeWin.setAlwaysOnTop(true, 'screen-saver');
+        }
+      }
+    }
   }
 
   dispose(): void {
@@ -270,6 +350,10 @@ export class GameOverlayManager {
     if (this.win) {
       this.win.destroy();
       this.win = null;
+    }
+    if (this.badgeWin) {
+      this.badgeWin.destroy();
+      this.badgeWin = null;
     }
   }
 }
