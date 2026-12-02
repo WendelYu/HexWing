@@ -16,7 +16,7 @@ import { type HexWingServerHandle, startHexWingServer } from '../server/index.js
 import { diagLogger } from '../server/logger.js';
 import type { HotkeyConfig } from '../shared/types.js';
 import { WindowsOcrService } from './augmentOcr.js';
-import { GameOverlayManager } from './overlay.js';
+import { GameOverlayManager, loadOverlayPosition } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
 
 // Disable Chromium GPU acceleration so HexWing never competes with LoL's DirectX FPS.
@@ -124,13 +124,49 @@ function refreshTrayMenu(primaryLanUrl: string): void {
       },
     },
     {
-      label: `左上角出装悬浮窗${overlayLabel}`,
+      label: `游戏内出装悬浮窗${overlayLabel}`,
       type: 'checkbox',
       checked: overlayManager?.isVisible() ?? true,
       click: (item) => {
         overlayManager?.setVisible(item.checked);
         serverHandle?.setOverlayVisible(item.checked);
       },
+    },
+    {
+      label: '悬浮窗位置（可拖动调整）',
+      submenu: [
+        {
+          label: '靠右显示（推荐 · 避开战绩与延迟）',
+          type: 'radio',
+          checked: (curState?.overlayPosition?.mode ?? 'right') === 'right',
+          click: () => {
+            if (!overlayManager || !serverHandle) return;
+            const saved = overlayManager.setPosition({ mode: 'right' });
+            serverHandle.setOverlayPosition(saved);
+            refreshTrayMenu(serverHandle.primaryLanUrl);
+          },
+        },
+        {
+          label: '靠左显示',
+          type: 'radio',
+          checked: curState?.overlayPosition?.mode === 'left',
+          click: () => {
+            if (!overlayManager || !serverHandle) return;
+            const saved = overlayManager.setPosition({ mode: 'left' });
+            serverHandle.setOverlayPosition(saved);
+            refreshTrayMenu(serverHandle.primaryLanUrl);
+          },
+        },
+        {
+          label:
+            curState?.overlayPosition?.mode === 'custom'
+              ? `自定义拖动 (${curState.overlayPosition.x ?? 0}, ${curState.overlayPosition.y ?? 0})`
+              : '自定义位置（按住悬浮窗 ⋮⋮ 拖动）',
+          type: 'radio',
+          checked: curState?.overlayPosition?.mode === 'custom',
+          enabled: false,
+        },
+      ],
     },
     {
       label: `检查更新 (v${app.getVersion()})`,
@@ -281,6 +317,7 @@ async function bootApp(): Promise<void> {
 
   const primaryDisplay = screen.getPrimaryDisplay();
   const initialAutoOcr = process.platform === 'win32';
+  const initialOverlayPos = loadOverlayPosition(dataDir);
   serverHandle = await startHexWingServer({
     port: 3000,
     host: '0.0.0.0',
@@ -292,6 +329,7 @@ async function bootApp(): Promise<void> {
     autoOcrEnabled: initialAutoOcr,
     initialOcrStatus: ocrService.getStatus(),
     overlayVisible: true,
+    initialOverlayPosition: initialOverlayPos,
     runtimeMeta: {
       isPackaged: app.isPackaged,
       electronVersion: process.versions.electron,
@@ -321,9 +359,17 @@ async function bootApp(): Promise<void> {
       overlayManager?.setVisible(visible);
       if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
     },
+    onOverlayPositionChanged: (pos) => {
+      const saved = overlayManager ? overlayManager.setPosition(pos) : pos;
+      if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
+      return saved;
+    },
   });
 
-  overlayManager = new GameOverlayManager(serverHandle.localUrl);
+  overlayManager = new GameOverlayManager(serverHandle.localUrl, dataDir, (pos) => {
+    serverHandle?.setOverlayPosition(pos);
+    if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
+  });
   overlayManager.init();
   overlayManager.updateState(serverHandle.getState());
   unsubscribeState = serverHandle.subscribeState((nextState) => {

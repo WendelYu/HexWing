@@ -486,13 +486,13 @@ function Get-HexWingTitleBandGeometry {
   $originX = $gx + [int](($gw - $refW) / 2)
   $centerX = [double]$gx + ([double]$gw / 2.0)
   $halfSpan = [Math]::Round([double]$gh * 0.515)
-  # Tightened title band y = 35.5%..46.0%, x = centerX +- 0.515*H (avoids HUD & descriptions)
+  # Tightened title band y = 37.0%..48.5%, x = centerX +- 0.515*H (covers 16:9 + 16:10 titles, cuts off descriptions)
   $bxLeft = [Math]::Max($gx, [int][Math]::Round($centerX - $halfSpan))
   $bxRight = [Math]::Min($gx + $gw, [int][Math]::Round($centerX + $halfSpan))
   $bx = $bxLeft
-  $by = $gy + [int][Math]::Round($gh * 0.355)
+  $by = $gy + [int][Math]::Round($gh * 0.370)
   $bw = [Math]::Max(240, $bxRight - $bxLeft)
-  $bh = [Math]::Max(64, [int][Math]::Round($gh * 0.105))
+  $bh = [Math]::Max(64, [int][Math]::Round($gh * 0.115))
   return [PSCustomObject]@{
     originX = $originX; refW = $refW; gx = $gx; gw = $gw; gh = $gh; gy = $gy;
     bx = $bx; by = $by; bw = $bw; bh = $bh
@@ -606,8 +606,8 @@ function Invoke-HexWingDualPassOcr {
     $slotWidth = [int][Math]::Round($Geom.gh * 0.31)
     $slotSpacing = [double]$Geom.gh * 0.342
     $centerX = [double]$Geom.gx + ([double]$Geom.gw / 2.0)
-    $slotTopAbs = [int]$Geom.gy + [int][Math]::Round($Geom.gh * 0.365)
-    $slotH = [Math]::Max(36, [int][Math]::Round($Geom.gh * 0.088))
+    $slotTopAbs = [int]$Geom.gy + [int][Math]::Round($Geom.gh * 0.375)
+    $slotH = [Math]::Max(36, [int][Math]::Round($Geom.gh * 0.105))
     $relY = $slotTopAbs - [int]$Geom.by
 
     for ($slot = 0; $slot -lt 3; $slot++) {

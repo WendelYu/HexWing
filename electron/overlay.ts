@@ -1,6 +1,49 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, screen, type IpcMainEvent } from 'electron';
-import type { LiveState } from '../shared/types.js';
+import { app, BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from 'electron';
+import type { LiveState, OverlayPositionConfig } from '../shared/types.js';
+
+const OVERLAY_WIDTH = 324;
+
+function positionFilePath(dataDir: string): string {
+  return path.join(dataDir, 'overlay-position.json');
+}
+
+export function sanitizeOverlayPosition(raw: unknown): OverlayPositionConfig {
+  if (!raw || typeof raw !== 'object') return { mode: 'right' };
+  const obj = raw as { mode?: unknown; x?: unknown; y?: unknown };
+  if (
+    obj.mode === 'custom' &&
+    typeof obj.x === 'number' &&
+    Number.isFinite(obj.x) &&
+    typeof obj.y === 'number' &&
+    Number.isFinite(obj.y)
+  ) {
+    return { mode: 'custom', x: Math.round(obj.x), y: Math.round(obj.y) };
+  }
+  if (obj.mode === 'left') return { mode: 'left' };
+  return { mode: 'right' };
+}
+
+export function loadOverlayPosition(dataDir?: string): OverlayPositionConfig {
+  if (!dataDir) return { mode: 'right' };
+  try {
+    const raw = readFileSync(positionFilePath(dataDir), 'utf8');
+    return sanitizeOverlayPosition(JSON.parse(raw));
+  } catch {
+    return { mode: 'right' };
+  }
+}
+
+export function saveOverlayPosition(dataDir: string | undefined, pos: OverlayPositionConfig): void {
+  if (!dataDir) return;
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(positionFilePath(dataDir), JSON.stringify(pos, null, 2), 'utf8');
+  } catch {
+    // Ignore disk write failure for non-critical UI preference.
+  }
+}
 
 export class GameOverlayManager {
   private win: BrowserWindow | null = null;
@@ -9,6 +52,8 @@ export class GameOverlayManager {
   private lastHasChoices = false;
   private top20Expanded = false;
   private lastBoundsKey = '';
+  private position: OverlayPositionConfig;
+  private dragOrigin: Rectangle | null = null;
 
   private readonly handleClickableIpc = (event: IpcMainEvent, clickable: unknown): void => {
     if (!this.win || this.win.isDestroyed()) return;
@@ -23,22 +68,85 @@ export class GameOverlayManager {
     this.syncVisibilityAndBounds();
   };
 
-  constructor(private readonly localUrl: string) {}
+  private readonly handleDragStartIpc = (event: IpcMainEvent): void => {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (event.sender !== this.win.webContents) return;
+    this.dragOrigin = this.win.getBounds();
+  };
+
+  private readonly handleDragMoveIpc = (
+    event: IpcMainEvent,
+    payload: { dx?: unknown; dy?: unknown } | undefined,
+  ): void => {
+    if (!this.win || this.win.isDestroyed() || !this.dragOrigin) return;
+    if (event.sender !== this.win.webContents) return;
+    const dx = typeof payload?.dx === 'number' && Number.isFinite(payload.dx) ? payload.dx : 0;
+    const dy = typeof payload?.dy === 'number' && Number.isFinite(payload.dy) ? payload.dy : 0;
+    const rawX = Math.round(this.dragOrigin.x + dx);
+    const rawY = Math.round(this.dragOrigin.y + dy);
+    const wa = screen.getDisplayNearestPoint({ x: rawX, y: rawY }).workArea;
+    const clampedX = Math.max(wa.x, Math.min(wa.x + Math.max(0, wa.width - this.dragOrigin.width), rawX));
+    const clampedY = Math.max(wa.y, Math.min(wa.y + Math.max(0, wa.height - this.dragOrigin.height), rawY));
+    this.win.setPosition(clampedX, clampedY);
+  };
+
+  private readonly handleDragEndIpc = (event: IpcMainEvent): void => {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (event.sender !== this.win.webContents) return;
+    const b = this.win.getBounds();
+    this.dragOrigin = null;
+    const saved = this.setPosition({ mode: 'custom', x: b.x, y: b.y });
+    this.onPositionChanged?.(saved);
+  };
+
+  private readonly handleDockModeIpc = (event: IpcMainEvent, mode: unknown): void => {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (event.sender !== this.win.webContents) return;
+    if (mode === 'right' || mode === 'left') {
+      const saved = this.setPosition({ mode });
+      this.onPositionChanged?.(saved);
+    }
+  };
+
+  constructor(
+    private readonly localUrl: string,
+    private readonly dataDir?: string,
+    private readonly onPositionChanged?: (pos: OverlayPositionConfig) => void,
+  ) {
+    this.position = loadOverlayPosition(dataDir);
+  }
+
+  getPosition(): OverlayPositionConfig {
+    return { ...this.position };
+  }
+
+  setPosition(pos: OverlayPositionConfig): OverlayPositionConfig {
+    this.position = sanitizeOverlayPosition(pos);
+    saveOverlayPosition(this.dataDir, this.position);
+    this.syncVisibilityAndBounds();
+    return this.getPosition();
+  }
 
   init(): void {
     if (this.win) return;
     ipcMain.on('overlay:set-clickable', this.handleClickableIpc);
     ipcMain.on('overlay:set-top20-expanded', this.handleTop20Ipc);
+    ipcMain.on('overlay:drag-start', this.handleDragStartIpc);
+    ipcMain.on('overlay:drag-move', this.handleDragMoveIpc);
+    ipcMain.on('overlay:drag-end', this.handleDragEndIpc);
+    ipcMain.on('overlay:set-dock-mode', this.handleDockModeIpc);
+
+    const initial = this.computeBounds(false, false);
 
     this.win = new BrowserWindow({
-      width: 440,
-      height: 140,
-      x: 14,
-      y: 14,
+      width: initial.width,
+      height: initial.height,
+      x: initial.x,
+      y: initial.y,
       frame: false,
       transparent: true,
       resizable: false,
-      movable: false,
+      movable: true,
       focusable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
@@ -74,8 +182,48 @@ export class GameOverlayManager {
     this.syncVisibilityAndBounds();
   }
 
+  private computeBounds(hasChoices: boolean, top20Expanded: boolean): Rectangle {
+    const wa =
+      this.position.mode === 'custom' &&
+      typeof this.position.x === 'number' &&
+      typeof this.position.y === 'number'
+        ? screen.getDisplayNearestPoint({ x: this.position.x, y: this.position.y }).workArea
+        : screen.getPrimaryDisplay().workArea;
+
+    const width = OVERLAY_WIDTH;
+    const maxH = Math.max(240, wa.height - 28);
+    let height = 118;
+    if (hasChoices) {
+      height = top20Expanded ? Math.min(525, maxH) : Math.min(242, maxH);
+    } else if (top20Expanded) {
+      height = Math.min(405, maxH);
+    }
+
+    let rawX: number;
+    let rawY: number;
+    if (
+      this.position.mode === 'custom' &&
+      typeof this.position.x === 'number' &&
+      typeof this.position.y === 'number'
+    ) {
+      rawX = this.position.x;
+      rawY = this.position.y;
+    } else if (this.position.mode === 'left') {
+      rawX = wa.x + 12;
+      rawY = wa.y + 14;
+    } else {
+      // Dock on top-right just below LoL's scoreboard/FPS/ping bar (y = 0..48)
+      rawX = wa.x + wa.width - width - 12;
+      rawY = wa.y + 58;
+    }
+
+    const x = Math.max(wa.x, Math.min(wa.x + Math.max(0, wa.width - width), Math.round(rawX)));
+    const y = Math.max(wa.y, Math.min(wa.y + Math.max(0, wa.height - height), Math.round(rawY)));
+    return { x, y, width, height };
+  }
+
   private syncVisibilityAndBounds(): void {
-    if (!this.win) return;
+    if (!this.win || this.win.isDestroyed()) return;
     const state = this.lastState;
     const shouldShow =
       this.visible &&
@@ -97,22 +245,13 @@ export class GameOverlayManager {
       this.top20Expanded = hasChoices;
     }
 
-    const workH = screen.getPrimaryDisplay().workAreaSize?.height ?? 900;
-    const maxH = Math.max(240, workH - 28);
-    let width = 440;
-    let height = 140;
-    if (hasChoices) {
-      width = 485;
-      height = this.top20Expanded ? Math.min(545, maxH) : Math.min(268, maxH);
-    } else if (this.top20Expanded) {
-      width = 440;
-      height = Math.min(425, maxH);
-    }
-
-    const boundsKey = `${width}x${height}`;
-    if (boundsKey !== this.lastBoundsKey) {
-      this.lastBoundsKey = boundsKey;
-      this.win.setSize(width, height);
+    if (!this.dragOrigin) {
+      const nextBounds = this.computeBounds(hasChoices, this.top20Expanded);
+      const boundsKey = `${nextBounds.x},${nextBounds.y},${nextBounds.width}x${nextBounds.height}`;
+      if (boundsKey !== this.lastBoundsKey) {
+        this.lastBoundsKey = boundsKey;
+        this.win.setBounds(nextBounds);
+      }
     }
 
     if (!this.win.isVisible()) {
@@ -124,6 +263,10 @@ export class GameOverlayManager {
   dispose(): void {
     ipcMain.removeListener('overlay:set-clickable', this.handleClickableIpc);
     ipcMain.removeListener('overlay:set-top20-expanded', this.handleTop20Ipc);
+    ipcMain.removeListener('overlay:drag-start', this.handleDragStartIpc);
+    ipcMain.removeListener('overlay:drag-move', this.handleDragMoveIpc);
+    ipcMain.removeListener('overlay:drag-end', this.handleDragEndIpc);
+    ipcMain.removeListener('overlay:set-dock-mode', this.handleDockModeIpc);
     if (this.win) {
       this.win.destroy();
       this.win = null;

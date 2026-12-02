@@ -7,4 +7,16 @@ contextBridge.exposeInMainWorld('hexwingOverlay', {
   setTop20Expanded(expanded) {
     ipcRenderer.send('overlay:set-top20-expanded', Boolean(expanded));
   },
+  dragStart() {
+    ipcRenderer.send('overlay:drag-start');
+  },
+  dragMove(dx, dy) {
+    ipcRenderer.send('overlay:drag-move', { dx, dy });
+  },
+  dragEnd() {
+    ipcRenderer.send('overlay:drag-end');
+  },
+  setDockMode(mode) {
+    ipcRenderer.send('overlay:set-dock-mode', mode);
+  },
 });

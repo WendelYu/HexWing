@@ -6,6 +6,7 @@ import type {
   LiveState,
   OcrDebugInfo,
   OcrEnvStatus,
+  OverlayPositionConfig,
   RaritySource,
   StageRarityMap,
 } from '../shared/types.js';
@@ -84,6 +85,7 @@ export class LiveStateManager {
   private ocrStatus: OcrEnvStatus;
   private hotkeys: HotkeyConfig;
   private overlayVisible: boolean;
+  private overlayPosition: OverlayPositionConfig;
 
   private listeners = new Set<(state: LiveState) => void>();
   private currentState: LiveState;
@@ -95,12 +97,14 @@ export class LiveStateManager {
     autoOcrEnabled = false,
     initialOcrStatus?: Partial<OcrEnvStatus>,
     initialHotkeys?: HotkeyConfig,
+    initialOverlayPosition?: OverlayPositionConfig,
   ) {
     this.rarityAutoDetectEnabled = rarityAutoDetectEnabled;
     this.overlayVisible = overlayVisible;
     this.autoOcrEnabled = autoOcrEnabled;
     this.ocrStatus = createDefaultOcrStatus(initialOcrStatus);
     this.hotkeys = initialHotkeys ? { ...initialHotkeys } : { ...DEFAULT_HOTKEYS };
+    this.overlayPosition = initialOverlayPosition ? { ...initialOverlayPosition } : { mode: 'right' };
     this.currentState = this.computeState();
     this.lastSignature = this.signatureOf(this.currentState);
   }
@@ -143,6 +147,7 @@ export class LiveStateManager {
       hotkeys: { ...this.hotkeys },
       connectionHint: this.lcu.hint,
       overlayVisible: this.overlayVisible,
+      overlayPosition: { ...this.overlayPosition },
     };
 
     if (this.simulation.enabled) {
@@ -480,6 +485,15 @@ export class LiveStateManager {
 
   setOverlayVisible(visible: boolean): LiveState {
     this.overlayVisible = visible;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setOverlayPosition(pos: OverlayPositionConfig): LiveState {
+    this.overlayPosition =
+      pos.mode === 'custom' && typeof pos.x === 'number' && typeof pos.y === 'number'
+        ? { mode: 'custom', x: Math.round(pos.x), y: Math.round(pos.y) }
+        : { mode: pos.mode === 'left' ? 'left' : 'right' };
     this.recomputeAndNotify();
     return this.currentState;
   }

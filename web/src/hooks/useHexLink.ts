@@ -10,6 +10,7 @@ import type {
   HotkeyConfig,
   LiveState,
   NetworkInfo,
+  OverlayPositionConfig,
   RaritySource,
   SiteConfig,
   UpdateState,
@@ -77,6 +78,7 @@ const INITIAL_STATE: LiveState = {
     toggleOverlay: 'Alt+H',
   },
   overlayVisible: true,
+  overlayPosition: { mode: 'right' },
   updatedAt: 0,
 };
 
@@ -529,6 +531,16 @@ export function useHexLink() {
     if (data.state) setState(data.state);
   }, []);
 
+  const setOverlayPosition = useCallback(async (pos: OverlayPositionConfig) => {
+    const res = await fetch('/api/overlay/position', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pos),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
   return {
     state,
     sites,
@@ -568,6 +580,7 @@ export function useHexLink() {
     clearOcrChoices,
     pickAugment,
     toggleOverlay,
+    setOverlayPosition,
     setBuildGuide,
     setAutoOcrEnabled,
     checkOcrEnv,

@@ -35,6 +35,14 @@ export type StageRarityMap = Partial<Record<AugmentStage, AugmentRarity>>;
 
 export type RaritySource = 'none' | 'screen' | 'hotkey' | 'simulator' | 'manual';
 
+export type OverlayDockMode = 'right' | 'left' | 'custom';
+
+export interface OverlayPositionConfig {
+  mode: OverlayDockMode;
+  x?: number;
+  y?: number;
+}
+
 export interface DetectedAugmentChoice {
   slot: 0 | 1 | 2;
   augmentId: string;
@@ -115,6 +123,7 @@ export interface LiveState {
   hotkeys: HotkeyConfig;
   connectionHint?: string;
   overlayVisible: boolean;
+  overlayPosition: OverlayPositionConfig;
   updatedAt: number;
 }
 

@@ -665,6 +665,8 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('GetWindowRect'));
   assert.ok(worker.includes('RequireForeground'));
   assert.ok(worker.includes("if ($c -eq 'BURST')"));
+  assert.ok(worker.includes('0.370'));
+  assert.ok(worker.includes('0.375'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
 
@@ -1201,4 +1203,34 @@ test('bonus augment rounds (Lv 21 fans & KDA extra round) allocate stages 5/6 dy
   assert.equal(kdaMgr.getState().stageRarities[4], 'silver');
   assert.equal(kdaMgr.getState().stageRarities[5], 'prismatic');
   assert.equal(kdaMgr.getState().stageRarities[6], 'gold');
+});
+
+test('LiveStateManager initializes overlayPosition right by default and persists left/custom updates across Idle', () => {
+  const mgr = new LiveStateManager();
+  assert.deepEqual(mgr.getState().overlayPosition, { mode: 'right' });
+
+  mgr.setOverlayPosition({ mode: 'left' });
+  assert.deepEqual(mgr.getState().overlayPosition, { mode: 'left' });
+
+  mgr.setOverlayPosition({ mode: 'custom', x: 1180, y: 92 });
+  assert.deepEqual(mgr.getState().overlayPosition, { mode: 'custom', x: 1180, y: 92 });
+
+  // Match reset should never wipe user's overlay dock/drag preference.
+  mgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 38,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 7,
+    gameTime: 300,
+  });
+  mgr.updateLiveClient({
+    connected: false,
+    currentChampionId: null,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: null,
+    gameTime: null,
+  });
+  assert.deepEqual(mgr.getState().overlayPosition, { mode: 'custom', x: 1180, y: 92 });
 });

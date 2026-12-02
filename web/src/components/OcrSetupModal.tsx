@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { HotkeyConfig, LiveState } from '../../../shared/types';
+import type { HotkeyConfig, LiveState, OverlayPositionConfig } from '../../../shared/types';
 
 interface OcrSetupModalProps {
   state: LiveState;
@@ -28,6 +28,7 @@ interface OcrSetupModalProps {
   onSaveHotkeys: (patch: Partial<HotkeyConfig>) => Promise<{ warnings: string[] }>;
   onResetHotkeys: () => Promise<{ warnings: string[] }>;
   onRefreshConnection: () => Promise<void>;
+  onSetOverlayPosition: (pos: OverlayPositionConfig) => Promise<void>;
 }
 
 const SCAN_PRESETS = ['Alt+Q', 'Alt+X', 'Alt+Z', 'Ctrl+Shift+Q', 'Ctrl+Shift+A', ''];
@@ -44,6 +45,7 @@ export function OcrSetupModal({
   onSaveHotkeys,
   onResetHotkeys,
   onRefreshConnection,
+  onSetOverlayPosition,
 }: OcrSetupModalProps) {
   const [copied, setCopied] = useState(false);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
@@ -417,6 +419,41 @@ export function OcrSetupModal({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="site-card">
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
+              悬浮窗停靠位置（支持自由拖动 · 默认靠右避开战绩与延迟）
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1.45 }}>
+              当前位置：
+              <strong style={{ color: '#5eead4' }}>
+                {state.overlayPosition?.mode === 'left'
+                  ? '靠左停靠'
+                  : state.overlayPosition?.mode === 'custom'
+                    ? `自定义拖动 (${state.overlayPosition.x ?? 0}, ${state.overlayPosition.y ?? 0})`
+                    : '靠右停靠（推荐）'}
+              </strong>
+              。你也可以直接按住游戏内悬浮窗左上角的 <strong>⋮⋮</strong> 拖动到任意位置并自动记住。
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`mini-btn ${(state.overlayPosition?.mode ?? 'right') === 'right' ? 'active' : ''}`}
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => void onSetOverlayPosition({ mode: 'right' })}
+              >
+                靠右显示（避开战绩/延迟）
+              </button>
+              <button
+                type="button"
+                className={`mini-btn ${state.overlayPosition?.mode === 'left' ? 'active' : ''}`}
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => void onSetOverlayPosition({ mode: 'left' })}
+              >
+                靠左显示
+              </button>
+            </div>
           </div>
 
           <div className="site-card">

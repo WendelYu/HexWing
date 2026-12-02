@@ -16,6 +16,7 @@ import type {
   HotkeyConfig,
   LiveState,
   OcrEnvStatus,
+  OverlayPositionConfig,
   RaritySource,
   SiteConfig,
   WsServerMessage,
@@ -61,6 +62,7 @@ export interface StartHexWingOptions {
   autoOcrEnabled?: boolean;
   initialOcrStatus?: Partial<OcrEnvStatus>;
   overlayVisible?: boolean;
+  initialOverlayPosition?: OverlayPositionConfig;
   runtimeMeta?: Record<string, unknown>;
   onSaveLogDialog?: (content: string, defaultFilename: string) => Promise<SaveLogDialogResult>;
   onToggleAutoDetect?: (enabled: boolean) => void;
@@ -70,6 +72,7 @@ export interface StartHexWingOptions {
   onTriggerOcrScan?: () => Promise<OcrScanInput>;
   onHotkeysChanged?: (hotkeys: HotkeyConfig) => string[];
   onToggleOverlay?: (visible: boolean) => void;
+  onOverlayPositionChanged?: (pos: OverlayPositionConfig) => OverlayPositionConfig | void;
 }
 
 export type StartHexLinkOptions = StartHexWingOptions;
@@ -85,6 +88,7 @@ export interface HexWingServerHandle {
   setAutoOcrEnabled: (enabled: boolean) => void;
   setOcrStatus: (patch: Partial<OcrEnvStatus>) => void;
   setOverlayVisible: (visible: boolean) => void;
+  setOverlayPosition: (pos: OverlayPositionConfig) => void;
   handleAutoOcrResult: (result: OcrScanInput) => Promise<boolean>;
   handleAutoOcrClosed: () => void;
   cycleBuildGuide: (step?: 1 | -1) => Promise<LiveState>;
@@ -179,6 +183,7 @@ export async function startHexWingServer(
     Boolean(options.autoOcrEnabled),
     options.initialOcrStatus,
     hotkeyStore.getAll(),
+    options.initialOverlayPosition,
   );
 
   const app = express();
@@ -642,6 +647,25 @@ export async function startHexWingServer(
     res.json({ state });
   });
 
+  app.post('/api/overlay/position', (req, res) => {
+    const body = (req.body ?? {}) as { mode?: unknown; x?: unknown; y?: unknown };
+    const mode =
+      body.mode === 'left' || body.mode === 'custom' || body.mode === 'right'
+        ? body.mode
+        : 'right';
+    const nextPos: OverlayPositionConfig =
+      mode === 'custom' &&
+      typeof body.x === 'number' &&
+      Number.isFinite(body.x) &&
+      typeof body.y === 'number' &&
+      Number.isFinite(body.y)
+        ? { mode: 'custom', x: Math.round(body.x), y: Math.round(body.y) }
+        : { mode: mode === 'left' ? 'left' : 'right' };
+    const normalized = options.onOverlayPositionChanged?.(nextPos) ?? nextPos;
+    const state = stateManager.setOverlayPosition(normalized);
+    res.json({ state, position: normalized });
+  });
+
   app.get('/api/sites', (_req, res) => {
     res.json({ sites: siteStore.getAll() });
   });
@@ -929,6 +953,9 @@ export async function startHexWingServer(
     },
     setOverlayVisible: (visible) => {
       stateManager.setOverlayVisible(visible);
+    },
+    setOverlayPosition: (pos) => {
+      stateManager.setOverlayPosition(pos);
     },
     handleAutoOcrResult: (result) => handleAutoOcrResult(result),
     handleAutoOcrClosed: () => {

@@ -66,6 +66,7 @@ export function App() {
     clearOcrChoices,
     pickAugment,
     toggleOverlay,
+    setOverlayPosition,
     setBuildGuide,
     setAutoOcrEnabled,
     checkOcrEnv,
@@ -416,6 +417,7 @@ export function App() {
           onSaveHotkeys={saveHotkeys}
           onResetHotkeys={resetHotkeys}
           onRefreshConnection={refreshConnection}
+          onSetOverlayPosition={setOverlayPosition}
         />
       )}
 
