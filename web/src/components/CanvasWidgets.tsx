@@ -23,7 +23,7 @@ import type {
   RaritySource,
   StageRarityMap,
 } from '../../../shared/types';
-import { AUGMENT_STAGE_META } from '../../../shared/augmentStages';
+import { getVisibleAugmentStages } from '../../../shared/augmentStages';
 
 export interface WidgetCatalogEntry {
   type: CanvasWidgetType;
@@ -466,7 +466,7 @@ function AramHexAugmentsWidget({
       )}
 
       <div className="stage-chips" style={{ marginBottom: 4 }}>
-        {AUGMENT_STAGE_META.map((st) => {
+        {getVisibleAugmentStages(currentStage, stageRarities).map((st) => {
           const c = stageRarities?.[st.stage];
           const isCur = currentStage === st.stage;
           return (

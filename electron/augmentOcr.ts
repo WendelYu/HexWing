@@ -806,6 +806,11 @@ try {
         $hasLastOcrHash = $false
         continue
       }
+      if ($c -eq 'BURST') {
+        $burstUntil = [DateTime]::UtcNow.AddSeconds(18)
+        $hasLastOcrHash = $false
+        continue
+      }
       if ($c -eq 'CARDS 1') {
         $cardsShowing = $true
         continue
@@ -1176,6 +1181,7 @@ export class WindowsOcrService {
   private lastPhase: GamePhase = 'Idle';
   private lastAutoEnabled = process.platform === 'win32';
   private lastPlayerLevel: number | null = null;
+  private lastPlayerTakedowns: number | null = null;
   private cardsActive = false;
   private missStreak = 0;
 
@@ -1218,25 +1224,34 @@ export class WindowsOcrService {
     }
   }
 
-  syncState(phase: GamePhase, autoOcrEnabled: boolean, playerLevel: number | null = null): void {
+  syncState(
+    phase: GamePhase,
+    autoOcrEnabled: boolean,
+    playerLevel: number | null = null,
+    playerTakedowns: number | null = null,
+  ): void {
     const prevLevel = this.lastPlayerLevel;
+    const prevTakedowns = this.lastPlayerTakedowns;
     const enteringMatch = this.lastPhase !== 'InGame' && phase === 'InGame';
     this.lastPhase = phase;
     this.lastAutoEnabled = autoOcrEnabled;
     this.lastPlayerLevel = playerLevel;
+    this.lastPlayerTakedowns = playerTakedowns;
     if (enteringMatch) {
       this.restartAttempts = 0;
     }
     this.reconcileWorker();
 
-    if (
-      phase === 'InGame' &&
-      playerLevel !== null &&
-      prevLevel !== playerLevel &&
-      this.worker &&
-      this.workerReady
-    ) {
-      this.sendWorkerCommand(`LEVEL ${playerLevel}`);
+    if (phase === 'InGame' && this.worker && this.workerReady) {
+      if (playerLevel !== null && prevLevel !== playerLevel) {
+        this.sendWorkerCommand(`LEVEL ${playerLevel}`);
+      } else if (
+        playerTakedowns !== null &&
+        prevTakedowns !== null &&
+        playerTakedowns > prevTakedowns
+      ) {
+        this.sendWorkerCommand('BURST');
+      }
     }
   }
 

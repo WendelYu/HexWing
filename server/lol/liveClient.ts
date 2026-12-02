@@ -9,6 +9,7 @@ export interface LiveClientSnapshot {
   allyChampionIds: number[];
   enemyChampionIds: number[];
   playerLevel: number | null;
+  playerTakedowns?: number | null;
   gameTime: number | null;
 }
 
@@ -29,6 +30,11 @@ interface AllGameDataResponse {
     championName?: string;
     rawChampionName?: string;
     team?: string;
+    scores?: {
+      kills?: number;
+      deaths?: number;
+      assists?: number;
+    };
   }>;
 }
 
@@ -145,6 +151,7 @@ export class LiveClientWatcher extends EventEmitter {
             allyChampionIds: [],
             enemyChampionIds: [],
             playerLevel: null,
+            playerTakedowns: null,
             gameTime: null,
           } satisfies LiveClientSnapshot);
         }
@@ -202,12 +209,19 @@ export class LiveClientWatcher extends EventEmitter {
       }
     }
 
+    const playerTakedowns =
+      me?.scores !== undefined
+        ? Number(me.scores.kills ?? 0) + Number(me.scores.assists ?? 0)
+        : null;
+
     return {
       connected: true,
       currentChampionId: myChamp?.id ?? null,
       allyChampionIds,
       enemyChampionIds,
       playerLevel: typeof active?.level === 'number' ? active.level : null,
+      playerTakedowns:
+        playerTakedowns !== null && Number.isFinite(playerTakedowns) ? playerTakedowns : null,
       gameTime: typeof data.gameData?.gameTime === 'number' ? data.gameData.gameTime : null,
     };
   }

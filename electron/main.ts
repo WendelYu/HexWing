@@ -107,7 +107,7 @@ function refreshTrayMenu(primaryLanUrl: string): void {
         serverHandle?.setAutoOcrEnabled(item.checked);
         if (serverHandle && ocrService) {
           const st = serverHandle.getState();
-          ocrService.syncState(st.phase, item.checked, st.playerLevel);
+          ocrService.syncState(st.phase, item.checked, st.playerLevel, st.playerTakedowns ?? null);
         }
       },
     },
@@ -306,7 +306,7 @@ async function bootApp(): Promise<void> {
     onToggleAutoOcr: (enabled) => {
       if (serverHandle && ocrService) {
         const st = serverHandle.getState();
-        ocrService.syncState(st.phase, enabled, st.playerLevel);
+        ocrService.syncState(st.phase, enabled, st.playerLevel, st.playerTakedowns ?? null);
         refreshTrayMenu(serverHandle.primaryLanUrl);
       }
     },
@@ -328,7 +328,12 @@ async function bootApp(): Promise<void> {
   overlayManager.updateState(serverHandle.getState());
   unsubscribeState = serverHandle.subscribeState((nextState) => {
     overlayManager?.updateState(nextState);
-    ocrService?.syncState(nextState.phase, nextState.autoOcrEnabled, nextState.playerLevel);
+    ocrService?.syncState(
+      nextState.phase,
+      nextState.autoOcrEnabled,
+      nextState.playerLevel,
+      nextState.playerTakedowns ?? null,
+    );
   });
 
   createTray(serverHandle.primaryLanUrl);
@@ -344,7 +349,12 @@ async function bootApp(): Promise<void> {
       if (!serverHandle) return;
       serverHandle.setOcrStatus(envStatus);
       const st = serverHandle.getState();
-      ocrService?.syncState(st.phase, st.autoOcrEnabled, st.playerLevel);
+      ocrService?.syncState(
+        st.phase,
+        st.autoOcrEnabled,
+        st.playerLevel,
+        st.playerTakedowns ?? null,
+      );
       refreshTrayMenu(serverHandle.primaryLanUrl);
     });
   }, 3500);

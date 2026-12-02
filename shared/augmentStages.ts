@@ -4,6 +4,7 @@ import type {
   DetectedAugmentChoice,
   HeroAugmentStat,
   HeroHexDetail,
+  StageRarityMap,
 } from './types.js';
 
 export const AUGMENT_STAGE_META: ReadonlyArray<{
@@ -11,11 +12,14 @@ export const AUGMENT_STAGE_META: ReadonlyArray<{
   label: string;
   shortLabel: string;
   levelHint: string;
+  isBonus?: boolean;
 }> = [
-  { stage: 1, label: '一阶', shortLabel: '①', levelHint: '3级' },
-  { stage: 2, label: '二阶', shortLabel: '②', levelHint: '7级' },
-  { stage: 3, label: '三阶', shortLabel: '③', levelHint: '11级' },
-  { stage: 4, label: '四阶', shortLabel: '④', levelHint: '15级' },
+  { stage: 1, label: '一阶', shortLabel: '①', levelHint: '3级', isBonus: false },
+  { stage: 2, label: '二阶', shortLabel: '②', levelHint: '7级', isBonus: false },
+  { stage: 3, label: '三阶', shortLabel: '③', levelHint: '11级', isBonus: false },
+  { stage: 4, label: '四阶', shortLabel: '④', levelHint: '15级', isBonus: false },
+  { stage: 5, label: '额外', shortLabel: '⑤', levelHint: '21级/KDA', isBonus: true },
+  { stage: 6, label: '额外2', shortLabel: '⑥', levelHint: '额外轮', isBonus: true },
 ];
 
 export function resolveCurrentAugmentStage(
@@ -23,13 +27,29 @@ export function resolveCurrentAugmentStage(
   pickedCount = 0,
 ): AugmentStage {
   if (playerLevel !== null && Number.isFinite(playerLevel)) {
+    if (playerLevel >= 21) return 5;
     if (playerLevel >= 15) return 4;
     if (playerLevel >= 11) return 3;
     if (playerLevel >= 7) return 2;
     return 1;
   }
-  const next = Math.max(1, Math.min(4, Math.floor(pickedCount) + 1));
+  const next = Math.max(1, Math.min(6, Math.floor(pickedCount) + 1));
   return next as AugmentStage;
+}
+
+export function getVisibleAugmentStages(
+  currentStage: AugmentStage,
+  stageRarities: StageRarityMap = {},
+) {
+  const showStage5 =
+    currentStage >= 5 || Boolean(stageRarities[5]) || Boolean(stageRarities[6]);
+  const showStage6 = currentStage >= 6 || Boolean(stageRarities[6]);
+  return AUGMENT_STAGE_META.filter((st) => {
+    if (st.stage <= 4) return true;
+    if (st.stage === 5) return showStage5;
+    if (st.stage === 6) return showStage6;
+    return false;
+  });
 }
 
 export function sortRarityAugments(list: HeroAugmentStat[]): HeroAugmentStat[] {

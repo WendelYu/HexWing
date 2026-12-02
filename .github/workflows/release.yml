@@ -63,29 +63,3 @@ jobs:
             npx electron-builder --win nsis --x64 --publish never
           fi
         shell: bash
-
-  build-mac:
-    name: Build macOS DMG & ZIP
-    needs: prepare-release
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - name: Package & Publish macOS Installer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            npx electron-builder --mac dmg zip --arm64 --publish always
-          else
-            npx electron-builder --mac dmg zip --arm64 --publish never
-          fi
-        shell: bash

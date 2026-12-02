@@ -13,6 +13,7 @@ import {
   buildRarityTopAugments,
   evaluateRerollAdvice,
   findRankInRarity,
+  getVisibleAugmentStages,
   resolveCurrentAugmentStage,
 } from '../shared/augmentStages.js';
 import {
@@ -663,6 +664,7 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('MaskOverlayWindow'));
   assert.ok(worker.includes('GetWindowRect'));
   assert.ok(worker.includes('RequireForeground'));
+  assert.ok(worker.includes("if ($c -eq 'BURST')"));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
 
@@ -1105,4 +1107,98 @@ test('matcher rejects shop items, anvil cards, description snippets, and overlay
   manager.setDetectedChoices(realRes.choices, 'gold', 'screen');
   assert.equal(manager.getState().stageRarities[1], 'prismatic');
   assert.equal(manager.getState().stageRarities[2], 'gold');
+});
+
+test('bonus augment rounds (Lv 21 fans & KDA extra round) allocate stages 5/6 dynamically without overwriting stages 1-4', () => {
+  assert.equal(resolveCurrentAugmentStage(21, 4), 5);
+  assert.equal(getVisibleAugmentStages(1, {}).length, 4);
+  assert.equal(getVisibleAugmentStages(5, { 1: 'gold', 5: 'gold' }).length, 5);
+  assert.equal(getVisibleAugmentStages(4, { 1: 'gold', 5: 'prismatic', 6: 'gold' }).length, 6);
+
+  const sampleChoices = [
+    {
+      slot: 0 as const,
+      augmentId: '2104',
+      name: '命运之武器',
+      rarity: 'gold' as const,
+      rawText: '命运之武器',
+      confidence: 1,
+      winRate: 0.52,
+      recommended: true,
+      reason: '推荐首选',
+    },
+  ];
+
+  // Scenario A: Mid-game KDA extra round at Lv 9 after Stage 2 already completed -> Stage 5, preserves Stage 2; Stage 3 still writes to 3.
+  const kdaMgr = new LiveStateManager();
+  kdaMgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 7,
+    playerTakedowns: 5,
+    gameTime: 360,
+  });
+  kdaMgr.setDetectedChoices(sampleChoices, 'gold', 'screen');
+  assert.equal(kdaMgr.getState().stageRarities[2], 'gold');
+  kdaMgr.clearAutoDetectedChoices();
+
+  kdaMgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 9,
+    playerTakedowns: 12,
+    gameTime: 480,
+  });
+  assert.equal(kdaMgr.getState().playerTakedowns, 12);
+  kdaMgr.setDetectedChoices(sampleChoices, 'prismatic', 'screen');
+  assert.equal(kdaMgr.getState().currentStage, 5);
+  assert.equal(kdaMgr.getState().stageRarities[2], 'gold');
+  assert.equal(kdaMgr.getState().stageRarities[5], 'prismatic');
+  kdaMgr.clearAutoDetectedChoices();
+
+  kdaMgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 11,
+    playerTakedowns: 14,
+    gameTime: 600,
+  });
+  kdaMgr.setDetectedChoices(sampleChoices, 'silver', 'screen');
+  assert.equal(kdaMgr.getState().stageRarities[3], 'silver');
+  kdaMgr.clearAutoDetectedChoices();
+
+  kdaMgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 15,
+    playerTakedowns: 18,
+    gameTime: 800,
+  });
+  kdaMgr.setDetectedChoices(sampleChoices, 'silver', 'screen');
+  assert.equal(kdaMgr.getState().stageRarities[4], 'silver');
+  kdaMgr.clearAutoDetectedChoices();
+
+  // Then Lv 21 Fans arrives after Stage 5 was already used by KDA -> allocates Stage 6!
+  kdaMgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 21,
+    playerTakedowns: 24,
+    gameTime: 1100,
+  });
+  kdaMgr.setDetectedChoices(sampleChoices, 'gold', 'screen');
+  assert.equal(kdaMgr.getState().currentStage, 6);
+  assert.equal(kdaMgr.getState().stageRarities[4], 'silver');
+  assert.equal(kdaMgr.getState().stageRarities[5], 'prismatic');
+  assert.equal(kdaMgr.getState().stageRarities[6], 'gold');
 });

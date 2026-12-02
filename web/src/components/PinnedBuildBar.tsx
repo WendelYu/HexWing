@@ -1,9 +1,9 @@
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ScanSearch, Sparkles, Trophy, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  AUGMENT_STAGE_META,
   buildRarityTopAugments,
   evaluateRerollAdvice,
+  getVisibleAugmentStages,
 } from '../../../shared/augmentStages';
 import {
   buildPlaystyleOptions,
@@ -312,7 +312,7 @@ export function PinnedBuildBar({
 
       <div className="stage-bar">
         <div className="stage-chips">
-          {AUGMENT_STAGE_META.map((st) => {
+          {getVisibleAugmentStages(state.currentStage, state.stageRarities).map((st) => {
             const color = state.stageRarities?.[st.stage];
             const isCurrent = state.currentStage === st.stage;
             return (

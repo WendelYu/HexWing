@@ -29,7 +29,7 @@ export type GamePhase = 'Idle' | 'ChampSelect' | 'InGame' | 'Simulated';
 
 export type AugmentRarity = 'prismatic' | 'gold' | 'silver';
 
-export type AugmentStage = 1 | 2 | 3 | 4;
+export type AugmentStage = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type StageRarityMap = Partial<Record<AugmentStage, AugmentRarity>>;
 
@@ -93,6 +93,7 @@ export interface LiveState {
   simulationActive: boolean;
   currentChampionId: number | null;
   playerLevel: number | null;
+  playerTakedowns?: number | null;
   benchChampionIds: number[];
   allyChampionIds: number[];
   enemyChampionIds: number[];

@@ -112,13 +112,22 @@ export class LiveStateManager {
 
   private computeState(): LiveState {
     const playerLevel = this.liveClient.connected ? this.liveClient.playerLevel : null;
-    const currentStage = resolveCurrentAugmentStage(playerLevel, this.pickedAugmentIds.length);
+    const playerTakedowns = this.liveClient.connected
+      ? (this.liveClient.playerTakedowns ?? null)
+      : null;
+    const levelStage = resolveCurrentAugmentStage(playerLevel, this.pickedAugmentIds.length);
+    const currentStage = (
+      this.detectedChoices.length > 0 && this.activeChoiceStage !== null
+        ? Math.max(levelStage, this.activeChoiceStage)
+        : levelStage
+    ) as AugmentStage;
     const base = {
       lcuConnected: this.lcu.connected,
       liveClientConnected: this.liveClient.connected,
       simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
       playerLevel,
+      playerTakedowns,
       currentStage,
       stageRarities: { ...this.stageRarities },
       rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
@@ -360,11 +369,22 @@ export class LiveStateManager {
         lvl !== null &&
         ((levelStage === 1 && lvl >= 6) ||
           (levelStage === 2 && lvl >= 10) ||
-          (levelStage === 3 && lvl >= 14));
-      targetStage =
-        levelStage < 4 && this.completedStages.has(levelStage) && atBoundary
-          ? ((levelStage + 1) as AugmentStage)
-          : levelStage;
+          (levelStage === 3 && lvl >= 14) ||
+          (levelStage === 4 && lvl >= 20));
+      if (!this.completedStages.has(levelStage)) {
+        targetStage = levelStage;
+      } else if (
+        levelStage < 5 &&
+        atBoundary &&
+        !this.completedStages.has((levelStage + 1) as AugmentStage)
+      ) {
+        targetStage = (levelStage + 1) as AugmentStage;
+      } else {
+        const unusedBonus = ([5, 6] as const).find(
+          (s) => !this.completedStages.has(s) && !this.stageRarities[s],
+        );
+        targetStage = unusedBonus ?? (this.stageRarities[5] ? 6 : 5);
+      }
       this.activeChoiceStage = targetStage;
     }
 

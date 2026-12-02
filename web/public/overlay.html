@@ -471,7 +471,7 @@
 
       var RARITY_LABEL = { prismatic: '棱彩', gold: '金色', silver: '银色' };
       var RARITY_SHORT = { prismatic: '彩', gold: '金', silver: '银' };
-      var STAGE_NUMS = ['①', '②', '③', '④'];
+      var STAGE_NUMS = ['①', '②', '③', '④', '⑤', '⑥'];
 
       function syncTop20Expanded(nextOpen) {
         top20Open = Boolean(nextOpen);
@@ -747,14 +747,19 @@
         var aram = mod && mod.aramhex ? mod.aramhex : null;
 
         html += '<div class="stage-strip"><div class="stage-pills">';
-        for (var st = 1; st <= 4; st++) {
+        var visibleStages = [1, 2, 3, 4];
+        if (curStage >= 5 || stageMap[5] || stageMap[6]) visibleStages.push(5);
+        if (curStage >= 6 || stageMap[6]) visibleStages.push(6);
+        for (var vi = 0; vi < visibleStages.length; vi++) {
+          var st = visibleStages[vi];
           var stRar = stageMap[st] || '';
           var isCurSt = st === curStage;
           var stCls = 'stage-pill interactive-hit'
             + (stRar ? (' ' + stRar) : '')
             + (isCurSt ? ' current' : '');
           var stText = STAGE_NUMS[st - 1] + (stRar ? RARITY_SHORT[stRar] : '-');
-          var stTitle = '第' + st + '阶段海克斯' + (stRar ? ('：' + RARITY_LABEL[stRar]) : '（待识别）');
+          var stBaseTitle = st >= 5 ? ('第' + st + '阶段额外海克斯（21级粉丝/KDA）') : ('第' + st + '阶段海克斯');
+          var stTitle = stBaseTitle + (stRar ? ('：' + RARITY_LABEL[stRar]) : '（待识别）');
           html += '<button type="button" class="' + stCls + '" data-stage="' + st + '" data-stage-rarity="' + esc(stRar) + '" title="' + esc(stTitle) + '">'
             + esc(stText) + '</button>';
         }

@@ -45,6 +45,7 @@ const INITIAL_STATE: LiveState = {
   simulationActive: false,
   currentChampionId: null,
   playerLevel: null,
+  playerTakedowns: null,
   benchChampionIds: [],
   allyChampionIds: [],
   enemyChampionIds: [],

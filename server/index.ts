@@ -319,7 +319,12 @@ export async function startHexWingServer(
         ? body.rarity
         : null;
     const validStage: AugmentStage | undefined =
-      body.stage === 1 || body.stage === 2 || body.stage === 3 || body.stage === 4
+      body.stage === 1 ||
+      body.stage === 2 ||
+      body.stage === 3 ||
+      body.stage === 4 ||
+      body.stage === 5 ||
+      body.stage === 6
         ? body.stage
         : undefined;
     const source: RaritySource = body.source ?? 'manual';
