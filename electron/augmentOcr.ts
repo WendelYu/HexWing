@@ -164,6 +164,9 @@ public static class HexWingScreenHelper {
   private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
 
   [DllImport("user32.dll")]
+  private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+  [DllImport("user32.dll")]
   private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
 
   public static void EnableDpiAwareness() {
@@ -192,31 +195,82 @@ public static class HexWingScreenHelper {
     return true;
   }
 
-  public static bool FindGameWindowRect(out int x, out int y, out int w, out int h) {
-    x = y = w = h = 0;
-    IntPtr hwnd = FindWindowW("RiotWindowClass", null);
-    if (hwnd != IntPtr.Zero && TryExtractClientRect(hwnd, out x, out y, out w, out h)) {
-      return true;
-    }
-    hwnd = FindWindowW(null, "League of Legends (TM) Client");
-    if (hwnd != IntPtr.Zero && TryExtractClientRect(hwnd, out x, out y, out w, out h)) {
-      return true;
-    }
+  private static bool IsGameOrOverlayForeground(IntPtr gameHwnd) {
     try {
       IntPtr fg = GetForegroundWindow();
-      if (fg != IntPtr.Zero) {
-        uint pid = 0;
-        GetWindowThreadProcessId(fg, out pid);
-        if (pid > 0) {
-          Process p = Process.GetProcessById((int)pid);
-          if (p != null && p.ProcessName != null &&
-              p.ProcessName.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0) {
-            return TryExtractClientRect(fg, out x, out y, out w, out h);
-          }
+      if (fg == IntPtr.Zero) return false;
+      if (fg == gameHwnd) return true;
+      IntPtr hud = FindWindowW(null, "HexWing HUD");
+      if (hud != IntPtr.Zero && fg == hud) return true;
+      IntPtr mainWin = FindWindowW(null, "HexWing \u00B7 海克斯僚机");
+      if (mainWin != IntPtr.Zero && fg == mainWin) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(fg, out pid);
+      if (pid > 0) {
+        Process p = Process.GetProcessById((int)pid);
+        if (p != null && p.ProcessName != null) {
+          if (p.ProcessName.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+          if (p.ProcessName.IndexOf("HexWing", StringComparison.OrdinalIgnoreCase) >= 0) return true;
         }
       }
     } catch {}
     return false;
+  }
+
+  public static bool FindGameWindowRect(bool requireForeground, out int x, out int y, out int w, out int h) {
+    x = y = w = h = 0;
+    IntPtr foundHwnd = IntPtr.Zero;
+    IntPtr hwnd = FindWindowW("RiotWindowClass", null);
+    if (hwnd != IntPtr.Zero && TryExtractClientRect(hwnd, out x, out y, out w, out h)) {
+      foundHwnd = hwnd;
+    } else {
+      hwnd = FindWindowW(null, "League of Legends (TM) Client");
+      if (hwnd != IntPtr.Zero && TryExtractClientRect(hwnd, out x, out y, out w, out h)) {
+        foundHwnd = hwnd;
+      } else {
+        try {
+          IntPtr fg = GetForegroundWindow();
+          if (fg != IntPtr.Zero) {
+            uint pid = 0;
+            GetWindowThreadProcessId(fg, out pid);
+            if (pid > 0) {
+              Process p = Process.GetProcessById((int)pid);
+              if (p != null && p.ProcessName != null &&
+                  p.ProcessName.IndexOf("League of Legends", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                  TryExtractClientRect(fg, out x, out y, out w, out h)) {
+                foundHwnd = fg;
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+    if (foundHwnd == IntPtr.Zero) return false;
+    if (requireForeground && !IsGameOrOverlayForeground(foundHwnd)) {
+      x = y = w = h = 0;
+      return false;
+    }
+    return true;
+  }
+
+  public static bool MaskOverlayWindow(Bitmap bandBmp, int bandX, int bandY) {
+    try {
+      IntPtr ov = FindWindowW(null, "HexWing HUD");
+      if (ov == IntPtr.Zero || !IsWindowVisible(ov) || IsIconic(ov)) return false;
+      RECT rc;
+      if (!GetWindowRect(ov, out rc)) return false;
+      int ix0 = Math.Max(bandX, rc.Left - 4);
+      int iy0 = Math.Max(bandY, rc.Top - 4);
+      int ix1 = Math.Min(bandX + bandBmp.Width, rc.Right + 4);
+      int iy1 = Math.Min(bandY + bandBmp.Height, rc.Bottom + 4);
+      if (ix1 <= ix0 || iy1 <= iy0) return false;
+      using (Graphics g = Graphics.FromImage(bandBmp)) {
+        g.FillRectangle(Brushes.Black, new Rectangle(ix0 - bandX, iy0 - bandY, ix1 - ix0, iy1 - iy0));
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Computes Hexsight-style quantized title-band signature + AramHex-style bright-text-on-dark-card evidence + meanLuma.
@@ -261,8 +315,8 @@ public static class HexWingScreenHelper {
     bandHash = hash;
     meanLuma = lumaSamples > 0 ? (int)(lumaTotal / lumaSamples) : 0;
 
-    double[] colStarts = new double[] { 0.11, 0.39, 0.67 };
-    double[] colEnds   = new double[] { 0.34, 0.61, 0.89 };
+    double[] colStarts = new double[] { 0.05, 0.38, 0.71 };
+    double[] colEnds   = new double[] { 0.29, 0.62, 0.95 };
     int colsMatched = 0;
     for (int s = 0; s < 3; s++) {
       int litCount = 0;
@@ -400,9 +454,12 @@ public static class HexWingStdinQueue {
 [HexWingScreenHelper]::EnableDpiAwareness()
 
 function Get-HexWingTargetWindow {
-  param([bool]$AllowPrimaryFallback)
+  param(
+    [bool]$AllowPrimaryFallback,
+    [bool]$RequireForeground = $false
+  )
   [int]$gx = 0; [int]$gy = 0; [int]$gw = 0; [int]$gh = 0
-  if ([HexWingScreenHelper]::FindGameWindowRect([ref]$gx, [ref]$gy, [ref]$gw, [ref]$gh)) {
+  if ([HexWingScreenHelper]::FindGameWindowRect($RequireForeground, [ref]$gx, [ref]$gy, [ref]$gw, [ref]$gh)) {
     return [PSCustomObject]@{ found = $true; source = 'game-window'; x = $gx; y = $gy; w = $gw; h = $gh }
   }
   if ($AllowPrimaryFallback) {
@@ -427,13 +484,15 @@ function Get-HexWingTitleBandGeometry {
   $gy = [int]$Win.y
   $refW = [Math]::Min($gw, [int][Math]::Round($gh * 16.0 / 9.0))
   $originX = $gx + [int](($gw - $refW) / 2)
-  # Wide title band y = 30%..54%, x = 10%..90% of 16:9 centered area (clamped inside window)
-  $bxLeft = [Math]::Max($gx, $originX + [int][Math]::Round($refW * 0.10))
-  $bxRight = [Math]::Min($gx + $gw, $originX + [int][Math]::Round($refW * 0.90))
+  $centerX = [double]$gx + ([double]$gw / 2.0)
+  $halfSpan = [Math]::Round([double]$gh * 0.515)
+  # Tightened title band y = 35.5%..46.0%, x = centerX +- 0.515*H (avoids HUD & descriptions)
+  $bxLeft = [Math]::Max($gx, [int][Math]::Round($centerX - $halfSpan))
+  $bxRight = [Math]::Min($gx + $gw, [int][Math]::Round($centerX + $halfSpan))
   $bx = $bxLeft
-  $by = $gy + [int]($gh * 0.30)
+  $by = $gy + [int][Math]::Round($gh * 0.355)
   $bw = [Math]::Max(240, $bxRight - $bxLeft)
-  $bh = [Math]::Max(100, [int]($gh * 0.24))
+  $bh = [Math]::Max(64, [int][Math]::Round($gh * 0.105))
   return [PSCustomObject]@{
     originX = $originX; refW = $refW; gx = $gx; gw = $gw; gh = $gh; gy = $gy;
     bx = $bx; by = $by; bw = $bw; bh = $bh
@@ -541,20 +600,20 @@ function Invoke-HexWingDualPassOcr {
     if ($ln.text -match '\p{IsCJKUnifiedIdeographs}') { $hasCjk = $true; break }
   }
 
-  # Pass 2: AramHex verified 3-card individual title crops (upscaled + high-contrast inverted fallback)
+  # Pass 2: AramHex verified 3-card individual title crops (title-only + high-contrast inverted fallback)
   if ($ForceSlotPass -or $hasCjk) {
     $passUsed = if ($bandLines.Count -gt 0) { 'combined' } else { 'slot-crops' }
     $slotWidth = [int][Math]::Round($Geom.gh * 0.31)
     $slotSpacing = [double]$Geom.gh * 0.342
-    $centerX = [double]$Geom.originX + ([double]$Geom.refW / 2.0)
-    $slotTopAbs = [int]$Geom.gy + [int][Math]::Round($Geom.gh * 0.34)
-    $slotH = [Math]::Max(36, [int][Math]::Round($Geom.gh * 0.16))
+    $centerX = [double]$Geom.gx + ([double]$Geom.gw / 2.0)
+    $slotTopAbs = [int]$Geom.gy + [int][Math]::Round($Geom.gh * 0.365)
+    $slotH = [Math]::Max(36, [int][Math]::Round($Geom.gh * 0.088))
     $relY = $slotTopAbs - [int]$Geom.by
 
     for ($slot = 0; $slot -lt 3; $slot++) {
       $slotCxAbs = $centerX + ($slot - 1) * $slotSpacing
       $relX = [int][Math]::Round($slotCxAbs - ($slotWidth / 2.0) - [double]$Geom.bx)
-      $sScale = 240.0 / [double]$slotH
+      $sScale = 200.0 / [double]$slotH
       if ($sScale -lt 1.0) { $sScale = 1.0 }
       if ($sScale -gt 2.0) { $sScale = 2.0 }
       $maxSlotScaleW = ([double]$MaxDim - 16.0) / [double]$slotWidth
@@ -564,14 +623,13 @@ function Invoke-HexWingDualPassOcr {
       $slotBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $relX, $relY, $slotWidth, $slotH, $stw, $sth)
       try {
         $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
-        $slotHasCjk = $false
+        $cjkMatches = 0
         foreach ($ln in $slotRes) {
-          if ($ln -and $ln.text -and ($ln.text -match '\p{IsCJKUnifiedIdeographs}')) {
-            $slotHasCjk = $true
-            break
+          if ($ln -and $ln.text) {
+            $cjkMatches += ([regex]::Matches($ln.text, '\p{IsCJKUnifiedIdeographs}')).Count
           }
         }
-        if (-not $slotHasCjk) {
+        if ($cjkMatches -lt 2) {
           $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
           try {
             $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp
@@ -639,12 +697,13 @@ if ($null -eq $res.engine) {
 
 ${SCREEN_HELPER_BLOCK}
 
-$win = Get-HexWingTargetWindow -AllowPrimaryFallback $true
+$win = Get-HexWingTargetWindow -AllowPrimaryFallback $true -RequireForeground $false
 $geom = Get-HexWingTitleBandGeometry -Win $win
 $bmp = New-Object System.Drawing.Bitmap($geom.bw, $geom.bh, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
 $gfx = [System.Drawing.Graphics]::FromImage($bmp)
 try {
   $gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $bmp.Size)
+  $null = [HexWingScreenHelper]::MaskOverlayWindow($bmp, $geom.bx, $geom.by)
   [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
   [HexWingScreenHelper]::AnalyzeTitleBand($bmp, [ref]$bh, [ref]$ac, [ref]$ml)
   $ocr = Invoke-HexWingDualPassOcr -Engine $res.engine -MaxDim $res.maxDim -BandBmp $bmp -Geom $geom -ForceSlotPass $true
@@ -758,10 +817,11 @@ try {
       if ($c -eq 'SCAN') {
         $didManualScan = $true
         try {
-          $win = Get-HexWingTargetWindow -AllowPrimaryFallback $true
+          $win = Get-HexWingTargetWindow -AllowPrimaryFallback $true -RequireForeground $false
           $geom = Get-HexWingTitleBandGeometry -Win $win
           Ensure-BandBitmap -w $geom.bw -h $geom.bh
           $script:gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $script:bmp.Size)
+          $null = [HexWingScreenHelper]::MaskOverlayWindow($script:bmp, $geom.bx, $geom.by)
           [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
           [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bh, [ref]$ac, [ref]$ml)
           $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $true
@@ -788,7 +848,7 @@ try {
     $inBurst = ($now -lt $burstUntil)
 
     try {
-      $win = Get-HexWingTargetWindow -AllowPrimaryFallback $false
+      $win = Get-HexWingTargetWindow -AllowPrimaryFallback $false -RequireForeground $true
       if (-not $win.found) {
         if (($null -eq $lastWindowFound) -or ($lastWindowFound -eq $true) -or (([DateTime]::UtcNow - $lastHeartbeatAt).TotalSeconds -ge 12)) {
           $lastWindowFound = $false
@@ -817,6 +877,7 @@ try {
       $geom = Get-HexWingTitleBandGeometry -Win $win
       Ensure-BandBitmap -w $geom.bw -h $geom.bh
       $script:gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $script:bmp.Size)
+      $null = [HexWingScreenHelper]::MaskOverlayWindow($script:bmp, $geom.bx, $geom.by)
 
       [uint64]$bandHash = 0
       [int]$activeCols = 0

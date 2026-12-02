@@ -660,6 +660,9 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('WaitForCommand'));
   assert.ok(worker.includes('Emit-WorkerJson'));
   assert.ok(worker.includes('CreateHighContrastInverted'));
+  assert.ok(worker.includes('MaskOverlayWindow'));
+  assert.ok(worker.includes('GetWindowRect'));
+  assert.ok(worker.includes('RequireForeground'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
 
@@ -959,4 +962,147 @@ test('matchAugmentChoices attaches rankInRarity and LiveStateManager tracks per-
     gameTime: 10,
   });
   assert.deepEqual(manager.getState().stageRarities, {});
+});
+
+test('matcher rejects shop items, anvil cards, description snippets, and overlay rank rows; state protects completed stage colors', () => {
+  const detail: HeroHexDetail = {
+    championId: 111,
+    patch: '16.23',
+    heroWinRate: 0.5,
+    augments: {
+      prismatic: [],
+      gold: [
+        {
+          id: '2101',
+          name: '升级：无尽之刃',
+          rarity: 'gold',
+          winRate: 0.51,
+          delta: 0.01,
+          games: 2000,
+          lowSample: false,
+          tier: 'A',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '2102',
+          name: '升级：死亡之舞',
+          rarity: 'gold',
+          winRate: 0.53,
+          delta: 0.03,
+          games: 2000,
+          lowSample: false,
+          tier: 'S',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '2103',
+          name: '属性！',
+          rarity: 'gold',
+          winRate: 0.49,
+          delta: -0.01,
+          games: 1500,
+          lowSample: false,
+          tier: 'B',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '2104',
+          name: '命运之武器',
+          rarity: 'gold',
+          winRate: 0.52,
+          delta: 0.02,
+          games: 2500,
+          lowSample: false,
+          tier: 'S',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '2105',
+          name: '弹球',
+          rarity: 'gold',
+          winRate: 0.48,
+          delta: -0.02,
+          games: 1800,
+          lowSample: false,
+          tier: 'B',
+          isMustPick: false,
+          isTrap: false,
+        },
+      ],
+      silver: [],
+    },
+    coreBuilds: [],
+    spells: [],
+    topItems: [],
+  };
+
+  const globalPool = [
+    { id: '2101', name: '升级：无尽之刃', rarity: 'gold' as const },
+    { id: '2102', name: '升级：死亡之舞', rarity: 'gold' as const },
+    { id: '2103', name: '属性！', rarity: 'gold' as const },
+    { id: '2104', name: '命运之武器', rarity: 'gold' as const },
+    { id: '2105', name: '弹球', rarity: 'gold' as const },
+    { id: '2106', name: '亮出你的剑', rarity: 'gold' as const },
+  ];
+
+  // Shop / Stat Anvil / HUD overlay / description lines should all yield 0 matches.
+  const falseRes = matchAugmentChoices(
+    [
+      { text: '#18 命运之武器', cx: 0.25 },
+      { text: '54.6%', cx: 0.28 },
+      { text: '无尽之刃', cx: 0.5 },
+      { text: '属性锻造器', cx: 0.5 },
+      { text: '护甲碎片', cx: 0.5 },
+      { text: '死亡之舞', cx: 0.72 },
+      { text: '你的', cx: 0.72 },
+    ],
+    detail,
+    null,
+    { minConfidence: 0.58, allAugments: globalPool },
+  );
+  assert.equal(falseRes.choices.length, 0);
+
+  // Legitimate prefixed augment still matches cleanly when prefix is present.
+  const realRes = matchAugmentChoices(
+    [
+      { text: '升级：无尽之刃', cx: 0.25 },
+      { text: '弹球', cx: 0.5 },
+      { text: '命运之武器', cx: 0.75 },
+    ],
+    detail,
+    null,
+    { minConfidence: 0.58, allAugments: globalPool },
+  );
+  assert.equal(realRes.choices.length, 3);
+  assert.equal(realRes.choices[0].name, '升级：无尽之刃');
+
+  // Stage 1 closed, then Stage 2 appears while LiveClient temporarily still reports playerLevel=6.
+  const manager = new LiveStateManager();
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 3,
+    gameTime: 40,
+  });
+  manager.setDetectedChoices(realRes.choices, 'prismatic', 'screen');
+  assert.equal(manager.getState().stageRarities[1], 'prismatic');
+  manager.clearAutoDetectedChoices();
+
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 111,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+    playerLevel: 6,
+    gameTime: 355,
+  });
+  manager.setDetectedChoices(realRes.choices, 'gold', 'screen');
+  assert.equal(manager.getState().stageRarities[1], 'prismatic');
+  assert.equal(manager.getState().stageRarities[2], 'gold');
 });

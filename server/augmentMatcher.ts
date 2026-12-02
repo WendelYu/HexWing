@@ -24,6 +24,7 @@ interface DictionaryEntry {
   augmentId: string;
   name: string;
   norm: string;
+  prefixNorm?: string;
   aliases: string[];
   rarity: AugmentRarity;
   winRate?: number;
@@ -165,12 +166,19 @@ export function similarityScore(aRaw: string, bRaw: string): number {
   const charDice = unigramDice(a, b);
   let score = 0.55 * levScore + 0.1 * dice + 0.35 * charDice;
 
-  // Allow clean substring match when OCR includes a prefix/suffix (e.g., "棱彩阶珠光护手")
-  if (minLen >= 2 && Math.abs(maxLen - minLen) <= 4 && (a.includes(b) || b.includes(a))) {
-    score = Math.max(score, 0.78 + (minLen / maxLen) * 0.2);
+  // Allow clean substring match ONLY when OCR includes a short prefix/suffix around an augment name >= 3 chars (e.g., "棱彩珠光护手")
+  if (b.length >= 3 && a.length >= b.length && a.length - b.length <= 2 && a.includes(b)) {
+    score = Math.max(score, 0.78 + (b.length / a.length) * 0.2);
   }
 
   return Math.min(1, Math.max(0, score));
+}
+
+function extractPrefixNorm(name: string): string | undefined {
+  const sepIdx = name.search(/[:：]/);
+  if (sepIdx <= 0) return undefined;
+  const prefix = normalizeCnText(name.slice(0, sepIdx));
+  return prefix.length >= 2 ? prefix : undefined;
 }
 
 function buildDictionary(
@@ -200,6 +208,7 @@ function buildDictionary(
         augmentId: String(a.id),
         name: a.name,
         norm,
+        prefixNorm: extractPrefixNorm(a.name),
         aliases: [],
         rarity: a.rarity,
       };
@@ -232,6 +241,7 @@ function buildDictionary(
           augmentId: a.id,
           name: a.name,
           norm,
+          prefixNorm: extractPrefixNorm(a.name),
           aliases: [],
           rarity: a.rarity,
           winRate: a.winRate,
@@ -272,6 +282,7 @@ function buildDictionary(
             augmentId: String(ca.id),
             name: ca.name,
             norm,
+            prefixNorm: extractPrefixNorm(ca.name),
             aliases: [],
             rarity: ca.rarity,
             isMustPick: ca.isMustPick,
@@ -305,7 +316,30 @@ function scoreEntryAgainstRaw(normRaw: string, entry: DictionaryEntry): number {
     const s = similarityScore(normRaw, al);
     if (s > best) best = s;
   }
+  if (entry.prefixNorm && best > 0) {
+    let hasPrefixChar = false;
+    for (const ch of entry.prefixNorm) {
+      if (normRaw.includes(ch)) {
+        hasPrefixChar = true;
+        break;
+      }
+    }
+    if (!hasPrefixChar) {
+      best *= 0.62;
+    }
+  }
   return best;
+}
+
+function isUiOrAnvilNoiseLine(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/^\s*#\s*\d+/.test(trimmed)) return true;
+  if (/[%％]\s*$/.test(trimmed)) return true;
+  if (trimmed.includes('锻造器')) return true;
+  const norm = normalizeCnText(trimmed);
+  if (!norm || norm.endsWith('碎片')) return true;
+  return false;
 }
 
 interface LineMatchCandidate {
@@ -325,6 +359,9 @@ function matchBestForSlot(
 ): LineMatchCandidate | null {
   if (lines.length === 0) return null;
 
+  const cleanLines = lines.filter((l) => !isUiOrAnvilNoiseLine(l.text));
+  if (cleanLines.length === 0) return null;
+
   // Build individual lines and adjacent joined pairs (for wrapped 2-line titles).
   const probes: Array<{ raw: string; cy?: number }> = [];
   const seenProbe = new Set<string>();
@@ -335,12 +372,12 @@ function matchBestForSlot(
     probes.push({ raw, cy });
   };
 
-  for (const l of lines) {
+  for (const l of cleanLines) {
     addProbe(l.text, l.cy);
   }
-  for (let i = 0; i < lines.length - 1; i++) {
-    const a = lines[i];
-    const b = lines[i + 1];
+  for (let i = 0; i < cleanLines.length - 1; i++) {
+    const a = cleanLines[i];
+    const b = cleanLines[i + 1];
     const closeY = a.cy === undefined || b.cy === undefined || Math.abs(a.cy - b.cy) <= 0.14;
     if (closeY) {
       addProbe(`${a.text}${b.text}`, a.cy ?? b.cy);
@@ -515,7 +552,7 @@ export function matchAugmentChoices(
   );
 
   const scoreChoice = (c: Omit<DetectedAugmentChoice, 'recommended' | 'reason'>): number => {
-    const base = c.winRate ?? 0.5;
+    const base = c.winRate ?? 0.44;
     const mustBonus = c.isMustPick ? 0.025 : 0;
     const lowPenalty = c.lowSample ? 0.025 : 0;
     const trapPenalty = c.isTrap ? 0.08 : 0;

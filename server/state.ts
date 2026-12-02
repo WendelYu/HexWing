@@ -70,6 +70,8 @@ export class LiveStateManager {
   private activeRarity: AugmentRarity | null = null;
   private raritySource: RaritySource = 'none';
   private stageRarities: StageRarityMap = {};
+  private completedStages = new Set<AugmentStage>();
+  private activeChoiceStage: AugmentStage | null = null;
   private rarityAutoDetectEnabled: boolean;
   private detectedChoices: DetectedAugmentChoice[] = [];
   private detectedAt: number | null = null;
@@ -223,6 +225,8 @@ export class LiveStateManager {
     this.activeRarity = null;
     this.raritySource = 'none';
     this.stageRarities = {};
+    this.completedStages.clear();
+    this.activeChoiceStage = null;
     this.detectedChoices = [];
     this.detectedAt = null;
     this.ocrError = null;
@@ -347,6 +351,23 @@ export class LiveStateManager {
     inferredRarity: AugmentRarity | null,
     source: RaritySource = 'screen',
   ): LiveState {
+    const wasEmpty = this.detectedChoices.length === 0 || this.activeChoiceStage === null;
+    let targetStage = this.activeChoiceStage ?? this.currentStageValue();
+    if (wasEmpty) {
+      const levelStage = this.currentStageValue();
+      const lvl = this.liveClient.connected ? this.liveClient.playerLevel : null;
+      const atBoundary =
+        lvl !== null &&
+        ((levelStage === 1 && lvl >= 6) ||
+          (levelStage === 2 && lvl >= 10) ||
+          (levelStage === 3 && lvl >= 14));
+      targetStage =
+        levelStage < 4 && this.completedStages.has(levelStage) && atBoundary
+          ? ((levelStage + 1) as AugmentStage)
+          : levelStage;
+      this.activeChoiceStage = targetStage;
+    }
+
     this.ocrBusy = false;
     this.ocrError = null;
     this.detectedChoices = choices;
@@ -354,8 +375,7 @@ export class LiveStateManager {
     if (inferredRarity) {
       this.activeRarity = inferredRarity;
       this.raritySource = source;
-      const stage = this.currentStageValue();
-      this.stageRarities = { ...this.stageRarities, [stage]: inferredRarity };
+      this.stageRarities = { ...this.stageRarities, [targetStage]: inferredRarity };
     }
     this.recomputeAndNotify();
     return this.currentState;
@@ -378,6 +398,10 @@ export class LiveStateManager {
 
   clearAutoDetectedChoices(): LiveState {
     if (this.detectedChoices.length > 0 && this.raritySource === 'screen') {
+      if (this.activeChoiceStage !== null) {
+        this.completedStages.add(this.activeChoiceStage);
+        this.activeChoiceStage = null;
+      }
       this.detectedChoices = [];
       this.detectedAt = null;
       this.ocrError = null;
@@ -390,6 +414,10 @@ export class LiveStateManager {
     const clean = String(augmentId).trim();
     if (clean && !this.pickedAugmentIds.includes(clean)) {
       this.pickedAugmentIds = [...this.pickedAugmentIds, clean];
+    }
+    if (this.activeChoiceStage !== null) {
+      this.completedStages.add(this.activeChoiceStage);
+      this.activeChoiceStage = null;
     }
     this.detectedChoices = [];
     this.detectedAt = null;
