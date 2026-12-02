@@ -2371,3 +2371,18 @@ select {
   flex: 1;
   min-width: 96px;
 }
+
+.diag-log-preview {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #06090f;
+  border: 1px solid var(--border-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 170px;
+  overflow-y: auto;
+}

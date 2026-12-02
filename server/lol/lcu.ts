@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
+import { diagLogger } from '../logger.js';
 import { localHttpsGetJson } from './localHttps.js';
 
 const execFileAsync = promisify(execFile);
@@ -208,6 +209,9 @@ export class LcuWatcher extends EventEmitter {
       // 3) Query both CommandLine AND ExecutablePath via PowerShell 5.1 (8s timeout, windowsHide)
       const procResult = await this.queryWindowsLeagueProcesses();
       if (procResult.credentials) {
+        diagLogger.info('LCU', '通过进程命令行获取客户端凭据', {
+          exePathsCount: procResult.exePaths.length,
+        });
         return procResult.credentials;
       }
 
@@ -220,12 +224,18 @@ export class LcuWatcher extends EventEmitter {
           }
         }
         const fromExe = await this.scanLockfiles(extraLockfiles);
-        if (fromExe) return fromExe;
+        if (fromExe) {
+          diagLogger.info('LCU', '通过进程路径推导出 lockfile 成功连接');
+          return fromExe;
+        }
       }
 
       if (procResult.foundProcess) {
         if (!this.warnedAdminHint) {
           this.warnedAdminHint = true;
+          diagLogger.warn('LCU', '发现联盟客户端进程但权限隔离无法读取命令行与 lockfile（疑因 WeGame 管理员启动）', {
+            exePathsCount: procResult.exePaths.length,
+          });
           console.warn(
             '[LCU] 检测到英雄联盟客户端正在运行，但无法读取命令行参数或 lockfile（通常因 WeGame 以管理员权限启动）。' +
               '请右键“以管理员身份运行” HexWing；进入游戏对局后 Live Client API (2999 端口) 仍可无需管理员权限自动识别英雄。',
@@ -295,8 +305,10 @@ export class LcuWatcher extends EventEmitter {
           }
         }
       }
-    } catch {
-      // Fall through to Get-Process fallback below.
+    } catch (err) {
+      diagLogger.warn('LCU', 'PowerShell Get-CimInstance 查询客户端失败', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     if (!foundProcess || exePaths.length === 0) {
@@ -316,8 +328,10 @@ export class LcuWatcher extends EventEmitter {
             exePaths.push(p);
           }
         }
-      } catch {
-        // Ignore process query errors.
+      } catch (err) {
+        diagLogger.warn('LCU', 'PowerShell Get-Process 查询客户端失败', {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -387,6 +401,7 @@ export class LcuWatcher extends EventEmitter {
     this.ws = ws;
 
     ws.on('open', () => {
+      diagLogger.info('LCU', `已连接客户端 WebSocket (127.0.0.1:${creds.port})`);
       console.log(`[LCU] 已连接到英雄联盟客户端 (127.0.0.1:${creds.port})`);
       ws.send(JSON.stringify([5, 'OnJsonApiEvent_lol-champ-select_v1_session']));
       ws.send(JSON.stringify([5, 'OnJsonApiEvent_lol-gameflow_v1_gameflow-phase']));
@@ -438,6 +453,7 @@ export class LcuWatcher extends EventEmitter {
     });
 
     ws.on('close', () => {
+      diagLogger.info('LCU', '客户端 WebSocket 已断开');
       this.ws = null;
       this.credentials = null;
       this.emitSnapshot({

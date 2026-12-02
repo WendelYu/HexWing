@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { GamePhase, OcrEnvStatus } from '../shared/types.js';
 import type { OcrTextLine } from '../server/augmentMatcher.js';
+import { diagLogger } from '../server/logger.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,6 +18,7 @@ export interface OcrScanResult {
   passUsed: 'title-band' | 'slot-crops' | 'combined' | 'none';
   windowSource: 'game-window' | 'primary-screen' | 'none';
   windowRect?: { x: number; y: number; w: number; h: number };
+  meanLuma?: number;
 }
 
 export function resolveWindowsPowerShell5(): string {
@@ -214,8 +216,8 @@ public static class HexWingScreenHelper {
     return false;
   }
 
-  // Computes Hexsight-style quantized title-band signature + AramHex-style bright-text-on-dark-card evidence.
-  public static void AnalyzeTitleBand(Bitmap bandBmp, out ulong bandHash, out int activeCols) {
+  // Computes Hexsight-style quantized title-band signature + AramHex-style bright-text-on-dark-card evidence + meanLuma.
+  public static void AnalyzeTitleBand(Bitmap bandBmp, out ulong bandHash, out int activeCols, out int meanLuma) {
     int w = bandBmp.Width;
     int h = bandBmp.Height;
     Rectangle rect = new Rectangle(0, 0, w, h);
@@ -228,6 +230,8 @@ public static class HexWingScreenHelper {
     const int sigCols = 64;
     const int sigRows = 16;
     ulong hash = 14695981039346656037UL;
+    long lumaTotal = 0;
+    long lumaSamples = 0;
     for (int gy = 0; gy < sigRows; gy++) {
       int y0 = (h * gy) / sigRows;
       int y1 = Math.Max(y0 + 1, (h * (gy + 1)) / sigRows);
@@ -245,11 +249,14 @@ public static class HexWingScreenHelper {
           }
         }
         int mean = n > 0 ? (sum / n) : 0;
+        lumaTotal += mean;
+        lumaSamples++;
         hash ^= (ulong)(mean >> 3);
         hash *= 1099511628211UL;
       }
     }
     bandHash = hash;
+    meanLuma = lumaSamples > 0 ? (int)(lumaTotal / lumaSamples) : 0;
 
     double[] colStarts = new double[] { 0.11, 0.39, 0.67 };
     double[] colEnds   = new double[] { 0.34, 0.61, 0.89 };
@@ -525,11 +532,14 @@ $bmp = New-Object System.Drawing.Bitmap($geom.bw, $geom.bh, [System.Drawing.Imag
 $gfx = [System.Drawing.Graphics]::FromImage($bmp)
 try {
   $gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $bmp.Size)
+  [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
+  [HexWingScreenHelper]::AnalyzeTitleBand($bmp, [ref]$bh, [ref]$ac, [ref]$ml)
   $ocr = Invoke-HexWingDualPassOcr -Engine $res.engine -MaxDim $res.maxDim -BandBmp $bmp -Geom $geom -ForceSlotPass $true
   $out = [PSCustomObject]@{
     passUsed = $ocr.passUsed
     windowSource = $win.source
     windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
+    meanLuma = $ml
     lines = @($ocr.lines)
   }
   $out | ConvertTo-Json -Depth 5 -Compress
@@ -567,6 +577,8 @@ $idleTicksSinceOcr = 0
 $windowMissingTicks = 0
 $burstUntil = [DateTime]::UtcNow.AddSeconds(25)
 $lastErrEmit = [DateTime]::MinValue
+$lastHeartbeatAt = [DateTime]::MinValue
+$lastWindowFound = $null
 
 function Ensure-BandBitmap {
   param([int]$w, [int]$h)
@@ -624,12 +636,15 @@ try {
           $geom = Get-HexWingTitleBandGeometry -Win $win
           Ensure-BandBitmap -w $geom.bw -h $geom.bh
           $script:gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $script:bmp.Size)
+          [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
+          [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bh, [ref]$ac, [ref]$ml)
           $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $true
           [PSCustomObject]@{
             type = 'manual_ocr'
             passUsed = $ocr.passUsed
             windowSource = $win.source
             windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
+            meanLuma = $ml
             lines = @($ocr.lines)
           } | ConvertTo-Json -Depth 5 -Compress
         } catch {
@@ -642,6 +657,16 @@ try {
     try {
       $win = Get-HexWingTargetWindow -AllowPrimaryFallback $false
       if (-not $win.found) {
+        if (($null -eq $lastWindowFound) -or ($lastWindowFound -eq $true) -or (([DateTime]::UtcNow - $lastHeartbeatAt).TotalSeconds -ge 12)) {
+          $lastWindowFound = $false
+          $lastHeartbeatAt = [DateTime]::UtcNow
+          [PSCustomObject]@{
+            type = 'heartbeat'
+            windowFound = $false
+            inBurst = $inBurst
+            cardsShowing = $cardsShowing
+          } | ConvertTo-Json -Compress
+        }
         if ($cardsShowing) {
           $windowMissingTicks++
           if ($windowMissingTicks -ge 2) {
@@ -660,7 +685,22 @@ try {
 
       [uint64]$bandHash = 0
       [int]$activeCols = 0
-      [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bandHash, [ref]$activeCols)
+      [int]$meanLuma = 0
+      [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bandHash, [ref]$activeCols, [ref]$meanLuma)
+
+      if (($null -eq $lastWindowFound) -or ($lastWindowFound -eq $false) -or (([DateTime]::UtcNow - $lastHeartbeatAt).TotalSeconds -ge 10)) {
+        $lastWindowFound = $true
+        $lastHeartbeatAt = [DateTime]::UtcNow
+        [PSCustomObject]@{
+          type = 'heartbeat'
+          windowFound = $true
+          windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
+          meanLuma = $meanLuma
+          activeCols = $activeCols
+          inBurst = $inBurst
+          cardsShowing = $cardsShowing
+        } | ConvertTo-Json -Depth 3 -Compress
+      }
 
       $hashUnchanged = $hasLastOcrHash -and ($bandHash -eq $lastOcrHash)
       if ($hashUnchanged) {
@@ -691,6 +731,7 @@ try {
         passUsed = $ocr.passUsed
         windowSource = $win.source
         windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
+        meanLuma = $meanLuma
         lines = @($ocr.lines)
       } | ConvertTo-Json -Depth 5 -Compress
     } catch {
@@ -774,7 +815,7 @@ export async function checkOcrEnvironment(): Promise<OcrEnvStatus> {
       error?: string;
     };
     const ready = Boolean(parsed.ready);
-    return {
+    const out: OcrEnvStatus = {
       ready,
       checking: false,
       installing: false,
@@ -789,8 +830,16 @@ export async function checkOcrEnvironment(): Promise<OcrEnvStatus> {
       installCommand: ZH_OCR_INSTALL_COMMAND,
       workerState: 'stopped',
     };
+    diagLogger.info('OCR', '系统中文 OCR 环境检测完成', {
+      ready: out.ready,
+      selectedLanguage: out.selectedLanguage,
+      availableLanguages: out.availableLanguages,
+      error: out.error,
+    });
+    return out;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    diagLogger.error('OCR', '检测中文 OCR 环境异常', { error: msg });
     return {
       ready: false,
       checking: false,
@@ -871,16 +920,28 @@ export async function captureAndOcrAugmentCards(): Promise<OcrScanResult> {
       passUsed?: OcrScanResult['passUsed'];
       windowSource?: OcrScanResult['windowSource'];
       windowRect?: { x: number; y: number; w: number; h: number };
+      meanLuma?: number;
       lines?: unknown;
     };
+    const lines = normalizeOcrLines(parsed.lines);
+    diagLogger.info('OCR', '单次手动识图完成', {
+      passUsed: parsed.passUsed,
+      windowSource: parsed.windowSource,
+      windowRect: parsed.windowRect,
+      meanLuma: parsed.meanLuma,
+      lineCount: lines.length,
+      texts: lines.map((l) => l.text).slice(0, 12),
+    });
     return {
-      lines: normalizeOcrLines(parsed.lines),
+      lines,
       passUsed: parsed.passUsed || 'combined',
       windowSource: parsed.windowSource || 'primary-screen',
       windowRect: parsed.windowRect,
+      meanLuma: parsed.meanLuma,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    diagLogger.error('OCR', '单次手动识图失败', { error: msg });
     if (msg.includes('NO_ZH_OCR_PACK')) {
       throw new Error(formatMissingPackMessage());
     }
@@ -1040,6 +1101,10 @@ export class WindowsOcrService {
     this.missStreak = 0;
     this.stdoutBuffer = '';
     this.stderrTail = '';
+    diagLogger.info('OCR', '正在启动后台自动识图进程', {
+      pid: child.pid,
+      scriptPath,
+    });
     this.updateStatus({ workerState: 'starting', workerError: undefined });
 
     child.stdout.setEncoding('utf8');
@@ -1057,9 +1122,13 @@ export class WindowsOcrService {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-500);
+      if (chunk.trim()) {
+        diagLogger.warn('OCR', '后台进程 stderr', { stderr: chunk.trim().slice(0, 300) });
+      }
     });
 
     child.on('error', (err) => {
+      diagLogger.error('OCR', '后台进程启动失败 (error 事件)', { error: err.message });
       if (this.worker === child) {
         this.worker = null;
         this.workerReady = false;
@@ -1092,6 +1161,11 @@ export class WindowsOcrService {
       }
       if (wasActiveWorker && !this.disposed && this.lastPhase === 'InGame' && this.lastAutoEnabled) {
         const detail = this.stderrTail.trim();
+        diagLogger.error('OCR', '对局中后台识图进程意外退出', {
+          exitCode: code,
+          stderr: detail.slice(0, 300),
+          restartAttempts: this.restartAttempts,
+        });
         this.updateStatus({
           workerState: 'error',
           workerError: detail
@@ -1106,6 +1180,7 @@ export class WindowsOcrService {
           }, 5000);
         }
       } else if (wasActiveWorker) {
+        diagLogger.info('OCR', '后台自动识图进程已停止', { exitCode: code });
         this.updateStatus({ workerState: 'stopped' });
       }
     });
@@ -1115,6 +1190,12 @@ export class WindowsOcrService {
     try {
       const msg = JSON.parse(raw) as {
         type?: string;
+        language?: string;
+        windowFound?: boolean;
+        meanLuma?: number;
+        activeCols?: number;
+        inBurst?: boolean;
+        cardsShowing?: boolean;
         passUsed?: OcrScanResult['passUsed'];
         windowSource?: OcrScanResult['windowSource'];
         windowRect?: { x: number; y: number; w: number; h: number };
@@ -1124,17 +1205,36 @@ export class WindowsOcrService {
       if (msg.type === 'ready') {
         this.workerReady = true;
         this.restartAttempts = 0;
+        diagLogger.info('OCR', '后台自动识图进程已就绪', { language: msg.language });
         this.updateStatus({ workerState: 'running', workerError: undefined });
         if (this.lastPlayerLevel !== null) {
           this.sendWorkerCommand(`LEVEL ${this.lastPlayerLevel}`);
         }
+      } else if (msg.type === 'heartbeat') {
+        diagLogger.info('OCR', '后台抓图心跳', {
+          windowFound: msg.windowFound,
+          windowRect: msg.windowRect,
+          meanLuma: msg.meanLuma,
+          activeCols: msg.activeCols,
+          inBurst: msg.inBurst,
+          cardsShowing: msg.cardsShowing,
+        });
       } else if (msg.type === 'auto_ocr') {
         const result: OcrScanResult = {
           lines: normalizeOcrLines(msg.lines),
           passUsed: msg.passUsed || 'title-band',
           windowSource: msg.windowSource || 'game-window',
           windowRect: msg.windowRect,
+          meanLuma: msg.meanLuma,
         };
+        if (result.lines.length > 0) {
+          diagLogger.info('OCR', '后台读到屏幕文字', {
+            passUsed: result.passUsed,
+            meanLuma: result.meanLuma,
+            lineCount: result.lines.length,
+            texts: result.lines.map((l) => l.text).slice(0, 12),
+          });
+        }
         void Promise.resolve(this.callbacks.onAutoOcrResult(result)).then((matchedCards) => {
           if (matchedCards) {
             this.missStreak = 0;
@@ -1153,26 +1253,39 @@ export class WindowsOcrService {
           }
         });
       } else if (msg.type === 'closed') {
+        diagLogger.info('OCR', '游戏窗口不可见，自动收起推荐卡片');
         this.cardsActive = false;
         this.missStreak = 0;
         this.callbacks.onAutoOcrClosed();
       } else if (msg.type === 'probe_error') {
         if (msg.error) {
+          diagLogger.warn('OCR', '后台探测循环异常', { error: msg.error });
           this.updateStatus({ workerError: `探测异常: ${msg.error}` });
         }
       } else if (msg.type === 'manual_ocr') {
+        const lines = normalizeOcrLines(msg.lines);
+        diagLogger.info('OCR', '常驻进程手动识图返回', {
+          passUsed: msg.passUsed,
+          windowSource: msg.windowSource,
+          windowRect: msg.windowRect,
+          meanLuma: msg.meanLuma,
+          lineCount: lines.length,
+          texts: lines.map((l) => l.text).slice(0, 12),
+        });
         if (this.pendingManual) {
           const p = this.pendingManual;
           this.pendingManual = null;
           clearTimeout(p.timer);
           p.resolve({
-            lines: normalizeOcrLines(msg.lines),
+            lines,
             passUsed: msg.passUsed || 'combined',
             windowSource: msg.windowSource || 'game-window',
             windowRect: msg.windowRect,
+            meanLuma: msg.meanLuma,
           });
         }
       } else if (msg.type === 'manual_error') {
+        diagLogger.error('OCR', '常驻进程手动识图失败', { error: msg.error });
         if (this.pendingManual) {
           const p = this.pendingManual;
           this.pendingManual = null;
@@ -1180,6 +1293,7 @@ export class WindowsOcrService {
           p.reject(new Error(msg.error || 'OCR 识别失败'));
         }
       } else if (msg.type === 'error' && msg.error === 'NO_ZH_OCR_PACK') {
+        diagLogger.warn('OCR', '后台进程报告缺少中文 OCR 组件');
         this.updateStatus({
           ready: false,
           workerState: 'error',

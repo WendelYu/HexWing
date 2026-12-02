@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { ChampionRegistry } from '../champions.js';
+import { diagLogger } from '../logger.js';
 import { localHttpsGetJson } from './localHttps.js';
 
 export interface LiveClientSnapshot {
@@ -41,6 +42,7 @@ export class LiveClientWatcher extends EventEmitter {
   private hasActiveChampion = false;
   private consecutiveFailures = 0;
   private lastResolvedChampId: number | null = null;
+  private lastPollErrLogAt = 0;
 
   constructor(private readonly registry: ChampionRegistry) {
     super();
@@ -90,7 +92,22 @@ export class LiveClientWatcher extends EventEmitter {
       const snapshot = this.parseAllGameData(data);
       this.consecutiveFailures = 0;
       if (!this.wasConnected && snapshot.connected) {
+        diagLogger.info('LiveClient', '已连接 Live Client API (127.0.0.1:2999)', {
+          currentChampionId: snapshot.currentChampionId,
+          playerLevel: snapshot.playerLevel,
+          allyCount: snapshot.allyChampionIds.length,
+          enemyCount: snapshot.enemyChampionIds.length,
+        });
         console.log('[LiveClient] 检测到对局进行中 (127.0.0.1:2999)');
+      } else if (
+        this.wasConnected &&
+        snapshot.currentChampionId !== null &&
+        snapshot.currentChampionId !== this.lastResolvedChampId
+      ) {
+        diagLogger.info('LiveClient', '更新对局当前英雄', {
+          currentChampionId: snapshot.currentChampionId,
+          playerLevel: snapshot.playerLevel,
+        });
       }
       this.wasConnected = true;
       if (snapshot.currentChampionId !== null) {
@@ -100,11 +117,24 @@ export class LiveClientWatcher extends EventEmitter {
       }
       this.hasActiveChampion = snapshot.currentChampionId !== null;
       this.emit('update', snapshot);
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const now = Date.now();
+      if (now - this.lastPollErrLogAt >= 30000) {
+        this.lastPollErrLogAt = now;
+        if (this.wasConnected || !msg.includes('ECONNREFUSED')) {
+          diagLogger.warn('LiveClient', '轮询 127.0.0.1:2999 失败', {
+            wasConnected: this.wasConnected,
+            consecutiveFailures: this.consecutiveFailures + 1,
+            error: msg,
+          });
+        }
+      }
       if (this.wasConnected) {
         this.consecutiveFailures += 1;
         // Require consecutive failures before dropping InGame so 1 slow response never ends a match.
         if (this.consecutiveFailures >= DISCONNECT_THRESHOLD) {
+          diagLogger.info('LiveClient', '对局接口连续失败达阈值，判定对局结束或断开');
           this.wasConnected = false;
           this.hasActiveChampion = false;
           this.lastResolvedChampId = null;
@@ -150,6 +180,12 @@ export class LiveClientWatcher extends EventEmitter {
 
     const me = players.find(matchActive) ?? players[0];
     const myChamp = me ? this.registry.resolveLivePlayer(me.rawChampionName, me.championName) : undefined;
+    if (me && !myChamp) {
+      diagLogger.warn('LiveClient', '未能在英雄库匹配当前玩家英雄', {
+        rawChampionName: me.rawChampionName,
+        championName: me.championName,
+      });
+    }
     const myTeam = me?.team;
 
     const allyChampionIds: number[] = [];

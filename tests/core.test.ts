@@ -32,6 +32,7 @@ import { ChampionRegistry } from '../server/champions.js';
 import { computeAugmentTier } from '../server/hexData.js';
 import { HotkeyStore, validateHotkeyAccelerator } from '../server/hotkeys.js';
 import { LayoutStore } from '../server/layouts.js';
+import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
@@ -645,6 +646,8 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(single.includes('Invoke-HexWingDualPassOcr'));
   assert.ok(worker.includes('BelowNormal'));
   assert.ok(worker.includes('AnalyzeTitleBand'));
+  assert.ok(worker.includes('meanLuma'));
+  assert.ok(worker.includes('heartbeat'));
   assert.ok(worker.includes('auto_ocr'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
@@ -748,4 +751,33 @@ test('writeTempPowerShellScript writes UTF-8 BOM file avoiding 32KB EncodedComma
 test('similarityScore handles 1-char OCR typos on 3-char Chinese augment names', () => {
   assert.ok(similarityScore('别贬眼', '别眨眼') >= 0.58);
   assert.ok(similarityScore('回归基本切', '回归基本功') >= 0.72);
+});
+
+test('DiagnosticLogger redacts credentials, persists logs, exports snapshot, and clears cleanly', async () => {
+  const masked = redactSecrets(
+    'cmd --remoting-auth-token=MySuperSecret123 Basic abcdef123456== https://riot:SecretPass99@127.0.0.1:54321',
+  );
+  assert.ok(!masked.includes('MySuperSecret123'));
+  assert.ok(!masked.includes('abcdef123456=='));
+  assert.ok(!masked.includes('SecretPass99'));
+  assert.ok(masked.includes('[REDACTED]'));
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-log-test-'));
+  try {
+    const logger = new DiagnosticLogger();
+    logger.init(dir, { appVersion: '1.6.3' });
+    logger.info('OCR', '测试抓图心跳', { meanLuma: 42, tokenLeak: 'riot:Hidden99@127.0.0.1:1234' });
+    assert.ok(logger.getRecent(10).some((l) => l.includes('测试抓图心跳') && !l.includes('Hidden99')));
+
+    const exported = await logger.buildExportText({ phase: 'InGame', currentChampionId: 901 });
+    assert.ok(exported.includes('HexWing 诊断日志导出'));
+    assert.ok(exported.includes('"currentChampionId": 901'));
+    assert.ok(exported.includes('测试抓图心跳'));
+    assert.ok(!exported.includes('Hidden99'));
+
+    await logger.clear();
+    assert.equal(logger.getRecent(10).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

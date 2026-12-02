@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   app,
@@ -5,11 +6,14 @@ import {
   Menu,
   Tray,
   clipboard,
+  dialog,
   globalShortcut,
   nativeImage,
+  screen,
   shell,
 } from 'electron';
 import { type HexWingServerHandle, startHexWingServer } from '../server/index.js';
+import { diagLogger } from '../server/logger.js';
 import type { HotkeyConfig } from '../shared/types.js';
 import { WindowsOcrService } from './augmentOcr.js';
 import { GameOverlayManager } from './overlay.js';
@@ -135,6 +139,12 @@ function refreshTrayMenu(primaryLanUrl: string): void {
         void updater?.checkForUpdates();
       },
     },
+    {
+      label: '导出运行日志（排查问题）',
+      click: () => {
+        void exportDiagnosticLogWithDialog();
+      },
+    },
     { type: 'separator' },
     {
       label: '退出 HexWing',
@@ -193,7 +203,52 @@ function registerHotkeys(hotkeys: HotkeyConfig): string[] {
   tryReg('Alt+3', '银色栏', () => serverHandle?.setRarity('silver', 'hotkey'));
   tryReg('Alt+0', '清除栏', () => serverHandle?.setRarity(null, 'hotkey'));
 
+  if (warnings.length > 0) {
+    diagLogger.warn('Hotkey', '部分全局快捷键注册受阻', { warnings });
+  } else {
+    diagLogger.info('Hotkey', '全局快捷键注册完成', hotkeys);
+  }
+
   return warnings;
+}
+
+async function saveDiagnosticLogDialog(
+  content: string,
+  defaultFilename: string,
+): Promise<{ saved: boolean; filePath?: string; canceled?: boolean; error?: string }> {
+  try {
+    const defaultPath = path.join(app.getPath('desktop'), defaultFilename);
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const options = {
+      title: '导出 HexWing 诊断运行日志',
+      defaultPath,
+      filters: [
+        { name: '日志文件 (*.log)', extensions: ['log', 'txt'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    };
+    const res = parent
+      ? await dialog.showSaveDialog(parent, options)
+      : await dialog.showSaveDialog(options);
+
+    if (res.canceled || !res.filePath) {
+      return { saved: false, canceled: true };
+    }
+    await writeFile(res.filePath, content, 'utf8');
+    shell.showItemInFolder(res.filePath);
+    diagLogger.info('Logs', '用户已导出诊断日志到桌面/本地文件', { filePath: res.filePath });
+    return { saved: true, filePath: res.filePath };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    diagLogger.error('Logs', '导出诊断日志失败', { error: message });
+    return { saved: false, error: message };
+  }
+}
+
+async function exportDiagnosticLogWithDialog(): Promise<void> {
+  if (!serverHandle) return;
+  const { filename, content } = await serverHandle.buildDiagnosticLogExport();
+  await saveDiagnosticLogDialog(content, filename);
 }
 
 async function bootApp(): Promise<void> {
@@ -224,6 +279,7 @@ async function bootApp(): Promise<void> {
     }
   });
 
+  const primaryDisplay = screen.getPrimaryDisplay();
   const initialAutoOcr = process.platform === 'win32';
   serverHandle = await startHexWingServer({
     port: 3000,
@@ -236,6 +292,16 @@ async function bootApp(): Promise<void> {
     autoOcrEnabled: initialAutoOcr,
     initialOcrStatus: ocrService.getStatus(),
     overlayVisible: true,
+    runtimeMeta: {
+      isPackaged: app.isPackaged,
+      electronVersion: process.versions.electron,
+      display: {
+        bounds: primaryDisplay.bounds,
+        size: primaryDisplay.size,
+        scaleFactor: primaryDisplay.scaleFactor,
+      },
+    },
+    onSaveLogDialog: saveDiagnosticLogDialog,
     onTriggerOcrScan: () => ocrService!.scanOnce(),
     onToggleAutoOcr: (enabled) => {
       if (serverHandle && ocrService) {

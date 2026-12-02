@@ -2,6 +2,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
+  FileText,
   Keyboard,
   RefreshCw,
   RotateCcw,
@@ -9,10 +11,11 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { HotkeyConfig, LiveState } from '../../../shared/types';
 
 interface OcrSetupModalProps {
@@ -48,10 +51,98 @@ export function OcrSetupModal({
   const [hkMessage, setHkMessage] = useState<string | null>(null);
   const [hkError, setHkError] = useState<string | null>(null);
   const [savingHk, setSavingHk] = useState(false);
+  const [logEntries, setLogEntries] = useState<string[]>([]);
+  const [logFilePath, setLogFilePath] = useState<string>('');
+  const [logNotice, setLogNotice] = useState<string | null>(null);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsCopied, setLogsCopied] = useState(false);
+
+  const loadLogs = useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const res = await fetch('/api/logs?limit=80');
+      if (res.ok) {
+        const data = (await res.json()) as { entries?: string[]; logFilePath?: string };
+        setLogEntries(Array.isArray(data.entries) ? data.entries : []);
+        setLogFilePath(data.logFilePath || '');
+      }
+    } catch {
+      // Ignore transient fetch errors.
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     setHkDraft(state.hotkeys);
   }, [state.hotkeys]);
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  const exportLogFile = async () => {
+    setLogNotice(null);
+    try {
+      const res = await fetch('/api/logs/export-desktop', { method: 'POST' });
+      const data = (await res.json()) as {
+        saved?: boolean;
+        filePath?: string;
+        canceled?: boolean;
+        error?: string;
+        fallbackDownloadUrl?: string;
+        filename?: string;
+      };
+      if (data.saved) {
+        setLogNotice(`已导出完整运行日志到：${data.filePath}`);
+        return;
+      }
+      if (data.canceled) return;
+      if (data.error) {
+        setLogNotice(`桌面保存失败，已改为浏览器下载 (${data.error})`);
+      }
+      const a = document.createElement('a');
+      a.href = data.fallbackDownloadUrl || '/api/logs/export';
+      a.download = data.filename || 'hexwing-diagnostic.log';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setLogNotice('已触发浏览器下载诊断日志文件 (.log)');
+    } catch (err) {
+      setLogNotice(`导出失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const copyFullLogs = async () => {
+    setLogNotice(null);
+    try {
+      const res = await fetch('/api/logs/export');
+      const text = await res.text();
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setLogsCopied(true);
+      setLogNotice('完整日志已复制到剪贴板，可直接粘贴发送排查。');
+      window.setTimeout(() => setLogsCopied(false), 1800);
+    } catch (err) {
+      setLogNotice(`复制日志失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const clearLogs = async () => {
+    await fetch('/api/logs/clear', { method: 'POST' }).catch(() => undefined);
+    await loadLogs();
+    setLogNotice('已清空历史日志记录');
+  };
 
   const { ocrStatus, lastOcrDebug } = state;
 
@@ -417,6 +508,75 @@ export function OcrSetupModal({
               </ol>
             </div>
           )}
+
+          <div className="site-card">
+            <div className="ocr-status-top">
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <FileText size={14} color="#0ac8b9" />
+                运行日志记录与一键导出（自动脱敏账号凭证）
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={logsLoading}
+                  onClick={() => void loadLogs()}
+                  title="刷新最近日志"
+                >
+                  <RefreshCw size={11} />
+                  刷新
+                </button>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => void clearLogs()}
+                  title="清空日志"
+                >
+                  <Trash2 size={11} />
+                  清空
+                </button>
+              </div>
+            </div>
+
+            {logFilePath && (
+              <div style={{ fontSize: 11, color: '#94a3b8', wordBreak: 'break-all' }}>
+                本地持久化路径：{logFilePath}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className="primary-btn"
+                style={{ flex: 1, padding: '7px 12px', fontSize: 12 }}
+                onClick={() => void exportLogFile()}
+              >
+                <Download size={14} />
+                导出运行日志 (.log)
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ padding: '7px 12px', fontSize: 12 }}
+                onClick={() => void copyFullLogs()}
+              >
+                {logsCopied ? <Check size={13} /> : <Copy size={13} />}
+                {logsCopied ? '已复制完整日志' : '复制完整日志'}
+              </button>
+            </div>
+
+            {logNotice && (
+              <div style={{ fontSize: 11, color: '#5eead4', lineHeight: 1.45, wordBreak: 'break-all' }}>
+                {logNotice}
+              </div>
+            )}
+
+            <div className="diag-log-preview">
+              {logEntries.length > 0
+                ? logEntries.slice(-60).join('\n')
+                : '暂无日志（进入对局或触发识图后点击「刷新」查看）'}
+            </div>
+          </div>
         </div>
       </div>
     </div>

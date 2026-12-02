@@ -25,6 +25,7 @@ export function createDefaultOcrStatus(patch?: Partial<OcrEnvStatus>): OcrEnvSta
 }
 import type { LiveClientSnapshot } from './lol/liveClient.js';
 import type { LcuSnapshot } from './lol/lcu.js';
+import { diagLogger } from './logger.js';
 
 export interface SimulationConfig {
   enabled: boolean;
@@ -227,8 +228,36 @@ export class LiveStateManager {
 
     const sig = this.signatureOf(next);
     if (sig === this.lastSignature) return;
+    const prev = this.currentState;
     this.lastSignature = sig;
     this.currentState = next;
+
+    if (
+      !prev ||
+      prev.phase !== next.phase ||
+      prev.source !== next.source ||
+      prev.currentChampionId !== next.currentChampionId ||
+      prev.playerLevel !== next.playerLevel ||
+      prev.ocrStatus.ready !== next.ocrStatus.ready ||
+      prev.ocrStatus.workerState !== next.ocrStatus.workerState ||
+      prev.detectedChoices.length !== next.detectedChoices.length ||
+      prev.ocrError !== next.ocrError
+    ) {
+      diagLogger.info('State', '状态变更', {
+        phase: next.phase,
+        source: next.source,
+        championId: next.currentChampionId,
+        playerLevel: next.playerLevel,
+        lcu: next.lcuConnected,
+        liveApi: next.liveClientConnected,
+        autoOcr: next.autoOcrEnabled,
+        ocrReady: next.ocrStatus.ready,
+        workerState: next.ocrStatus.workerState,
+        choices: next.detectedChoices.length,
+        ocrError: next.ocrError || undefined,
+      });
+    }
+
     for (const listener of this.listeners) {
       listener(next);
     }

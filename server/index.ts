@@ -25,6 +25,7 @@ import { CCHappyStore } from './cchappy.js';
 import { HexDataStore } from './hexData.js';
 import { HotkeyStore } from './hotkeys.js';
 import { LayoutStore } from './layouts.js';
+import { diagLogger } from './logger.js';
 import { LiveClientWatcher } from './lol/liveClient.js';
 import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
@@ -37,6 +38,14 @@ export interface OcrScanInput {
   passUsed?: 'title-band' | 'slot-crops' | 'combined' | 'none';
   windowSource?: 'game-window' | 'primary-screen' | 'none';
   windowRect?: { x: number; y: number; w: number; h: number };
+  meanLuma?: number;
+}
+
+export interface SaveLogDialogResult {
+  saved: boolean;
+  filePath?: string;
+  canceled?: boolean;
+  error?: string;
 }
 
 export interface StartHexWingOptions {
@@ -51,6 +60,8 @@ export interface StartHexWingOptions {
   autoOcrEnabled?: boolean;
   initialOcrStatus?: Partial<OcrEnvStatus>;
   overlayVisible?: boolean;
+  runtimeMeta?: Record<string, unknown>;
+  onSaveLogDialog?: (content: string, defaultFilename: string) => Promise<SaveLogDialogResult>;
   onToggleAutoDetect?: (enabled: boolean) => void;
   onToggleAutoOcr?: (enabled: boolean) => void;
   onCheckOcrEnv?: () => Promise<OcrEnvStatus>;
@@ -77,6 +88,7 @@ export interface HexWingServerHandle {
   handleAutoOcrClosed: () => void;
   cycleBuildGuide: (step?: 1 | -1) => Promise<LiveState>;
   triggerOcrScan: () => Promise<LiveState>;
+  buildDiagnosticLogExport: () => Promise<{ filename: string; content: string }>;
   subscribeState: (listener: (state: LiveState) => void) => () => void;
   close: () => Promise<void>;
 }
@@ -138,6 +150,14 @@ export async function startHexWingServer(
   const disableWatchers = options.disableWatchers ?? process.env.DISABLE_LOL_WATCHERS === '1';
   const printQr = options.printQr ?? true;
 
+  const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
+
+  diagLogger.init(options.dataDir, {
+    appVersion: updater.getState().currentVersion,
+    disableWatchers,
+    ...options.runtimeMeta,
+  });
+
   const registry = new ChampionRegistry({ dataDir: options.dataDir });
   const hexDataStore = new HexDataStore(options.dataDir);
   const cchappyStore = new CCHappyStore(options.dataDir);
@@ -159,7 +179,6 @@ export async function startHexWingServer(
     options.initialOcrStatus,
     hotkeyStore.getAll(),
   );
-  const updater = options.updater ?? new FallbackGithubUpdater(readPackageVersion(), false);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -337,6 +356,14 @@ export async function startHexWingServer(
         matchedCount: choices.length,
       });
 
+      diagLogger.info('OCRMatch', '手动识图匹配结果', {
+        champId,
+        allAugmentsCount: allAugments.length,
+        meanLuma: scan.meanLuma,
+        rawCount: scan.lines.length,
+        matched: choices.map((c) => ({ slot: c.slot, name: c.name, conf: c.confidence })),
+      });
+
       if (choices.length === 0) {
         const previewTexts = scan.lines
           .map((l) => l.text)
@@ -382,6 +409,13 @@ export async function startHexWingServer(
       const now = Date.now();
       if (now - lastUnmatchedDebugAt >= 5000) {
         lastUnmatchedDebugAt = now;
+        diagLogger.info('OCRMatch', '自动识图未过匹配门控', {
+          champId: champ.id,
+          allAugmentsCount: allAugments.length,
+          meanLuma: scan.meanLuma,
+          rawTexts: scan.lines.map((l) => l.text).slice(0, 10),
+          partialMatched: choices.map((c) => ({ slot: c.slot, name: c.name, conf: c.confidence })),
+        });
         stateManager.setLastOcrDebug({
           timestamp: now,
           mode: 'auto',
@@ -394,6 +428,18 @@ export async function startHexWingServer(
       }
       return false;
     }
+
+    diagLogger.info('OCRMatch', '自动识图命中海克斯三选一', {
+      champId: champ.id,
+      inferredRarity,
+      choices: choices.map((c) => ({
+        slot: c.slot,
+        name: c.name,
+        conf: c.confidence,
+        wr: c.winRate,
+        rec: c.recommended,
+      })),
+    });
 
     stateManager.setLastOcrDebug({
       timestamp: Date.now(),
@@ -636,7 +682,64 @@ export async function startHexWingServer(
     res.json({ sites });
   });
 
+  const buildDiagnosticLogExport = async (): Promise<{ filename: string; content: string }> => {
+    const content = await diagLogger.buildExportText({
+      liveState: stateManager.getState(),
+      server: {
+        port: boundPort,
+        ddragonVersion: registry.getVersion(),
+        championCount: registry.getAll().length,
+        hasWinRates: registry.hasWinRates(),
+        winRatePatch: registry.getWinRatePatch(),
+        allAugmentsCount: hexDataStore.getAllAugmentMeta().length,
+        hexDataPatch: hexDataStore.getPatch(),
+      },
+      update: updater.getState(),
+    });
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    return { filename: `hexwing-diagnostic-${stamp}.log`, content };
+  };
+
+  app.get('/api/logs', (req, res) => {
+    const limit = Number(req.query.limit) || 120;
+    res.json({
+      entries: diagLogger.getRecent(limit),
+      logFilePath: diagLogger.getLogFilePath(),
+      isDesktopExportSupported: Boolean(options.onSaveLogDialog),
+    });
+  });
+
+  app.get('/api/logs/export', async (_req, res) => {
+    const { filename, content } = await buildDiagnosticLogExport();
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(content);
+  });
+
+  app.post('/api/logs/export-desktop', async (_req, res) => {
+    const { filename, content } = await buildDiagnosticLogExport();
+    if (!options.onSaveLogDialog) {
+      res.json({
+        saved: false,
+        fallbackDownloadUrl: '/api/logs/export',
+        filename,
+      });
+      return;
+    }
+    const result = await options.onSaveLogDialog(content, filename);
+    res.json({ ...result, filename });
+  });
+
+  app.post('/api/logs/clear', async (_req, res) => {
+    await diagLogger.clear();
+    diagLogger.info('Logs', '用户手动清空了诊断日志');
+    res.json({ ok: true });
+  });
+
   app.post('/api/connection/refresh', (_req, res) => {
+    diagLogger.info('Connection', '用户触发手动重连对局监听');
     lcuWatcher?.forceRefresh();
     liveClientWatcher?.forceRefresh();
     res.json({ ok: true, state: stateManager.getState() });
@@ -819,6 +922,7 @@ export async function startHexWingServer(
     },
     cycleBuildGuide: (step = 1) => cycleBuildGuide(step),
     triggerOcrScan: () => runOcrScan(),
+    buildDiagnosticLogExport,
     subscribeState: (listener) => stateManager.subscribe(listener),
     close,
   };
