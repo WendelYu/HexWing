@@ -72,6 +72,7 @@ export function App() {
     installOcrPack,
     saveHotkeys,
     resetHotkeys,
+    refreshConnection,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
@@ -411,6 +412,7 @@ export function App() {
           onTriggerOcr={triggerOcrScan}
           onSaveHotkeys={saveHotkeys}
           onResetHotkeys={resetHotkeys}
+          onRefreshConnection={refreshConnection}
         />
       )}
 

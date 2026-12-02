@@ -102,6 +102,7 @@ export interface LiveState {
   autoOcrEnabled: boolean;
   ocrStatus: OcrEnvStatus;
   hotkeys: HotkeyConfig;
+  connectionHint?: string;
   overlayVisible: boolean;
   updatedAt: number;
 }

@@ -1,11 +1,12 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import { localHttpsGetJson } from './localHttps.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface LcuCredentials {
   port: number;
@@ -19,6 +20,7 @@ export interface LcuSnapshot {
   currentChampionId: number | null;
   benchChampionIds: number[];
   allyChampionIds: number[];
+  hint?: string;
 }
 
 export function parseLcuCommandLine(stdout: string): LcuCredentials | null {
@@ -57,7 +59,20 @@ interface GameflowSession {
     queue?: {
       id?: number;
     };
+    playerChampionSelections?: Array<{
+      puuid?: string;
+      summonerId?: number;
+      summonerInternalName?: string;
+      championId?: number;
+    }>;
   };
+}
+
+interface CurrentSummoner {
+  puuid?: string;
+  summonerId?: number;
+  displayName?: string;
+  internalName?: string;
 }
 
 const WINDOWS_LOCKFILE_CANDIDATES = [
@@ -65,8 +80,10 @@ const WINDOWS_LOCKFILE_CANDIDATES = [
   'D:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
   'E:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
   'F:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'G:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
   'C:\\Program Files\\腾讯游戏\\英雄联盟\\LeagueClient\\lockfile',
   'D:\\Program Files\\腾讯游戏\\英雄联盟\\LeagueClient\\lockfile',
+  'E:\\Program Files\\腾讯游戏\\英雄联盟\\LeagueClient\\lockfile',
   'C:\\Riot Games\\League of Legends\\lockfile',
   'D:\\Riot Games\\League of Legends\\lockfile',
 ];
@@ -75,14 +92,29 @@ const MAC_LOCKFILE_CANDIDATES = [
   '/Applications/League of Legends.app/Contents/LoL/lockfile',
 ];
 
+function resolveWindowsPowerShell5(): string {
+  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  return path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+function lockfileCandidatesFromExe(exePath: string): string[] {
+  const clean = exePath.trim();
+  if (!clean) return [];
+  const dir = path.win32.dirname(clean);
+  const parent = path.win32.dirname(dir);
+  return [path.win32.join(dir, 'lockfile'), path.win32.join(parent, 'lockfile')];
+}
+
 export class LcuWatcher extends EventEmitter {
   private ws: WebSocket | null = null;
   private credentials: LcuCredentials | null = null;
   private discoverTimer: NodeJS.Timeout | null = null;
-  private safetyPollTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private paused = false;
+  private ticking = false;
   private warnedAdminHint = false;
+  private lastProcessQueryAt = 0;
+  private discoveredLockfiles = new Set<string>();
   private lastSnapshot: LcuSnapshot = {
     connected: false,
     gameflowPhase: null,
@@ -94,26 +126,30 @@ export class LcuWatcher extends EventEmitter {
 
   start(): void {
     this.stopped = false;
-    void this.tick();
+    void this.tick(true);
     this.discoverTimer = setInterval(() => {
-      void this.tick();
-    }, 8000);
+      void this.tick(false);
+    }, 6000);
+  }
+
+  forceRefresh(): void {
+    if (this.stopped) return;
+    this.lastProcessQueryAt = 0;
+    void this.tick(true);
   }
 
   setPaused(paused: boolean): void {
     const wasPaused = this.paused;
     this.paused = paused;
     if (wasPaused && !paused && !this.stopped) {
-      void this.tick();
+      void this.tick(true);
     }
   }
 
   stop(): void {
     this.stopped = true;
     if (this.discoverTimer) clearInterval(this.discoverTimer);
-    if (this.safetyPollTimer) clearInterval(this.safetyPollTimer);
     this.discoverTimer = null;
-    this.safetyPollTimer = null;
     if (this.ws) {
       this.ws.removeAllListeners();
       this.ws.close();
@@ -126,68 +162,87 @@ export class LcuWatcher extends EventEmitter {
     this.emit('update', next);
   }
 
-  private async tick(): Promise<void> {
-    if (this.stopped || this.paused) return;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.credentials) {
-      await this.syncFromRest(this.credentials);
-      return;
-    }
-
-    const creds = await this.discoverCredentials();
-    if (!creds) {
-      if (this.lastSnapshot.connected) {
-        this.emitSnapshot({
-          connected: false,
-          gameflowPhase: null,
-          queueId: null,
-          currentChampionId: null,
-          benchChampionIds: [],
-          allyChampionIds: [],
-        });
+  private async tick(forceProcessQuery: boolean): Promise<void> {
+    if (this.stopped || this.paused || this.ticking) return;
+    this.ticking = true;
+    try {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.credentials) {
+        await this.syncFromRest(this.credentials);
+        return;
       }
-      return;
-    }
 
-    this.connectWs(creds);
+      const creds = await this.discoverCredentials(forceProcessQuery);
+      if (!creds) {
+        if (this.lastSnapshot.connected) {
+          this.emitSnapshot({
+            connected: false,
+            gameflowPhase: null,
+            queueId: null,
+            currentChampionId: null,
+            benchChampionIds: [],
+            allyChampionIds: [],
+          });
+        }
+        return;
+      }
+
+      this.connectWs(creds);
+    } finally {
+      this.ticking = false;
+    }
   }
 
-  private async discoverCredentials(): Promise<LcuCredentials | null> {
+  private async discoverCredentials(forceProcessQuery: boolean): Promise<LcuCredentials | null> {
     if (process.platform === 'win32') {
-      if (this.warnedAdminHint) {
-        return this.scanLockfiles(WINDOWS_LOCKFILE_CANDIDATES);
+      // 1) Fast zero-spawn check: previously discovered lockfile + common paths + Riot metadata yaml
+      const quickCreds = await this.scanWindowsLockfiles();
+      if (quickCreds) return quickCreds;
+
+      // 2) Rate-limit PowerShell process queries (every 12s, or immediately on forceRefresh)
+      const now = Date.now();
+      if (!forceProcessQuery && now - this.lastProcessQueryAt < 12000) {
+        return null;
+      }
+      this.lastProcessQueryAt = now;
+
+      // 3) Query both CommandLine AND ExecutablePath via PowerShell 5.1 (8s timeout, windowsHide)
+      const procResult = await this.queryWindowsLeagueProcesses();
+      if (procResult.credentials) {
+        return procResult.credentials;
       }
 
-      try {
-        const { stdout } = await execAsync(
-          'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'LeagueClientUx.exe\'\\" | Select-Object -ExpandProperty CommandLine"',
-          { timeout: 3000 },
-        );
-        const parsed = parseLcuCommandLine(stdout);
-        if (parsed) return parsed;
-      } catch {
-        // Fallback to wmic below.
+      if (procResult.exePaths.length > 0) {
+        const extraLockfiles: string[] = [];
+        for (const exe of procResult.exePaths) {
+          for (const lf of lockfileCandidatesFromExe(exe)) {
+            this.discoveredLockfiles.add(lf);
+            extraLockfiles.push(lf);
+          }
+        }
+        const fromExe = await this.scanLockfiles(extraLockfiles);
+        if (fromExe) return fromExe;
       }
 
-      try {
-        const { stdout } = await execAsync(
-          'wmic PROCESS WHERE name=\'LeagueClientUx.exe\' GET commandline',
-          { timeout: 3000 },
-        );
-        const parsed = parseLcuCommandLine(stdout);
-        if (parsed) return parsed;
-      } catch {
-        // Fallback to lockfile scan below.
+      if (procResult.foundProcess) {
+        if (!this.warnedAdminHint) {
+          this.warnedAdminHint = true;
+          console.warn(
+            '[LCU] 检测到英雄联盟客户端正在运行，但无法读取命令行参数或 lockfile（通常因 WeGame 以管理员权限启动）。' +
+              '请右键“以管理员身份运行” HexWing；进入游戏对局后 Live Client API (2999 端口) 仍可无需管理员权限自动识别英雄。',
+          );
+        }
+        if (!this.lastSnapshot.connected && this.lastSnapshot.hint !== 'admin-needed') {
+          this.emitSnapshot({
+            ...this.lastSnapshot,
+            hint: '检测到国服客户端但被权限隔离（选人阶段需管理员运行 HexWing；进入对局后自动切 Live API）',
+          });
+        }
       }
-
-      const lockfileCreds = await this.scanLockfiles(WINDOWS_LOCKFILE_CANDIDATES);
-      if (lockfileCreds) return lockfileCreds;
-
-      await this.checkWindowsElevationHint();
       return null;
     }
 
     try {
-      const { stdout } = await execAsync('ps -A -o args', { timeout: 2500 });
+      const { stdout } = await execFileAsync('ps', ['-A', '-o', 'args'], { timeout: 3000 });
       const line = stdout
         .split('\n')
         .find((l) => l.includes('LeagueClientUx') && l.includes('--app-port='));
@@ -202,39 +257,113 @@ export class LcuWatcher extends EventEmitter {
     return this.scanLockfiles(MAC_LOCKFILE_CANDIDATES);
   }
 
+  private async queryWindowsLeagueProcesses(): Promise<{
+    credentials: LcuCredentials | null;
+    exePaths: string[];
+    foundProcess: boolean;
+  }> {
+    const ps = resolveWindowsPowerShell5();
+    const exePaths: string[] = [];
+    let foundProcess = false;
+
+    const cimScript =
+      "$ErrorActionPreference='SilentlyContinue'; " +
+      "Get-CimInstance Win32_Process -Filter \"Name='LeagueClientUx.exe' OR Name='LeagueClient.exe'\" | " +
+      'Select-Object CommandLine,ExecutablePath | ConvertTo-Json -Compress';
+
+    try {
+      const { stdout } = await execFileAsync(
+        ps,
+        ['-NoProfile', '-NonInteractive', '-Command', cimScript],
+        { timeout: 8000, maxBuffer: 256 * 1024, windowsHide: true },
+      );
+      const trimmed = stdout.trim();
+      if (trimmed) {
+        const parsed = JSON.parse(trimmed) as
+          | { CommandLine?: string | null; ExecutablePath?: string | null }
+          | Array<{ CommandLine?: string | null; ExecutablePath?: string | null }>;
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of items) {
+          if (!item) continue;
+          foundProcess = true;
+          if (typeof item.CommandLine === 'string') {
+            const creds = parseLcuCommandLine(item.CommandLine);
+            if (creds) return { credentials: creds, exePaths, foundProcess: true };
+          }
+          if (typeof item.ExecutablePath === 'string' && item.ExecutablePath.trim()) {
+            exePaths.push(item.ExecutablePath.trim());
+          }
+        }
+      }
+    } catch {
+      // Fall through to Get-Process fallback below.
+    }
+
+    if (!foundProcess || exePaths.length === 0) {
+      const gpScript =
+        "$ErrorActionPreference='SilentlyContinue'; " +
+        '@(Get-Process -Name LeagueClientUx,LeagueClient) | Select-Object -ExpandProperty Path';
+      try {
+        const { stdout } = await execFileAsync(
+          ps,
+          ['-NoProfile', '-NonInteractive', '-Command', gpScript],
+          { timeout: 5000, maxBuffer: 128 * 1024, windowsHide: true },
+        );
+        for (const line of stdout.split(/\r?\n/)) {
+          const p = line.trim();
+          if (p) {
+            foundProcess = true;
+            exePaths.push(p);
+          }
+        }
+      } catch {
+        // Ignore process query errors.
+      }
+    }
+
+    return { credentials: null, exePaths, foundProcess };
+  }
+
+  private async scanWindowsLockfiles(): Promise<LcuCredentials | null> {
+    const candidates = [...this.discoveredLockfiles, ...WINDOWS_LOCKFILE_CANDIDATES];
+    try {
+      const yaml = await readFile(
+        'C:\\ProgramData\\Riot Games\\Metadata\\league_of_legends.live\\league_of_legends.live.product_settings.yaml',
+        'utf8',
+      );
+      const match = yaml.match(/product_install_full_path:\s*"?([^"\r\n]+)"?/);
+      if (match?.[1]) {
+        const lf = path.win32.join(match[1].trim(), 'lockfile');
+        candidates.unshift(lf);
+      }
+    } catch {
+      // Riot metadata file may not exist on CN WeGame installs.
+    }
+    return this.scanLockfiles(candidates);
+  }
+
   private async scanLockfiles(candidates: string[]): Promise<LcuCredentials | null> {
-    const paths = [process.env.LOL_LOCKFILE_PATH, ...candidates].filter(
-      (p): p is string => Boolean(p && p.trim()),
-    );
+    const seen = new Set<string>();
+    const paths = [process.env.LOL_LOCKFILE_PATH, ...candidates].filter((p): p is string => {
+      if (!p || !p.trim()) return false;
+      const key = p.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     for (const filePath of paths) {
       try {
         const content = await readFile(filePath, 'utf8');
         const parsed = parseLockfile(content);
-        if (parsed) return parsed;
+        if (parsed) {
+          this.discoveredLockfiles.add(filePath);
+          return parsed;
+        }
       } catch {
         // Ignore missing/unreadable paths.
       }
     }
     return null;
-  }
-
-  private async checkWindowsElevationHint(): Promise<void> {
-    if (this.warnedAdminHint || process.platform !== 'win32') return;
-    try {
-      const { stdout } = await execAsync('tasklist /FI "IMAGENAME eq LeagueClientUx.exe" /NH', {
-        timeout: 2000,
-      });
-      if (stdout.includes('LeagueClientUx.exe')) {
-        this.warnedAdminHint = true;
-        console.warn(
-          '[LCU] 检测到国服客户端正在运行，但无法读取命令行参数（通常是因为 WeGame 以管理员权限启动）。' +
-            '请右键“以管理员身份运行”本程序，或设置环境变量 LOL_LOCKFILE_PATH 指向 lockfile；' +
-            '进入游戏对局后 Live Client API (2999 端口) 仍可无需管理员权限自动识别英雄。',
-        );
-      }
-    } catch {
-      // Ignore tasklist errors.
-    }
   }
 
   private authHeader(creds: LcuCredentials): Record<string, string> {
@@ -271,17 +400,29 @@ export class LcuWatcher extends EventEmitter {
         const [, eventName, payload] = msg;
         if (eventName === 'OnJsonApiEvent_lol-gameflow_v1_gameflow-phase') {
           const phase = typeof payload?.data === 'string' ? payload.data : null;
-          if (phase !== 'ChampSelect') {
+          if (phase === 'ChampSelect') {
+            void this.syncFromRest(creds);
+          } else if (phase === 'InProgress' || phase === 'GameStart' || phase === 'Reconnect') {
             this.emitSnapshot({
               ...this.lastSnapshot,
               connected: true,
               gameflowPhase: phase,
-              currentChampionId: phase === 'InProgress' ? this.lastSnapshot.currentChampionId : null,
               benchChampionIds: [],
-              allyChampionIds: phase === 'InProgress' ? this.lastSnapshot.allyChampionIds : [],
+              hint: undefined,
             });
+            if (!this.lastSnapshot.currentChampionId) {
+              void this.syncFromRest(creds);
+            }
           } else {
-            void this.syncFromRest(creds);
+            this.emitSnapshot({
+              ...this.lastSnapshot,
+              connected: true,
+              gameflowPhase: phase,
+              currentChampionId: null,
+              benchChampionIds: [],
+              allyChampionIds: [],
+              hint: undefined,
+            });
           }
         } else if (eventName === 'OnJsonApiEvent_lol-champ-select_v1_session') {
           const session = payload?.data as ChampSelectSession | undefined;
@@ -314,21 +455,69 @@ export class LcuWatcher extends EventEmitter {
     });
   }
 
+  private async resolveInGameChampionFromLcu(
+    creds: LcuCredentials,
+    flowSession: GameflowSession | null,
+  ): Promise<number | null> {
+    if (this.lastSnapshot.currentChampionId) {
+      return this.lastSnapshot.currentChampionId;
+    }
+    const headers = this.authHeader(creds);
+    try {
+      const champId = await localHttpsGetJson<number>(
+        `https://127.0.0.1:${creds.port}/lol-champ-select/v1/current-champion`,
+        headers,
+        1500,
+      );
+      if (typeof champId === 'number' && Number.isFinite(champId) && champId > 0) {
+        return champId;
+      }
+    } catch {
+      // Not available once champ select session closes.
+    }
+
+    const selections = flowSession?.gameData?.playerChampionSelections;
+    if (Array.isArray(selections) && selections.length > 0) {
+      try {
+        const me = await localHttpsGetJson<CurrentSummoner>(
+          `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
+          headers,
+          1500,
+        );
+        const match = selections.find(
+          (s) =>
+            (me.puuid && s.puuid && s.puuid === me.puuid) ||
+            (me.summonerId && s.summonerId && s.summonerId === me.summonerId) ||
+            (me.internalName &&
+              s.summonerInternalName &&
+              s.summonerInternalName.toLowerCase() === me.internalName.toLowerCase()),
+        );
+        if (match?.championId && match.championId > 0) {
+          return match.championId;
+        }
+      } catch {
+        // Ignore summoner lookup failure.
+      }
+    }
+    return null;
+  }
+
   private async syncFromRest(creds: LcuCredentials): Promise<void> {
     const headers = this.authHeader(creds);
     try {
       const phase = await localHttpsGetJson<string>(
         `https://127.0.0.1:${creds.port}/lol-gameflow/v1/gameflow-phase`,
         headers,
-        1500,
+        2000,
       );
 
+      let flowSession: GameflowSession | null = null;
       let queueId: number | null = this.lastSnapshot.queueId;
       try {
-        const flowSession = await localHttpsGetJson<GameflowSession>(
+        flowSession = await localHttpsGetJson<GameflowSession>(
           `https://127.0.0.1:${creds.port}/lol-gameflow/v1/session`,
           headers,
-          1500,
+          2000,
         );
         queueId = flowSession?.gameData?.queue?.id ?? null;
       } catch {
@@ -339,17 +528,29 @@ export class LcuWatcher extends EventEmitter {
         const session = await localHttpsGetJson<ChampSelectSession>(
           `https://127.0.0.1:${creds.port}/lol-champ-select/v1/session`,
           headers,
-          1500,
+          2000,
         );
         this.applyChampSelectSession(session, queueId);
+      } else if (phase === 'InProgress' || phase === 'GameStart' || phase === 'Reconnect') {
+        const champId = await this.resolveInGameChampionFromLcu(creds, flowSession);
+        this.emitSnapshot({
+          connected: true,
+          gameflowPhase: phase,
+          queueId,
+          currentChampionId: champId,
+          benchChampionIds: [],
+          allyChampionIds: this.lastSnapshot.allyChampionIds,
+          hint: undefined,
+        });
       } else {
         this.emitSnapshot({
           connected: true,
           gameflowPhase: phase,
           queueId,
-          currentChampionId: phase === 'InProgress' ? this.lastSnapshot.currentChampionId : null,
+          currentChampionId: null,
           benchChampionIds: [],
-          allyChampionIds: phase === 'InProgress' ? this.lastSnapshot.allyChampionIds : [],
+          allyChampionIds: [],
+          hint: undefined,
         });
       }
     } catch {
@@ -384,6 +585,7 @@ export class LcuWatcher extends EventEmitter {
       currentChampionId,
       benchChampionIds,
       allyChampionIds,
+      hint: undefined,
     });
   }
 }

@@ -159,19 +159,33 @@ export class ChampionRegistry {
     this.rebuildIndex();
 
     if (!loadedFreshChampions) {
-      try {
-        await this.fetchDDragonChampions();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[Champions] 拉取 Data Dragon 英雄列表失败，使用${cachedChampions ? '本地缓存' : '内置兜底'}数据: ${msg}`);
+      if (cachedChampions) {
+        void this.fetchDDragonChampions().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[Champions] 后台刷新 Data Dragon 失败（继续使用本地缓存）: ${msg}`);
+        });
+      } else {
+        try {
+          await this.fetchDDragonChampions();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[Champions] 拉取 Data Dragon 英雄列表失败，使用内置兜底数据: ${msg}`);
+        }
       }
     }
 
     if (!loadedFreshWinRates) {
-      await this.refreshWinRates().catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[WinRates] 拉取 aramhex-data 胜率失败（不影响自动换英雄）: ${msg}`);
-      });
+      if (this.hasWinRateData) {
+        void this.refreshWinRates().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[WinRates] 后台刷新胜率失败（继续使用本地缓存）: ${msg}`);
+        });
+      } else {
+        await this.refreshWinRates().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[WinRates] 拉取 aramhex-data 胜率失败（不影响自动换英雄）: ${msg}`);
+        });
+      }
     }
   }
 
@@ -284,22 +298,38 @@ export class ChampionRegistry {
   }
 
   resolveLivePlayer(rawChampionName?: string, championName?: string): ChampionInfo | undefined {
+    const normalizeKey = (v: string) =>
+      v
+        .trim()
+        .toLowerCase()
+        .replace(/[\s·•.\-_''’]+/g, '');
+
     if (rawChampionName) {
       const cleaned = rawChampionName.replace(/^game_character_displayname_/i, '').trim().toLowerCase();
+      const normRaw = normalizeKey(cleaned);
+      const aliased = normRaw === 'wukong' ? 'monkeyking' : normRaw;
       const byRaw = this.champions.find(
-        (c) => c.slug === cleaned || c.alias.toLowerCase() === cleaned || c.kebab === cleaned,
+        (c) =>
+          c.slug === cleaned ||
+          c.alias.toLowerCase() === cleaned ||
+          c.kebab === cleaned ||
+          normalizeKey(c.alias) === aliased ||
+          normalizeKey(c.slug) === aliased,
       );
       if (byRaw) return byRaw;
     }
 
     if (championName) {
       const target = championName.trim().toLowerCase();
+      const normTarget = normalizeKey(championName);
       return this.champions.find(
         (c) =>
           c.zhName.toLowerCase() === target ||
           c.zhTitle.toLowerCase() === target ||
           c.alias.toLowerCase() === target ||
-          c.slug === target,
+          c.slug === target ||
+          normalizeKey(c.zhName) === normTarget ||
+          normalizeKey(c.zhTitle) === normTarget,
       );
     }
 

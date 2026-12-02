@@ -974,6 +974,20 @@ export class WindowsOcrService {
       }
     });
 
+    child.on('error', () => {
+      if (this.worker === child) {
+        this.worker = null;
+        this.workerReady = false;
+        this.cardsActive = false;
+      }
+      if (this.pendingManual) {
+        const p = this.pendingManual;
+        this.pendingManual = null;
+        clearTimeout(p.timer);
+        p.reject(new Error('无法启动 Windows PowerShell OCR 进程'));
+      }
+    });
+
     child.on('exit', () => {
       if (this.worker === child) {
         this.worker = null;

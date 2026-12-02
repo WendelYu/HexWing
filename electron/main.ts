@@ -24,6 +24,7 @@ let serverHandle: HexWingServerHandle | null = null;
 let updater: ElectronAppUpdater | null = null;
 let overlayManager: GameOverlayManager | null = null;
 let ocrService: WindowsOcrService | null = null;
+let ocrStartupCheckTimer: NodeJS.Timeout | null = null;
 let unsubscribeState: (() => void) | null = null;
 let isQuitting = false;
 
@@ -271,13 +272,18 @@ async function bootApp(): Promise<void> {
   createOrShowMainWindow();
   updater.scheduleStartupCheck(6000);
 
-  void ocrService.checkEnvironment().then((envStatus) => {
-    if (!serverHandle) return;
-    serverHandle.setOcrStatus(envStatus);
-    const st = serverHandle.getState();
-    ocrService?.syncState(st.phase, st.autoOcrEnabled, st.playerLevel);
-    refreshTrayMenu(serverHandle.primaryLanUrl);
-  });
+  // Delay OCR PowerShell check slightly so startup LCU discovery never contends with it.
+  ocrStartupCheckTimer = setTimeout(() => {
+    ocrStartupCheckTimer = null;
+    if (!ocrService) return;
+    void ocrService.checkEnvironment().then((envStatus) => {
+      if (!serverHandle) return;
+      serverHandle.setOcrStatus(envStatus);
+      const st = serverHandle.getState();
+      ocrService?.syncState(st.phase, st.autoOcrEnabled, st.playerLevel);
+      refreshTrayMenu(serverHandle.primaryLanUrl);
+    });
+  }, 3500);
 }
 
 app.on('second-instance', () => {
@@ -298,6 +304,10 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (ocrStartupCheckTimer) {
+    clearTimeout(ocrStartupCheckTimer);
+    ocrStartupCheckTimer = null;
+  }
   unsubscribeState?.();
   ocrService?.dispose();
   overlayManager?.dispose();

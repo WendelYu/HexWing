@@ -704,3 +704,22 @@ test('matchAugmentChoices folds traditional OCR text, uses AramHex aliases, and 
   assert.equal(choices[1].name, '别眨眼');
   assert.equal(choices[2].name, '奏鸣曲');
 });
+
+test('LiveStateManager preserves InGame via LCU InProgress/GameStart before LiveClient connects', () => {
+  const manager = new LiveStateManager();
+  manager.updateLcu({
+    connected: true,
+    gameflowPhase: 'InProgress',
+    queueId: 2400,
+    currentChampionId: 901,
+    benchChampionIds: [],
+    allyChampionIds: [62],
+  });
+  assert.equal(manager.getState().phase, 'InGame');
+  assert.equal(manager.getState().source, 'lcu');
+  assert.equal(manager.getState().currentChampionId, 901);
+
+  const registry = new ChampionRegistry(SAMPLE_CHAMPIONS);
+  assert.equal(registry.resolveLivePlayer('game_character_displayname_Wukong')?.id, 62);
+  assert.equal(registry.resolveLivePlayer(undefined, '奥瑞利安 索尔')?.id, 136);
+});

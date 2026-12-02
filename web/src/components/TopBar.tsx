@@ -64,13 +64,16 @@ export function TopBar({
     statusText = '模拟测试模式';
   } else if (state.phase === 'InGame') {
     dotClass = 'live';
-    statusText = '对局进行中 · Live API';
+    statusText = state.source === 'lcu' ? '对局加载 / 进行中 · LCU' : '对局进行中 · Live API';
   } else if (state.phase === 'ChampSelect') {
     dotClass = 'live';
     statusText = '选人阶段 · LCU';
   } else if (state.lcuConnected) {
     dotClass = 'lcu';
     statusText = '客户端已连接 · 待机中';
+  } else if (state.connectionHint) {
+    dotClass = 'sim';
+    statusText = '检测到客户端（点右上扫描图标查看连接状态）';
   }
 
   const hasUpdateDot =

@@ -116,6 +116,7 @@ export class LiveStateManager {
       autoOcrEnabled: this.autoOcrEnabled,
       ocrStatus: { ...this.ocrStatus },
       hotkeys: { ...this.hotkeys },
+      connectionHint: this.lcu.hint,
       overlayVisible: this.overlayVisible,
     };
 
@@ -144,6 +145,26 @@ export class LiveStateManager {
         benchChampionIds: [],
         allyChampionIds: [...this.liveClient.allyChampionIds],
         enemyChampionIds: [...this.liveClient.enemyChampionIds],
+        activeRarity: this.activeRarity,
+        raritySource: this.raritySource,
+        updatedAt: Date.now(),
+      };
+    }
+
+    if (
+      this.lcu.connected &&
+      (this.lcu.gameflowPhase === 'InProgress' ||
+        this.lcu.gameflowPhase === 'GameStart' ||
+        this.lcu.gameflowPhase === 'Reconnect')
+    ) {
+      return {
+        ...base,
+        phase: 'InGame',
+        source: 'lcu',
+        currentChampionId: this.lcu.currentChampionId,
+        benchChampionIds: [],
+        allyChampionIds: [...this.lcu.allyChampionIds],
+        enemyChampionIds: [],
         activeRarity: this.activeRarity,
         raritySource: this.raritySource,
         updatedAt: Date.now(),

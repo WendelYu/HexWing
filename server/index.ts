@@ -619,6 +619,12 @@ export async function startHexWingServer(
     res.json({ sites });
   });
 
+  app.post('/api/connection/refresh', (_req, res) => {
+    lcuWatcher?.forceRefresh();
+    liveClientWatcher?.forceRefresh();
+    res.json({ ok: true, state: stateManager.getState() });
+  });
+
   app.get('/api/network', async (_req, res) => {
     const info = await getNetworkInfo(boundPort);
     res.json(info);
@@ -725,7 +731,7 @@ export async function startHexWingServer(
     liveClientWatcher = new LiveClientWatcher(registry);
     lcuWatcher.on('update', (snap) => stateManager.updateLcu(snap));
     liveClientWatcher.on('update', (snap) => {
-      lcuWatcher?.setPaused(snap.connected);
+      lcuWatcher?.setPaused(snap.connected && snap.currentChampionId !== null);
       stateManager.updateLiveClient(snap);
     });
     lcuWatcher.start();

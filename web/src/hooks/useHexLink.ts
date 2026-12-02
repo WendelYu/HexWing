@@ -519,6 +519,12 @@ export function useHexLink() {
     return { warnings: data.warnings ?? [] };
   }, []);
 
+  const refreshConnection = useCallback(async () => {
+    const res = await fetch('/api/connection/refresh', { method: 'POST' });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
   return {
     state,
     sites,
@@ -564,5 +570,6 @@ export function useHexLink() {
     installOcrPack,
     saveHotkeys,
     resetHotkeys,
+    refreshConnection,
   };
 }

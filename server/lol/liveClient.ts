@@ -31,11 +31,16 @@ interface AllGameDataResponse {
   }>;
 }
 
+const DISCONNECT_THRESHOLD = 3;
+
 export class LiveClientWatcher extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private polling = false;
   private wasConnected = false;
   private hasActiveChampion = false;
+  private consecutiveFailures = 0;
+  private lastResolvedChampId: number | null = null;
 
   constructor(private readonly registry: ChampionRegistry) {
     super();
@@ -43,6 +48,15 @@ export class LiveClientWatcher extends EventEmitter {
 
   start(): void {
     this.stopped = false;
+    void this.pollLoop();
+  }
+
+  forceRefresh(): void {
+    if (this.stopped) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     void this.pollLoop();
   }
 
@@ -58,40 +72,55 @@ export class LiveClientWatcher extends EventEmitter {
     if (this.stopped) return;
     await this.poll();
     if (this.stopped) return;
-    const delayMs = this.wasConnected && this.hasActiveChampion ? 5000 : 3000;
+    const delayMs = this.wasConnected && this.hasActiveChampion ? 4000 : 2500;
     this.timer = setTimeout(() => {
       void this.pollLoop();
     }, delayMs);
   }
 
   private async poll(): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.polling) return;
+    this.polling = true;
     try {
       const data = await localHttpsGetJson<AllGameDataResponse>(
         'https://127.0.0.1:2999/liveclientdata/allgamedata',
         {},
-        1500,
+        3000,
       );
       const snapshot = this.parseAllGameData(data);
+      this.consecutiveFailures = 0;
       if (!this.wasConnected && snapshot.connected) {
         console.log('[LiveClient] 检测到对局进行中 (127.0.0.1:2999)');
       }
       this.wasConnected = true;
+      if (snapshot.currentChampionId !== null) {
+        this.lastResolvedChampId = snapshot.currentChampionId;
+      } else if (this.lastResolvedChampId !== null) {
+        snapshot.currentChampionId = this.lastResolvedChampId;
+      }
       this.hasActiveChampion = snapshot.currentChampionId !== null;
       this.emit('update', snapshot);
     } catch {
       if (this.wasConnected) {
-        this.wasConnected = false;
-        this.hasActiveChampion = false;
-        this.emit('update', {
-          connected: false,
-          currentChampionId: null,
-          allyChampionIds: [],
-          enemyChampionIds: [],
-          playerLevel: null,
-          gameTime: null,
-        } satisfies LiveClientSnapshot);
+        this.consecutiveFailures += 1;
+        // Require consecutive failures before dropping InGame so 1 slow response never ends a match.
+        if (this.consecutiveFailures >= DISCONNECT_THRESHOLD) {
+          this.wasConnected = false;
+          this.hasActiveChampion = false;
+          this.lastResolvedChampId = null;
+          this.consecutiveFailures = 0;
+          this.emit('update', {
+            connected: false,
+            currentChampionId: null,
+            allyChampionIds: [],
+            enemyChampionIds: [],
+            playerLevel: null,
+            gameTime: null,
+          } satisfies LiveClientSnapshot);
+        }
       }
+    } finally {
+      this.polling = false;
     }
   }
 
@@ -99,15 +128,23 @@ export class LiveClientWatcher extends EventEmitter {
     const players = Array.isArray(data.allPlayers) ? data.allPlayers : [];
     const active = data.activePlayer;
 
+    const norm = (s?: string) => (s || '').trim().toLowerCase();
+    const activeRiotId = norm(active?.riotId);
+    const activeGameName = norm(active?.riotIdGameName);
+    const activeSummoner = norm(active?.summonerName);
+
     const matchActive = (p: NonNullable<AllGameDataResponse['allPlayers']>[number]): boolean => {
       if (!active) return false;
-      if (active.riotId && p.riotId && p.riotId === active.riotId) return true;
-      if (active.riotIdGameName && p.riotIdGameName && p.riotIdGameName === active.riotIdGameName) {
-        return true;
-      }
-      if (active.summonerName && p.summonerName && p.summonerName === active.summonerName) {
-        return true;
-      }
+      const pRiotId = norm(p.riotId);
+      const pGameName = norm(p.riotIdGameName);
+      const pSummoner = norm(p.summonerName);
+
+      if (activeRiotId && pRiotId && pRiotId === activeRiotId) return true;
+      if (activeGameName && pGameName && pGameName === activeGameName) return true;
+      if (activeSummoner && pSummoner && pSummoner === activeSummoner) return true;
+      if (activeGameName && pRiotId && pRiotId.startsWith(`${activeGameName}#`)) return true;
+      if (activeSummoner && pRiotId && pRiotId.startsWith(`${activeSummoner}#`)) return true;
+      if (activeRiotId && pGameName && activeRiotId.startsWith(`${pGameName}#`)) return true;
       return false;
     };
 

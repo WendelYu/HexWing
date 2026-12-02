@@ -142,10 +142,18 @@ export class HexDataStore {
     }
 
     if (!loadedFresh) {
-      await this.refresh().catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[HexData] 拉取完整海克斯数据失败（将使用缓存/外站视图）: ${msg}`);
-      });
+      const hasCached = Object.keys(this.augments).length > 0;
+      if (hasCached) {
+        void this.refresh().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[HexData] 后台刷新海克斯数据失败（继续使用本地缓存）: ${msg}`);
+        });
+      } else {
+        await this.refresh().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[HexData] 拉取完整海克斯数据失败（将使用缓存/外站视图）: ${msg}`);
+        });
+      }
     }
   }
 

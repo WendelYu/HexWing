@@ -24,6 +24,7 @@ interface OcrSetupModalProps {
   onTriggerOcr: () => Promise<void>;
   onSaveHotkeys: (patch: Partial<HotkeyConfig>) => Promise<{ warnings: string[] }>;
   onResetHotkeys: () => Promise<{ warnings: string[] }>;
+  onRefreshConnection: () => Promise<void>;
 }
 
 const SCAN_PRESETS = ['Alt+Q', 'Alt+X', 'Alt+Z', 'Ctrl+Shift+Q', 'Ctrl+Shift+A', ''];
@@ -39,6 +40,7 @@ export function OcrSetupModal({
   onTriggerOcr,
   onSaveHotkeys,
   onResetHotkeys,
+  onRefreshConnection,
 }: OcrSetupModalProps) {
   const [copied, setCopied] = useState(false);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
@@ -161,6 +163,33 @@ export function OcrSetupModal({
         </div>
 
         <div className="modal-body">
+          <div className={`ocr-status-card ${state.lcuConnected || state.liveClientConnected ? 'ok' : ''}`}>
+            <div className="ocr-status-top">
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#f0e6d2' }}>
+                  对局识别连接状态（阶段：{state.phase}）
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  客户端 LCU：{state.lcuConnected ? '已连接' : '未连接'} · 对局 Live API (2999)：
+                  {state.liveClientConnected ? '已连接' : '等待进游戏'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => void onRefreshConnection()}
+              >
+                <RefreshCw size={12} />
+                重连对局
+              </button>
+            </div>
+            {state.connectionHint && (
+              <div style={{ fontSize: 11, color: '#fde68a', lineHeight: 1.5 }}>
+                {state.connectionHint}
+              </div>
+            )}
+          </div>
+
           <div className={`ocr-status-card ${ocrStatus.ready ? 'ok' : isWin ? 'warn' : ''}`}>
             <div className="ocr-status-top">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
