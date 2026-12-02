@@ -38,6 +38,7 @@ export function writeTempPowerShellScript(prefix: string, content: string): stri
 }
 
 const WINRT_PREAMBLE = String.raw`
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 
@@ -115,11 +116,13 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 public static class HexWingScreenHelper {
   [StructLayout(LayoutKind.Sequential)]
@@ -305,6 +308,92 @@ public static class HexWingScreenHelper {
     }
     return dst;
   }
+
+  public static Bitmap CreateHighContrastInverted(Bitmap src) {
+    int w = src.Width;
+    int h = src.Height;
+    Rectangle rect = new Rectangle(0, 0, w, h);
+    BitmapData srcData = src.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+    int stride = Math.Abs(srcData.Stride);
+    byte[] raw = new byte[stride * h];
+    Marshal.Copy(srcData.Scan0, raw, 0, raw.Length);
+    src.UnlockBits(srcData);
+
+    Bitmap dst = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+    BitmapData dstData = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+    int dstStride = Math.Abs(dstData.Stride);
+    byte[] outBuf = new byte[dstStride * h];
+
+    for (int py = 0; py < h; py++) {
+      int sRow = py * stride;
+      int dRow = py * dstStride;
+      for (int px = 0; px < w; px++) {
+        int sIdx = sRow + px * 3;
+        int dIdx = dRow + px * 3;
+        int b = raw[sIdx];
+        int g = raw[sIdx + 1];
+        int red = raw[sIdx + 2];
+        int luma = (red * 77 + g * 150 + b * 29) >> 8;
+        int v;
+        if (luma <= 85) {
+          v = 255;
+        } else if (luma >= 210) {
+          v = 0;
+        } else {
+          v = 255 - ((luma - 85) * 255 / 125);
+        }
+        byte bv = (byte)v;
+        outBuf[dIdx] = bv;
+        outBuf[dIdx + 1] = bv;
+        outBuf[dIdx + 2] = bv;
+      }
+    }
+
+    Marshal.Copy(outBuf, 0, dstData.Scan0, outBuf.Length);
+    dst.UnlockBits(dstData);
+    return dst;
+  }
+}
+
+public static class HexWingStdinQueue {
+  private static readonly ConcurrentQueue<string> _queue = new ConcurrentQueue<string>();
+  private static readonly AutoResetEvent _signal = new AutoResetEvent(false);
+  private static volatile bool _eof = false;
+  private static int _started = 0;
+
+  public static void Start() {
+    if (Interlocked.CompareExchange(ref _started, 1, 0) != 0) return;
+    Thread t = new Thread(() => {
+      try {
+        while (true) {
+          string line = Console.In.ReadLine();
+          if (line == null) break;
+          _queue.Enqueue(line);
+          _signal.Set();
+        }
+      } catch {
+      } finally {
+        _eof = true;
+        _signal.Set();
+      }
+    });
+    t.IsBackground = true;
+    t.Name = "HexWingStdinReader";
+    t.Start();
+  }
+
+  public static bool IsEof {
+    get { return _eof && _queue.IsEmpty; }
+  }
+
+  public static bool TryDequeue(out string line) {
+    return _queue.TryDequeue(out line);
+  }
+
+  public static bool WaitForCommand(int timeoutMs) {
+    if (!_queue.IsEmpty || _eof) return true;
+    return _signal.WaitOne(timeoutMs);
+  }
 }
 '@
 
@@ -334,15 +423,19 @@ function Get-HexWingTitleBandGeometry {
   param([object]$Win)
   $gw = [int]$Win.w
   $gh = [int]$Win.h
+  $gx = [int]$Win.x
+  $gy = [int]$Win.y
   $refW = [Math]::Min($gw, [int][Math]::Round($gh * 16.0 / 9.0))
-  $originX = [int]$Win.x + [int](($gw - $refW) / 2)
-  # Wide title band y = 30%..54%, x = 14%..86% of 16:9 centered area
-  $bx = $originX + [int]($refW * 0.14)
-  $by = [int]$Win.y + [int]($gh * 0.30)
-  $bw = [Math]::Max(240, [int]($refW * 0.72))
+  $originX = $gx + [int](($gw - $refW) / 2)
+  # Wide title band y = 30%..54%, x = 10%..90% of 16:9 centered area (clamped inside window)
+  $bxLeft = [Math]::Max($gx, $originX + [int][Math]::Round($refW * 0.10))
+  $bxRight = [Math]::Min($gx + $gw, $originX + [int][Math]::Round($refW * 0.90))
+  $bx = $bxLeft
+  $by = $gy + [int]($gh * 0.30)
+  $bw = [Math]::Max(240, $bxRight - $bxLeft)
   $bh = [Math]::Max(100, [int]($gh * 0.24))
   return [PSCustomObject]@{
-    originX = $originX; refW = $refW; gh = $gh; gy = [int]$Win.y;
+    originX = $originX; refW = $refW; gx = $gx; gw = $gw; gh = $gh; gy = $gy;
     bx = $bx; by = $by; bw = $bw; bh = $bh
   }
 }
@@ -415,9 +508,9 @@ function Invoke-HexWingDualPassOcr {
   $allLines = @()
   $passUsed = 'title-band'
 
-  # Pass 1: Hexsight Title Band upscaled to ~320px height (bicubic)
-  $scale = 320.0 / [double]$BandBmp.Height
-  if ($scale -lt 0.75) { $scale = 0.75 }
+  # Pass 1: Hexsight Title Band upscaled to >= 360px height (never downscale below 1.0 unless MaxDim requires)
+  $scale = 360.0 / [double]$BandBmp.Height
+  if ($scale -lt 1.0) { $scale = 1.0 }
   if ($scale -gt 2.0) { $scale = 2.0 }
   $maxScaleW = ([double]$MaxDim - 16.0) / [double]$BandBmp.Width
   if ($scale -gt $maxScaleW) { $scale = $maxScaleW }
@@ -430,7 +523,7 @@ function Invoke-HexWingDualPassOcr {
     $rawBand = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $scaledBand
     foreach ($ln in $rawBand) {
       if (-not $ln -or -not $ln.text) { continue }
-      $normCx = 0.14 + ([double]$ln.fx * 0.72)
+      $normCx = (([double]$Geom.bx - [double]$Geom.gx) + ([double]$ln.fx * [double]$Geom.bw)) / [double][Math]::Max(1, $Geom.gw)
       $bandLines += [PSCustomObject]@{
         text = $ln.text
         cx = [Math]::Round($normCx, 4)
@@ -448,7 +541,7 @@ function Invoke-HexWingDualPassOcr {
     if ($ln.text -match '\p{IsCJKUnifiedIdeographs}') { $hasCjk = $true; break }
   }
 
-  # Pass 2: AramHex verified 3-card individual title crops (each upscaled to ~115px high)
+  # Pass 2: AramHex verified 3-card individual title crops (upscaled + high-contrast inverted fallback)
   if ($ForceSlotPass -or $hasCjk) {
     $passUsed = if ($bandLines.Count -gt 0) { 'combined' } else { 'slot-crops' }
     $slotWidth = [int][Math]::Round($Geom.gh * 0.31)
@@ -461,14 +554,34 @@ function Invoke-HexWingDualPassOcr {
     for ($slot = 0; $slot -lt 3; $slot++) {
       $slotCxAbs = $centerX + ($slot - 1) * $slotSpacing
       $relX = [int][Math]::Round($slotCxAbs - ($slotWidth / 2.0) - [double]$Geom.bx)
-      $sScale = 115.0 / [double]$slotH
+      $sScale = 240.0 / [double]$slotH
       if ($sScale -lt 1.0) { $sScale = 1.0 }
-      if ($sScale -gt 2.4) { $sScale = 2.4 }
+      if ($sScale -gt 2.0) { $sScale = 2.0 }
+      $maxSlotScaleW = ([double]$MaxDim - 16.0) / [double]$slotWidth
+      if ($sScale -gt $maxSlotScaleW) { $sScale = $maxSlotScaleW }
       $stw = [Math]::Max(64, [int][Math]::Round($slotWidth * $sScale))
       $sth = [Math]::Max(48, [int][Math]::Round($slotH * $sScale))
       $slotBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $relX, $relY, $slotWidth, $slotH, $stw, $sth)
       try {
         $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
+        $slotHasCjk = $false
+        foreach ($ln in $slotRes) {
+          if ($ln -and $ln.text -and ($ln.text -match '\p{IsCJKUnifiedIdeographs}')) {
+            $slotHasCjk = $true
+            break
+          }
+        }
+        if (-not $slotHasCjk) {
+          $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
+          try {
+            $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp
+            if ($invRes -and $invRes.Count -gt 0) {
+              $slotRes = @($slotRes) + @($invRes)
+            }
+          } finally {
+            $invBmp.Dispose()
+          }
+        }
         $slotNormCx = if ($slot -eq 0) { 0.31 } elseif ($slot -eq 1) { 0.50 } else { 0.69 }
         foreach ($ln in $slotRes) {
           if (-not $ln -or -not $ln.text) { continue }
@@ -554,9 +667,17 @@ export function buildAutoOcrWorkerScript(): string {
   return String.raw`
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 ${WINRT_PREAMBLE}
+
+function Emit-WorkerJson {
+  param([object]$Obj, [int]$Depth = 5)
+  $json = $Obj | ConvertTo-Json -Depth $Depth -Compress
+  [Console]::Out.WriteLine($json)
+  [Console]::Out.Flush()
+}
+
 $res = Resolve-HexWingOcrEngine
 if ($null -eq $res.engine) {
-  [PSCustomObject]@{ type = 'error'; error = 'NO_ZH_OCR_PACK' } | ConvertTo-Json -Compress
+  Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'error'; error = 'NO_ZH_OCR_PACK' }) -Depth 2
   exit 2
 }
 
@@ -579,6 +700,9 @@ $burstUntil = [DateTime]::UtcNow.AddSeconds(25)
 $lastErrEmit = [DateTime]::MinValue
 $lastHeartbeatAt = [DateTime]::MinValue
 $lastWindowFound = $null
+$ocrRuns = 0
+$lastOcrLineCount = 0
+$firstTick = $true
 
 function Ensure-BandBitmap {
   param([int]$w, [int]$h)
@@ -594,43 +718,45 @@ function Ensure-BandBitmap {
   $script:hasLastOcrHash = $false
 }
 
-[PSCustomObject]@{ type = 'ready'; language = $res.selectedTag } | ConvertTo-Json -Compress
+Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'ready'; language = $res.selectedTag }) -Depth 2
+[HexWingStdinQueue]::Start()
 
 try {
-  $readTask = [Console]::In.ReadLineAsync()
   while ($true) {
-    $now = [DateTime]::UtcNow
-    $inBurst = ($now -lt $burstUntil)
-    $sleepMs = if ($cardsShowing) { 550 } elseif ($inBurst) { 750 } else { 1150 }
-
-    $signaled = $false
-    try {
-      $signaled = $readTask.Wait($sleepMs)
-    } catch {
-      break
+    if ([HexWingStdinQueue]::IsEof) { break }
+    if (-not $firstTick) {
+      $nowWait = [DateTime]::UtcNow
+      $inBurstWait = ($nowWait -lt $burstUntil)
+      $sleepMs = if ($cardsShowing) { 550 } elseif ($inBurstWait) { 750 } else { 1150 }
+      $null = [HexWingStdinQueue]::WaitForCommand($sleepMs)
     }
+    $firstTick = $false
 
-    if ($signaled) {
-      $cmd = $readTask.Result
-      if ($null -eq $cmd) { break }
-      $cmd = $cmd.Trim()
-      $readTask = [Console]::In.ReadLineAsync()
-
-      if ($cmd -eq 'QUIT') { break }
-      if ($cmd.StartsWith('LEVEL ')) {
+    $quit = $false
+    $didManualScan = $false
+    $cmd = ''
+    while ([HexWingStdinQueue]::TryDequeue([ref]$cmd)) {
+      $c = if ($null -ne $cmd) { $cmd.Trim() } else { '' }
+      if (-not $c) { continue }
+      if ($c -eq 'QUIT') {
+        $quit = $true
+        break
+      }
+      if ($c.StartsWith('LEVEL ')) {
         $burstUntil = [DateTime]::UtcNow.AddSeconds(45)
         $hasLastOcrHash = $false
         continue
       }
-      if ($cmd -eq 'CARDS 1') {
+      if ($c -eq 'CARDS 1') {
         $cardsShowing = $true
         continue
       }
-      if ($cmd -eq 'CARDS 0') {
+      if ($c -eq 'CARDS 0') {
         $cardsShowing = $false
         continue
       }
-      if ($cmd -eq 'SCAN') {
+      if ($c -eq 'SCAN') {
+        $didManualScan = $true
         try {
           $win = Get-HexWingTargetWindow -AllowPrimaryFallback $true
           $geom = Get-HexWingTitleBandGeometry -Win $win
@@ -639,20 +765,27 @@ try {
           [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
           [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bh, [ref]$ac, [ref]$ml)
           $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $true
-          [PSCustomObject]@{
+          $ocrRuns++
+          $lastOcrLineCount = @($ocr.lines).Count
+          Emit-WorkerJson -Obj ([PSCustomObject]@{
             type = 'manual_ocr'
             passUsed = $ocr.passUsed
             windowSource = $win.source
             windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
             meanLuma = $ml
             lines = @($ocr.lines)
-          } | ConvertTo-Json -Depth 5 -Compress
+          }) -Depth 5
         } catch {
-          [PSCustomObject]@{ type = 'manual_error'; error = $_.Exception.Message } | ConvertTo-Json -Compress
+          Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'manual_error'; error = $_.Exception.Message }) -Depth 3
         }
       }
-      continue
     }
+
+    if ($quit -or [HexWingStdinQueue]::IsEof) { break }
+    if ($didManualScan) { continue }
+
+    $now = [DateTime]::UtcNow
+    $inBurst = ($now -lt $burstUntil)
 
     try {
       $win = Get-HexWingTargetWindow -AllowPrimaryFallback $false
@@ -660,19 +793,21 @@ try {
         if (($null -eq $lastWindowFound) -or ($lastWindowFound -eq $true) -or (([DateTime]::UtcNow - $lastHeartbeatAt).TotalSeconds -ge 12)) {
           $lastWindowFound = $false
           $lastHeartbeatAt = [DateTime]::UtcNow
-          [PSCustomObject]@{
+          Emit-WorkerJson -Obj ([PSCustomObject]@{
             type = 'heartbeat'
             windowFound = $false
             inBurst = $inBurst
             cardsShowing = $cardsShowing
-          } | ConvertTo-Json -Compress
+            ocrRuns = $ocrRuns
+            lastLineCount = $lastOcrLineCount
+          }) -Depth 3
         }
         if ($cardsShowing) {
           $windowMissingTicks++
           if ($windowMissingTicks -ge 2) {
             $cardsShowing = $false
             $windowMissingTicks = 0
-            [PSCustomObject]@{ type = 'closed' } | ConvertTo-Json -Compress
+            Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'closed' }) -Depth 2
           }
         }
         continue
@@ -688,10 +823,41 @@ try {
       [int]$meanLuma = 0
       [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bandHash, [ref]$activeCols, [ref]$meanLuma)
 
+      $hashUnchanged = $hasLastOcrHash -and ($bandHash -eq $lastOcrHash)
+      if ($hashUnchanged) {
+        $ticksSameHash++
+      } else {
+        $ticksSameHash = 0
+      }
+
+      $idleTicksSinceOcr++
+      $shouldRunOcr = (-not $hashUnchanged -or $ticksSameHash -ge 12) -and ($cardsShowing -or $inBurst -or ($activeCols -ge 2) -or ($idleTicksSinceOcr -ge 2))
+
+      if ($shouldRunOcr) {
+        $lastOcrHash = $bandHash
+        $hasLastOcrHash = $true
+        $ticksSameHash = 0
+        $idleTicksSinceOcr = 0
+
+        $forceSlots = $cardsShowing -or $inBurst -or ($activeCols -ge 2)
+        $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $forceSlots
+        $ocrRuns++
+        $lastOcrLineCount = @($ocr.lines).Count
+
+        Emit-WorkerJson -Obj ([PSCustomObject]@{
+          type = 'auto_ocr'
+          passUsed = $ocr.passUsed
+          windowSource = $win.source
+          windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
+          meanLuma = $meanLuma
+          lines = @($ocr.lines)
+        }) -Depth 5
+      }
+
       if (($null -eq $lastWindowFound) -or ($lastWindowFound -eq $false) -or (([DateTime]::UtcNow - $lastHeartbeatAt).TotalSeconds -ge 10)) {
         $lastWindowFound = $true
         $lastHeartbeatAt = [DateTime]::UtcNow
-        [PSCustomObject]@{
+        Emit-WorkerJson -Obj ([PSCustomObject]@{
           type = 'heartbeat'
           windowFound = $true
           windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
@@ -699,45 +865,14 @@ try {
           activeCols = $activeCols
           inBurst = $inBurst
           cardsShowing = $cardsShowing
-        } | ConvertTo-Json -Depth 3 -Compress
+          ocrRuns = $ocrRuns
+          lastLineCount = $lastOcrLineCount
+        }) -Depth 3
       }
-
-      $hashUnchanged = $hasLastOcrHash -and ($bandHash -eq $lastOcrHash)
-      if ($hashUnchanged) {
-        $ticksSameHash++
-        if ($ticksSameHash -lt 12) {
-          continue
-        }
-      } else {
-        $ticksSameHash = 0
-      }
-
-      $idleTicksSinceOcr++
-      $shouldRunOcr = $cardsShowing -or $inBurst -or ($activeCols -ge 2) -or ($idleTicksSinceOcr -ge 2)
-      if (-not $shouldRunOcr) {
-        continue
-      }
-
-      $lastOcrHash = $bandHash
-      $hasLastOcrHash = $true
-      $ticksSameHash = 0
-      $idleTicksSinceOcr = 0
-
-      $forceSlots = $cardsShowing -or $inBurst -or ($activeCols -ge 2)
-      $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $forceSlots
-
-      [PSCustomObject]@{
-        type = 'auto_ocr'
-        passUsed = $ocr.passUsed
-        windowSource = $win.source
-        windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
-        meanLuma = $meanLuma
-        lines = @($ocr.lines)
-      } | ConvertTo-Json -Depth 5 -Compress
     } catch {
       if (([DateTime]::UtcNow - $lastErrEmit).TotalSeconds -ge 15) {
         $lastErrEmit = [DateTime]::UtcNow
-        [PSCustomObject]@{ type = 'probe_error'; error = $_.Exception.Message } | ConvertTo-Json -Compress
+        Emit-WorkerJson -Obj ([PSCustomObject]@{ type = 'probe_error'; error = $_.Exception.Message }) -Depth 2
       }
     }
   }
@@ -1196,6 +1331,8 @@ export class WindowsOcrService {
         activeCols?: number;
         inBurst?: boolean;
         cardsShowing?: boolean;
+        ocrRuns?: number;
+        lastLineCount?: number;
         passUsed?: OcrScanResult['passUsed'];
         windowSource?: OcrScanResult['windowSource'];
         windowRect?: { x: number; y: number; w: number; h: number };
@@ -1218,6 +1355,8 @@ export class WindowsOcrService {
           activeCols: msg.activeCols,
           inBurst: msg.inBurst,
           cardsShowing: msg.cardsShowing,
+          ocrRuns: msg.ocrRuns,
+          lastLineCount: msg.lastLineCount,
         });
       } else if (msg.type === 'auto_ocr') {
         const result: OcrScanResult = {
@@ -1339,22 +1478,32 @@ export class WindowsOcrService {
         this.pendingManual.reject(new Error('已被新的识图请求替代'));
         this.pendingManual = null;
       }
-      return await new Promise<OcrScanResult>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          if (this.pendingManual) {
+      try {
+        return await new Promise<OcrScanResult>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (this.pendingManual) {
+              this.pendingManual = null;
+              reject(new Error('WORKER_SCAN_TIMEOUT'));
+            }
+          }, 10000);
+          this.pendingManual = { resolve, reject, timer };
+          try {
+            this.worker!.stdin!.write('SCAN\n');
+          } catch (err) {
+            clearTimeout(timer);
             this.pendingManual = null;
-            reject(new Error('OCR 识别超时'));
+            reject(err instanceof Error ? err : new Error(String(err)));
           }
-        }, 6000);
-        this.pendingManual = { resolve, reject, timer };
-        try {
-          this.worker!.stdin!.write('SCAN\n');
-        } catch (err) {
-          clearTimeout(timer);
-          this.pendingManual = null;
-          reject(err instanceof Error ? err : new Error(String(err)));
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg !== 'WORKER_SCAN_TIMEOUT') {
+          throw err;
         }
-      });
+        diagLogger.warn('OCR', '常驻进程手动识图超时，将重启后台进程并降级单次识图');
+        this.stopWorker();
+        this.reconcileWorker();
+      }
     }
 
     const result = await captureAndOcrAugmentCards();

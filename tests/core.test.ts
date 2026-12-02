@@ -649,6 +649,11 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('meanLuma'));
   assert.ok(worker.includes('heartbeat'));
   assert.ok(worker.includes('auto_ocr'));
+  assert.ok(!worker.includes('ReadLineAsync'));
+  assert.ok(worker.includes('HexWingStdinQueue'));
+  assert.ok(worker.includes('WaitForCommand'));
+  assert.ok(worker.includes('Emit-WorkerJson'));
+  assert.ok(worker.includes('CreateHighContrastInverted'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
 
