@@ -88,6 +88,11 @@ export function PinnedBuildBar({
     [aramhex, effectiveRarity],
   );
 
+  const isFourCards =
+    state.detectedCardCount === 4 ||
+    state.detectedChoices.length >= 4 ||
+    state.detectedChoices.some((c) => c.slot === 3);
+
   const rerollAdvice = useMemo(
     () => evaluateRerollAdvice(state.detectedChoices, aramhex, effectiveRarity, 20),
     [state.detectedChoices, aramhex, effectiveRarity],
@@ -314,7 +319,9 @@ export function PinnedBuildBar({
           <div className="ocr-panel-head">
             <span className="ocr-panel-title">
               <Sparkles size={13} />
-              海克斯三选一推荐（点「选这个」自动匹配流派）
+              {isFourCards
+                ? '海克斯四选一推荐（点「选这个」自动匹配流派）'
+                : '海克斯三选一推荐（点「选这个」自动匹配流派）'}
             </span>
             <button
               type="button"
@@ -332,7 +339,7 @@ export function PinnedBuildBar({
             </div>
           )}
 
-          <div className="ocr-grid">
+          <div className={`ocr-grid ${isFourCards ? 'cols-4' : ''}`}>
             {state.detectedChoices.map((ch) => {
               const wrStr =
                 typeof ch.winRate === 'number' ? `${(ch.winRate * 100).toFixed(1)}%` : '--';

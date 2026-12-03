@@ -362,9 +362,10 @@ export async function startHexWingServer(
       const aramhex = champ ? hexDataStore.getHeroDetail(champ, registry.getVersion()) : null;
       const cchappy = champ ? await cchappyStore.getHeroData(champ) : null;
       const allAugments = hexDataStore.getAllAugmentMeta();
-      const { choices, inferredRarity } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
+      const { choices, inferredRarity, cardCount } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
         minConfidence: 0.58,
         allAugments,
+        windowRect: scan.windowRect,
       });
 
       stateManager.setLastOcrDebug({
@@ -373,8 +374,9 @@ export async function startHexWingServer(
         passUsed: scan.passUsed ?? 'combined',
         windowSource: scan.windowSource ?? 'primary-screen',
         windowRect: scan.windowRect,
-        rawLines: scan.lines.slice(0, 18),
+        rawLines: scan.lines.slice(0, 28),
         matchedCount: choices.length,
+        cardCount,
       });
 
       diagLogger.info('OCRMatch', '手动识图匹配结果', {
@@ -382,6 +384,7 @@ export async function startHexWingServer(
         allAugmentsCount: allAugments.length,
         meanLuma: scan.meanLuma,
         rawCount: scan.lines.length,
+        cardCount,
         matched: choices.map((c) => ({ slot: c.slot, name: c.name, conf: c.confidence })),
       });
 
@@ -396,7 +399,7 @@ export async function startHexWingServer(
           : '（未读取到文字；请确认游戏设为无边框模式，且海克斯三选一弹窗正显示在屏幕上）';
         return stateManager.setOcrError(`未匹配到海克斯卡片${detail}`);
       }
-      return stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
+      return stateManager.setDetectedChoices(choices, inferredRarity, 'screen', cardCount);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return stateManager.setOcrError(message);
@@ -418,14 +421,15 @@ export async function startHexWingServer(
     const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
     const cchappy = await cchappyStore.getHeroData(champ);
     const allAugments = hexDataStore.getAllAugmentMeta();
-    const { choices, inferredRarity } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
+    const { choices, inferredRarity, cardCount } = matchAugmentChoices(scan.lines, aramhex, cchappy, {
       minConfidence: 0.58,
       allAugments,
+      windowRect: scan.windowRect,
     });
 
     const passesConfidenceGate =
       choices.length >= 2 &&
-      (choices.length === 3 || choices.some((c) => c.confidence >= 0.72));
+      (choices.length >= 3 || choices.some((c) => c.confidence >= 0.72));
     if (!passesConfidenceGate) {
       const now = Date.now();
       if (now - lastUnmatchedDebugAt >= 5000) {
@@ -434,7 +438,7 @@ export async function startHexWingServer(
           champId: champ.id,
           allAugmentsCount: allAugments.length,
           meanLuma: scan.meanLuma,
-          rawTexts: scan.lines.map((l) => l.text).slice(0, 10),
+          rawTexts: scan.lines.map((l) => l.text).slice(0, 12),
           partialMatched: choices.map((c) => ({ slot: c.slot, name: c.name, conf: c.confidence })),
         });
         stateManager.setLastOcrDebug({
@@ -443,16 +447,18 @@ export async function startHexWingServer(
           passUsed: scan.passUsed ?? 'title-band',
           windowSource: scan.windowSource ?? 'game-window',
           windowRect: scan.windowRect,
-          rawLines: scan.lines.slice(0, 18),
+          rawLines: scan.lines.slice(0, 28),
           matchedCount: choices.length,
+          cardCount,
         });
       }
       return false;
     }
 
-    diagLogger.info('OCRMatch', '自动识图命中海克斯三选一', {
+    diagLogger.info('OCRMatch', cardCount === 4 ? '自动识图命中海克斯四选一' : '自动识图命中海克斯三选一', {
       champId: champ.id,
       inferredRarity,
+      cardCount,
       choices: choices.map((c) => ({
         slot: c.slot,
         name: c.name,
@@ -468,21 +474,22 @@ export async function startHexWingServer(
       passUsed: scan.passUsed ?? 'title-band',
       windowSource: scan.windowSource ?? 'game-window',
       windowRect: scan.windowRect,
-      rawLines: scan.lines.slice(0, 18),
+      rawLines: scan.lines.slice(0, 28),
       matchedCount: choices.length,
+      cardCount,
     });
 
-    const prevIds = cur.detectedChoices
-      .map((c) => c.augmentId)
+    const prevKey = cur.detectedChoices
+      .map((c) => `${c.slot}:${c.augmentId}`)
       .sort()
       .join(',');
-    const nextIds = choices
-      .map((c) => c.augmentId)
+    const nextKey = choices
+      .map((c) => `${c.slot}:${c.augmentId}`)
       .sort()
       .join(',');
-    if (prevIds && prevIds === nextIds) return true;
+    if (prevKey && prevKey === nextKey && (cur.detectedCardCount ?? 3) === cardCount) return true;
 
-    stateManager.setDetectedChoices(choices, inferredRarity, 'screen');
+    stateManager.setDetectedChoices(choices, inferredRarity, 'screen', cardCount);
     return true;
   };
 
@@ -594,7 +601,8 @@ export async function startHexWingServer(
   });
 
   app.post('/api/ocr/simulate', async (req, res) => {
-    const body = (req.body ?? {}) as { rarity?: AugmentRarity };
+    const body = (req.body ?? {}) as { rarity?: AugmentRarity; count?: 3 | 4 };
+    const cardCount: 3 | 4 = body.count === 4 ? 4 : 3;
     const currentId = stateManager.getState().currentChampionId ?? 901;
     const champ = registry.getById(currentId) ?? registry.getAll()[0];
     if (!champ) {
@@ -616,13 +624,24 @@ export async function startHexWingServer(
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    const sample = pool.slice(0, 3);
+    const sample = pool.slice(0, cardCount);
+    const cx3 = [0.25, 0.5, 0.75];
+    const cx4 = [0.21, 0.4, 0.6, 0.79];
     const lines: OcrTextLine[] = sample.map((a, idx) => ({
       text: a.name,
-      cx: idx === 0 ? 0.25 : idx === 1 ? 0.5 : 0.75,
+      cx: (cardCount === 4 ? cx4 : cx3)[idx] ?? 0.5,
     }));
-    const { choices, inferredRarity } = matchAugmentChoices(lines, aramhex, cchappy);
-    const state = stateManager.setDetectedChoices(choices, inferredRarity ?? targetRarity, 'simulator');
+    const { choices, inferredRarity, cardCount: matchedCount } = matchAugmentChoices(
+      lines,
+      aramhex,
+      cchappy,
+    );
+    const state = stateManager.setDetectedChoices(
+      choices,
+      inferredRarity ?? targetRarity,
+      'simulator',
+      matchedCount,
+    );
     res.json({ state });
   });
 

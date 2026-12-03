@@ -278,7 +278,13 @@ export class GameOverlayManager {
         dipRect = physRect;
       }
     }
-    const layout = computeCardBadgeStripLayout(dipRect);
+    const cardCount: 3 | 4 =
+      state.detectedCardCount === 4 ||
+      (state.detectedChoices?.length ?? 0) >= 4 ||
+      (state.detectedChoices?.some((c) => c.slot === 3) ?? false)
+        ? 4
+        : 3;
+    const layout = computeCardBadgeStripLayout(dipRect, cardCount);
     return {
       x: layout.x,
       y: layout.y,

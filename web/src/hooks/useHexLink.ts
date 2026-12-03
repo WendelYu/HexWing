@@ -57,6 +57,7 @@ const INITIAL_STATE: LiveState = {
   stageRarities: {},
   rarityAutoDetectEnabled: false,
   detectedChoices: [],
+  detectedCardCount: 3,
   detectedAt: null,
   ocrBusy: false,
   ocrError: null,

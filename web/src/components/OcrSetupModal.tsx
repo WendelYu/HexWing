@@ -409,10 +409,16 @@ export function OcrSetupModal({
                   </span>
                 </div>
                 <div className="ocr-debug-lines">
-                  {lastOcrDebug.rawLines.length > 0
+                    {lastOcrDebug.rawLines.length > 0
                     ? lastOcrDebug.rawLines
                         .map((l) =>
-                          `${l.slotHint !== undefined ? `[卡${l.slotHint + 1}]` : `[x=${l.cx.toFixed(2)}]`} ${l.text}`,
+                          `${
+                            l.slotHint !== undefined
+                              ? l.layoutHint
+                                ? `[${l.layoutHint}卡·卡${l.slotHint + 1}]`
+                                : `[卡${l.slotHint + 1}]`
+                              : `[x=${l.cx.toFixed(2)}]`
+                          } ${l.text}`,
                         )
                         .join('  |  ')
                     : '（本次画面未读取到任何中文文字）'}

@@ -162,6 +162,10 @@
       align-items: flex-end;
       pointer-events: none;
     }
+    .strip.cols-4 .slot {
+      flex: 0 0 20.22%;
+      width: 20.22%;
+    }
     .badge-card {
       position: relative;
       width: 100%;
@@ -484,15 +488,16 @@
           html += '</div></div>';
         }
 
-        var bySlot = { 0: null, 1: null, 2: null };
+        var cardCount = (state.detectedCardCount === 4 || choices.length >= 4 || choices.some(function (c) { return c && c.slot === 3; })) ? 4 : 3;
+        var bySlot = { 0: null, 1: null, 2: null, 3: null };
         for (var i = 0; i < choices.length; i++) {
           var ch = choices[i];
-          if (ch && (ch.slot === 0 || ch.slot === 1 || ch.slot === 2)) {
+          if (ch && typeof ch.slot === 'number' && ch.slot >= 0 && ch.slot < cardCount) {
             bySlot[ch.slot] = ch;
           }
         }
-        html += '<div class="strip">';
-        for (var s = 0; s < 3; s++) {
+        html += '<div class="strip' + (cardCount === 4 ? ' cols-4' : '') + '">';
+        for (var s = 0; s < cardCount; s++) {
           html += '<div class="slot">' + renderBadge(bySlot[s]) + '</div>';
         }
         html += '</div>';

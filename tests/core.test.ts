@@ -675,6 +675,11 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes("if ($c -eq 'BURST')"));
   assert.ok(worker.includes('0.370'));
   assert.ok(worker.includes('0.375'));
+  assert.ok(worker.includes('0.715'));
+  assert.ok(worker.includes('activeCols4'));
+  assert.ok(worker.includes('layoutHint'));
+  assert.ok(worker.includes('-0.513'));
+  assert.ok(worker.includes('0.513'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
 });
 
@@ -1455,4 +1460,280 @@ test('evaluateSummonerSpellReminder alerts when Snowball or recommended spells a
     }),
     null,
   );
+});
+
+test('matchAugmentChoices detects 4-card augment rounds across 16:10, ultrawide, partial matches, and mixed layoutHint', () => {
+  const detail: HeroHexDetail = {
+    championId: 799,
+    patch: '16.23',
+    heroWinRate: 0.5,
+    augments: {
+      prismatic: [],
+      gold: [
+        {
+          id: '3101',
+          name: '面包和果酱',
+          rarity: 'gold',
+          winRate: 0.515,
+          delta: 0.015,
+          games: 2200,
+          lowSample: false,
+          tier: 'A',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '3102',
+          name: '星界躯体',
+          rarity: 'gold',
+          winRate: 0.48,
+          delta: -0.02,
+          games: 2800,
+          lowSample: false,
+          tier: 'B',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '3103',
+          name: '吸元秘术',
+          rarity: 'gold',
+          winRate: 0.545,
+          delta: 0.045,
+          games: 3400,
+          lowSample: false,
+          tier: 'S+',
+          isMustPick: true,
+          isTrap: false,
+        },
+        {
+          id: '3104',
+          name: '面包和黄油',
+          rarity: 'gold',
+          winRate: 0.495,
+          delta: -0.005,
+          games: 1900,
+          lowSample: false,
+          tier: 'A',
+          isMustPick: false,
+          isTrap: false,
+        },
+        {
+          id: '3105',
+          name: '鼓声暴起 低音轰鸣',
+          rarity: 'gold',
+          winRate: 0.573,
+          delta: 0.073,
+          games: 4100,
+          lowSample: false,
+          tier: 'S+',
+          isMustPick: true,
+          isTrap: false,
+        },
+        {
+          id: '3106',
+          name: '升级：耀光',
+          rarity: 'gold',
+          winRate: 0.458,
+          delta: -0.042,
+          games: 3000,
+          lowSample: false,
+          tier: 'C',
+          isMustPick: false,
+          isTrap: true,
+        },
+      ],
+      silver: [],
+    },
+    coreBuilds: [],
+    spells: [],
+    topItems: [],
+  };
+
+  // 16:10 (2560x1600): 4 cards at dxH = -0.513, -0.171, +0.171, +0.513 -> cx = 0.1794, 0.3931, 0.6069, 0.8206
+  const rect1610 = { x: 0, y: 0, w: 2560, h: 1600 };
+  const full4 = matchAugmentChoices(
+    [
+      { text: '面包和果酱', cx: 0.1794, cy: 0.42, dxH: -0.513, slotHint: 0, layoutHint: 4 },
+      { text: '星界躯体', cx: 0.3931, cy: 0.42, dxH: -0.171, slotHint: 1, layoutHint: 4 },
+      { text: '吸元秘术', cx: 0.6069, cy: 0.42, dxH: 0.171, slotHint: 2, layoutHint: 4 },
+      { text: '面包和黄油', cx: 0.8206, cy: 0.42, dxH: 0.513, slotHint: 3, layoutHint: 4 },
+    ],
+    detail,
+    null,
+    { windowRect: rect1610 },
+  );
+  assert.equal(full4.cardCount, 4);
+  assert.equal(full4.inferredRarity, 'gold');
+  assert.deepEqual(
+    full4.choices.map((c) => ({ slot: c.slot, name: c.name, rec: c.recommended })),
+    [
+      { slot: 0, name: '面包和果酱', rec: false },
+      { slot: 1, name: '星界躯体', rec: false },
+      { slot: 2, name: '吸元秘术', rec: true },
+      { slot: 3, name: '面包和黄油', rec: false },
+    ],
+  );
+
+  // Same 4 cards using cx + windowRect only (Pass 1 lines without dxH or layoutHint)
+  const full4FromCx = matchAugmentChoices(
+    [
+      { text: '面包和果酱', cx: 0.1794, cy: 0.42 },
+      { text: '星界躯体', cx: 0.3931, cy: 0.42 },
+      { text: '吸元秘术', cx: 0.6069, cy: 0.42 },
+      { text: '面包和黄油', cx: 0.8206, cy: 0.42 },
+    ],
+    detail,
+    null,
+    { windowRect: rect1610 },
+  );
+  assert.equal(full4FromCx.cardCount, 4);
+  assert.deepEqual(
+    full4FromCx.choices.map((c) => c.slot),
+    [0, 1, 2, 3],
+  );
+
+  // Partial 4-card recognition: only middle 2 cards (must map to slots 1 & 2, not 3-card 0 & 2)
+  const partialMid2 = matchAugmentChoices(
+    [
+      { text: '星界躯体', cx: 0.3931, cy: 0.42, dxH: -0.171 },
+      { text: '吸元秘术', cx: 0.6069, cy: 0.42, dxH: 0.171 },
+    ],
+    detail,
+    null,
+    { windowRect: rect1610 },
+  );
+  assert.equal(partialMid2.cardCount, 4);
+  assert.deepEqual(
+    partialMid2.choices.map((c) => ({ slot: c.slot, name: c.name })),
+    [
+      { slot: 1, name: '星界躯体' },
+      { slot: 2, name: '吸元秘术' },
+    ],
+  );
+
+  // Partial 4-card recognition: 3 of 4 cards (slots 0, 1, 2)
+  const partial3of4 = matchAugmentChoices(
+    [
+      { text: '面包和果酱', cx: 0.1794, cy: 0.42, dxH: -0.513 },
+      { text: '星界躯体', cx: 0.3931, cy: 0.42, dxH: -0.171 },
+      { text: '吸元秘术', cx: 0.6069, cy: 0.42, dxH: 0.171 },
+    ],
+    detail,
+    null,
+    { windowRect: rect1610 },
+  );
+  assert.equal(partial3of4.cardCount, 4);
+  assert.deepEqual(
+    partial3of4.choices.map((c) => c.slot),
+    [0, 1, 2],
+  );
+
+  // Dual-hypothesis isolation with mixed layoutHint=3 and layoutHint=4 lines
+  const mixed3 = matchAugmentChoices(
+    [
+      { text: '星界躯体', cx: 0.286, dxH: -0.342 },
+      { text: '鼓声暴起 低音轰鸣', cx: 0.5, dxH: 0 },
+      { text: '升级：耀光', cx: 0.714, dxH: 0.342 },
+      { text: '星界躯体', cx: 0.286, dxH: -0.342, slotHint: 0, layoutHint: 3 },
+      { text: '鼓声暴起 低音轰鸣', cx: 0.5, dxH: 0, slotHint: 1, layoutHint: 3 },
+      { text: '升级：耀光', cx: 0.714, dxH: 0.342, slotHint: 2, layoutHint: 3 },
+      { text: '星界躯体', cx: 0.393, dxH: -0.171, slotHint: 1, layoutHint: 4 },
+      { text: '升级：耀光', cx: 0.607, dxH: 0.171, slotHint: 2, layoutHint: 4 },
+    ],
+    detail,
+    null,
+    { windowRect: rect1610 },
+  );
+  assert.equal(mixed3.cardCount, 3);
+  assert.deepEqual(
+    mixed3.choices.map((c) => c.slot),
+    [0, 1, 2],
+  );
+
+  // Ultrawide 21:9 (2560x1080) 3-card and 4-card matching via windowRect
+  const rect219 = { x: 0, y: 0, w: 2560, h: 1080 };
+  const aspect219 = 2560 / 1080;
+  const uw3 = matchAugmentChoices(
+    [
+      { text: '星界躯体', cx: 0.5 - 0.342 / aspect219 },
+      { text: '鼓声暴起 低音轰鸣', cx: 0.5 },
+      { text: '升级：耀光', cx: 0.5 + 0.342 / aspect219 },
+    ],
+    detail,
+    null,
+    { windowRect: rect219 },
+  );
+  assert.equal(uw3.cardCount, 3);
+  assert.equal(uw3.choices.length, 3);
+
+  const uw4 = matchAugmentChoices(
+    [
+      { text: '面包和果酱', cx: 0.5 - 0.513 / aspect219 },
+      { text: '星界躯体', cx: 0.5 - 0.171 / aspect219 },
+      { text: '吸元秘术', cx: 0.5 + 0.171 / aspect219 },
+      { text: '面包和黄油', cx: 0.5 + 0.513 / aspect219 },
+    ],
+    detail,
+    null,
+    { windowRect: rect219 },
+  );
+  assert.equal(uw4.cardCount, 4);
+  assert.deepEqual(
+    uw4.choices.map((c) => c.slot),
+    [0, 1, 2, 3],
+  );
+});
+
+test('computeCardBadgeStripLayout aligns 4 card badges cleanly and LiveStateManager tracks detectedCardCount', () => {
+  for (const rect of [
+    { x: 0, y: 0, width: 1707, height: 1067 },
+    { x: 0, y: 0, width: 1920, height: 1080 },
+    { x: 0, y: 0, width: 1280, height: 720 },
+  ]) {
+    const layout4 = computeCardBadgeStripLayout(rect, 4);
+    assert.ok(layout4.y >= 6);
+    assert.ok(layout4.y + layout4.height <= Math.round(rect.height * 0.21));
+    assert.ok(layout4.slotWidthPct >= 19.5 && layout4.slotWidthPct <= 21.0);
+    const slotW = (layout4.width * layout4.slotWidthPct) / 100;
+    const center = rect.width / 2;
+    const spacing = rect.height * 0.342;
+    const expectedCenters = [-1.5, -0.5, 0.5, 1.5].map((k) => center + k * spacing);
+    const actualCenters = [0, 1, 2, 3].map(
+      (i) => layout4.x + slotW / 2 + (i * (layout4.width - slotW)) / 3,
+    );
+    for (let i = 0; i < 4; i++) {
+      assert.ok(Math.abs(actualCenters[i] - expectedCenters[i]) <= 2);
+    }
+  }
+
+  const mgr = new LiveStateManager();
+  mgr.setSimulation({ enabled: true, phase: 'InGame', championId: 799 });
+  assert.equal(mgr.getState().detectedCardCount, 3);
+
+  const fourChoices = [0, 1, 2, 3].map((slot) => ({
+    slot: slot as 0 | 1 | 2 | 3,
+    augmentId: String(3101 + slot),
+    name: `海克斯${slot}`,
+    rarity: 'gold' as const,
+    rawText: `海克斯${slot}`,
+    confidence: 1,
+    winRate: 0.5 + slot * 0.01,
+    recommended: slot === 3,
+    reason: '已识别',
+  }));
+  mgr.setDetectedChoices(fourChoices, 'gold', 'screen', 4);
+  assert.equal(mgr.getState().detectedCardCount, 4);
+
+  mgr.clearAutoDetectedChoices();
+  assert.equal(mgr.getState().detectedCardCount, 3);
+
+  mgr.setDetectedChoices(fourChoices, 'gold', 'simulator', 4);
+  assert.equal(mgr.getState().detectedCardCount, 4);
+  mgr.addPickedAugment('3104');
+  assert.equal(mgr.getState().detectedCardCount, 3);
+
+  mgr.setDetectedChoices(fourChoices, 'gold', 'simulator', 4);
+  mgr.clearDetectedChoices();
+  assert.equal(mgr.getState().detectedCardCount, 3);
 });

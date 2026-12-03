@@ -318,8 +318,46 @@ public static class HexWingScreenHelper {
     }
   }
 
-  // Computes Hexsight-style quantized title-band signature + AramHex-style bright-text-on-dark-card evidence + meanLuma.
-  public static void AnalyzeTitleBand(Bitmap bandBmp, out ulong bandHash, out int activeCols, out int meanLuma) {
+  // Computes Hexsight-style quantized title-band signature + AramHex-style bright-text-on-dark-card evidence + meanLuma across 3-card and 4-card layouts.
+  private static int CountActiveColumns(byte[] raw, int w, int h, int stride, int gameH, double[] centerOffsetsH) {
+    double bandCenterX = w / 2.0;
+    double colHalfW = Math.Max(12.0, gameH * 0.115);
+    int colsMatched = 0;
+    for (int s = 0; s < centerOffsetsH.Length; s++) {
+      double colCenter = bandCenterX + centerOffsetsH[s] * gameH;
+      double xStart = Math.Max(0.0, colCenter - colHalfW);
+      double xEnd = Math.Min(w - 1.0, colCenter + colHalfW);
+      if (xEnd - xStart < 8.0) continue;
+      int litCount = 0;
+      int darkCount = 0;
+      int total = 0;
+      for (int r = 0; r < 12; r++) {
+        double ry = 0.16 + (r / 11.0) * 0.68;
+        int py = Math.Min(h - 1, Math.Max(0, (int)(ry * h)));
+        int rowOff = py * stride;
+        for (int c = 0; c < 36; c++) {
+          double fx = xStart + (c / 35.0) * (xEnd - xStart);
+          int px = Math.Min(w - 1, Math.Max(0, (int)Math.Round(fx)));
+          int idx = rowOff + px * 3;
+          int b = raw[idx];
+          int g = raw[idx + 1];
+          int red = raw[idx + 2];
+          int minC = Math.Min(red, Math.Min(g, b));
+          int maxC = Math.Max(red, Math.Max(g, b));
+          int luma = (red * 77 + g * 150 + b * 29) >> 8;
+          total++;
+          if (minC >= 145 || luma >= 175) litCount++;
+          if (maxC <= 85) darkCount++;
+        }
+      }
+      if (litCount >= 5 && total > 0 && ((double)darkCount / total) >= 0.25) {
+        colsMatched++;
+      }
+    }
+    return colsMatched;
+  }
+
+  public static void AnalyzeTitleBand(Bitmap bandBmp, int gameH, out ulong bandHash, out int activeCols, out int meanLuma, out int activeCols3, out int activeCols4) {
     int w = bandBmp.Width;
     int h = bandBmp.Height;
     Rectangle rect = new Rectangle(0, 0, w, h);
@@ -360,37 +398,9 @@ public static class HexWingScreenHelper {
     bandHash = hash;
     meanLuma = lumaSamples > 0 ? (int)(lumaTotal / lumaSamples) : 0;
 
-    double[] colStarts = new double[] { 0.05, 0.38, 0.71 };
-    double[] colEnds   = new double[] { 0.29, 0.62, 0.95 };
-    int colsMatched = 0;
-    for (int s = 0; s < 3; s++) {
-      int litCount = 0;
-      int darkCount = 0;
-      int total = 0;
-      for (int r = 0; r < 12; r++) {
-        double ry = 0.16 + (r / 11.0) * 0.68;
-        int py = Math.Min(h - 1, Math.Max(0, (int)(ry * h)));
-        int rowOff = py * stride;
-        for (int c = 0; c < 36; c++) {
-          double rx = colStarts[s] + (c / 35.0) * (colEnds[s] - colStarts[s]);
-          int px = Math.Min(w - 1, Math.Max(0, (int)(rx * w)));
-          int idx = rowOff + px * 3;
-          int b = raw[idx];
-          int g = raw[idx + 1];
-          int red = raw[idx + 2];
-          int minC = Math.Min(red, Math.Min(g, b));
-          int maxC = Math.Max(red, Math.Max(g, b));
-          int luma = (red * 77 + g * 150 + b * 29) >> 8;
-          total++;
-          if (minC >= 145 || luma >= 175) litCount++;
-          if (maxC <= 85) darkCount++;
-        }
-      }
-      if (litCount >= 5 && total > 0 && ((double)darkCount / total) >= 0.25) {
-        colsMatched++;
-      }
-    }
-    activeCols = colsMatched;
+    activeCols3 = CountActiveColumns(raw, w, h, stride, gameH, new double[] { -0.342, 0.0, 0.342 });
+    activeCols4 = CountActiveColumns(raw, w, h, stride, gameH, new double[] { -0.513, -0.171, 0.171, 0.513 });
+    activeCols = Math.Max(activeCols3, activeCols4);
   }
 
   public static Bitmap ResizeCrop(Bitmap src, int sx, int sy, int sw, int sh, int targetW, int targetH) {
@@ -530,8 +540,8 @@ function Get-HexWingTitleBandGeometry {
   $refW = [Math]::Min($gw, [int][Math]::Round($gh * 16.0 / 9.0))
   $originX = $gx + [int](($gw - $refW) / 2)
   $centerX = [double]$gx + ([double]$gw / 2.0)
-  $halfSpan = [Math]::Round([double]$gh * 0.515)
-  # Tightened title band y = 37.0%..48.5%, x = centerX +- 0.515*H (covers 16:9 + 16:10 titles, cuts off descriptions)
+  $halfSpan = [Math]::Round([double]$gh * 0.715)
+  # Tightened title band y = 37.0%..48.5%, x = centerX +- 0.715*H (covers 3-card and 4-card layouts on 16:9 + 16:10, cuts off descriptions)
   $bxLeft = [Math]::Max($gx, [int][Math]::Round($centerX - $halfSpan))
   $bxRight = [Math]::Min($gx + $gw, [int][Math]::Round($centerX + $halfSpan))
   $bx = $bxLeft
@@ -607,7 +617,9 @@ function Invoke-HexWingDualPassOcr {
     [int]$MaxDim,
     [System.Drawing.Bitmap]$BandBmp,
     [object]$Geom,
-    [bool]$ForceSlotPass
+    [bool]$ForceSlotPass,
+    [int]$ActiveCols3 = 0,
+    [int]$ActiveCols4 = 0
   )
   $allLines = @()
   $passUsed = 'title-band'
@@ -622,16 +634,20 @@ function Invoke-HexWingDualPassOcr {
   $th = [Math]::Max(48, [int][Math]::Round($BandBmp.Height * $scale))
 
   $scaledBand = [HexWingScreenHelper]::ResizeCrop($BandBmp, 0, 0, $BandBmp.Width, $BandBmp.Height, $tw, $th)
+  $centerX = [double]$Geom.gx + ([double]$Geom.gw / 2.0)
   $bandLines = @()
   try {
     $rawBand = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $scaledBand
     foreach ($ln in $rawBand) {
       if (-not $ln -or -not $ln.text) { continue }
-      $normCx = (([double]$Geom.bx - [double]$Geom.gx) + ([double]$ln.fx * [double]$Geom.bw)) / [double][Math]::Max(1, $Geom.gw)
+      $absCx = [double]$Geom.bx + ([double]$ln.fx * [double]$Geom.bw)
+      $normCx = ($absCx - [double]$Geom.gx) / [double][Math]::Max(1, $Geom.gw)
+      $dxH = ($absCx - $centerX) / [double][Math]::Max(1, $Geom.gh)
       $bandLines += [PSCustomObject]@{
         text = $ln.text
         cx = [Math]::Round($normCx, 4)
         cy = [Math]::Round([double]$ln.fy, 4)
+        dxH = [Math]::Round($dxH, 4)
       }
     }
   } finally {
@@ -645,58 +661,105 @@ function Invoke-HexWingDualPassOcr {
     if ($ln.text -match '\p{IsCJKUnifiedIdeographs}') { $hasCjk = $true; break }
   }
 
-  # Pass 2: AramHex verified 3-card individual title crops (title-only + high-contrast inverted fallback)
+  # Pass 2: Individual card title crops for 3-card and/or 4-card layouts (title-only + high-contrast inverted fallback)
   if ($ForceSlotPass -or $hasCjk) {
     $passUsed = if ($bandLines.Count -gt 0) { 'combined' } else { 'slot-crops' }
-    $slotWidth = [int][Math]::Round($Geom.gh * 0.31)
+    $centers3 = @(-0.342, 0.0, 0.342)
+    $centers4 = @(-0.513, -0.171, 0.171, 0.513)
+    $hits3Map = @{}
+    $hits4Map = @{}
+    $outerWingCjk = $false
+    $centerCardCjk = $false
+
+    foreach ($ln in $bandLines) {
+      if (-not ($ln.text -match '\p{IsCJKUnifiedIdeographs}')) { continue }
+      $d = [double]$ln.dxH
+      if ([Math]::Abs($d) -ge 0.43) { $outerWingCjk = $true }
+      if ([Math]::Abs($d) -le 0.085) { $centerCardCjk = $true }
+      for ($i = 0; $i -lt 3; $i++) {
+        if ([Math]::Abs($d - $centers3[$i]) -le 0.115) { $hits3Map[$i] = $true }
+      }
+      for ($i = 0; $i -lt 4; $i++) {
+        if ([Math]::Abs($d - $centers4[$i]) -le 0.115) { $hits4Map[$i] = $true }
+      }
+    }
+
+    $bandHits3 = $hits3Map.Count
+    $bandHits4 = $hits4Map.Count
+
+    $prefer4 = ($bandHits4 -ge 3) -or ($outerWingCjk -and -not $centerCardCjk) -or ($ActiveCols4 -ge 3 -and $ActiveCols4 -gt $ActiveCols3)
+    $prefer3 = ($bandHits3 -ge 2 -and $centerCardCjk -and -not $outerWingCjk) -or ($ActiveCols3 -ge 3 -and $ActiveCols3 -ge $ActiveCols4 -and -not $outerWingCjk)
+
+    if ($prefer4 -and -not $prefer3) {
+      $layoutsToRun = @(4)
+    } elseif ($prefer3 -and -not $prefer4) {
+      $layoutsToRun = @(3)
+    } elseif ($ForceSlotPass -and ($ActiveCols4 -ge 2 -or $bandHits4 -ge 2 -or $outerWingCjk)) {
+      $layoutsToRun = @(4, 3)
+    } elseif ($ActiveCols4 -gt $ActiveCols3 -or $bandHits4 -gt $bandHits3 -or $outerWingCjk) {
+      $layoutsToRun = @(4)
+    } else {
+      $layoutsToRun = @(3)
+    }
+
+    $slotWidth = [int][Math]::Round($Geom.gh * 0.305)
     $slotSpacing = [double]$Geom.gh * 0.342
-    $centerX = [double]$Geom.gx + ([double]$Geom.gw / 2.0)
     $slotTopAbs = [int]$Geom.gy + [int][Math]::Round($Geom.gh * 0.375)
     $slotH = [Math]::Max(36, [int][Math]::Round($Geom.gh * 0.105))
     $relY = $slotTopAbs - [int]$Geom.by
 
-    for ($slot = 0; $slot -lt 3; $slot++) {
-      $slotCxAbs = $centerX + ($slot - 1) * $slotSpacing
-      $relX = [int][Math]::Round($slotCxAbs - ($slotWidth / 2.0) - [double]$Geom.bx)
-      $sScale = 200.0 / [double]$slotH
-      if ($sScale -lt 1.0) { $sScale = 1.0 }
-      if ($sScale -gt 2.0) { $sScale = 2.0 }
-      $maxSlotScaleW = ([double]$MaxDim - 16.0) / [double]$slotWidth
-      if ($sScale -gt $maxSlotScaleW) { $sScale = $maxSlotScaleW }
-      $stw = [Math]::Max(64, [int][Math]::Round($slotWidth * $sScale))
-      $sth = [Math]::Max(48, [int][Math]::Round($slotH * $sScale))
-      $slotBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $relX, $relY, $slotWidth, $slotH, $stw, $sth)
-      try {
-        $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
-        $cjkMatches = 0
-        foreach ($ln in $slotRes) {
-          if ($ln -and $ln.text) {
-            $cjkMatches += ([regex]::Matches($ln.text, '\p{IsCJKUnifiedIdeographs}')).Count
-          }
-        }
-        if ($cjkMatches -lt 2) {
-          $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
-          try {
-            $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp
-            if ($invRes -and $invRes.Count -gt 0) {
-              $slotRes = @($slotRes) + @($invRes)
+    foreach ($layoutCount in $layoutsToRun) {
+      $halfCount = ([double]$layoutCount - 1.0) / 2.0
+      for ($slot = 0; $slot -lt $layoutCount; $slot++) {
+        $offsetSlots = [double]$slot - $halfCount
+        $slotCxAbs = $centerX + $offsetSlots * $slotSpacing
+        $relX = [int][Math]::Round($slotCxAbs - ($slotWidth / 2.0) - [double]$Geom.bx)
+        $cropX = [Math]::Max(0, [Math]::Min($BandBmp.Width - 1, $relX))
+        $cropW = [Math]::Max(1, [Math]::Min($BandBmp.Width - $cropX, $slotWidth))
+        $sScale = 200.0 / [double]$slotH
+        if ($sScale -lt 1.0) { $sScale = 1.0 }
+        if ($sScale -gt 2.0) { $sScale = 2.0 }
+        $maxSlotScaleW = ([double]$MaxDim - 16.0) / [double]$cropW
+        if ($sScale -gt $maxSlotScaleW) { $sScale = $maxSlotScaleW }
+        $stw = [Math]::Max(64, [int][Math]::Round($cropW * $sScale))
+        $sth = [Math]::Max(48, [int][Math]::Round($slotH * $sScale))
+        $slotBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $cropX, $relY, $cropW, $slotH, $stw, $sth)
+        try {
+          $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
+          $cjkMatches = 0
+          foreach ($ln in $slotRes) {
+            if ($ln -and $ln.text) {
+              $cjkMatches += ([regex]::Matches($ln.text, '\p{IsCJKUnifiedIdeographs}')).Count
             }
-          } finally {
-            $invBmp.Dispose()
           }
-        }
-        $slotNormCx = if ($slot -eq 0) { 0.31 } elseif ($slot -eq 1) { 0.50 } else { 0.69 }
-        foreach ($ln in $slotRes) {
-          if (-not $ln -or -not $ln.text) { continue }
-          $allLines += [PSCustomObject]@{
-            text = $ln.text
-            cx = $slotNormCx
-            cy = [Math]::Round(0.15 + ([double]$ln.fy * 0.65), 4)
-            slotHint = $slot
+          if ($cjkMatches -lt 2) {
+            $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
+            try {
+              $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp
+              if ($invRes -and $invRes.Count -gt 0) {
+                $slotRes = @($slotRes) + @($invRes)
+              }
+            } finally {
+              $invBmp.Dispose()
+            }
           }
+          foreach ($ln in $slotRes) {
+            if (-not $ln -or -not $ln.text) { continue }
+            $lineAbsX = [double]$Geom.bx + [double]$cropX + ([double]$ln.fx * [double]$cropW)
+            $lineNormCx = ($lineAbsX - [double]$Geom.gx) / [double][Math]::Max(1, $Geom.gw)
+            $lineDxH = ($lineAbsX - $centerX) / [double][Math]::Max(1, $Geom.gh)
+            $allLines += [PSCustomObject]@{
+              text = $ln.text
+              cx = [Math]::Round($lineNormCx, 4)
+              cy = [Math]::Round(0.15 + ([double]$ln.fy * 0.65), 4)
+              dxH = [Math]::Round($lineDxH, 4)
+              slotHint = $slot
+              layoutHint = $layoutCount
+            }
+          }
+        } finally {
+          $slotBmp.Dispose()
         }
-      } finally {
-        $slotBmp.Dispose()
       }
     }
   }
@@ -749,9 +812,9 @@ $gfx = [System.Drawing.Graphics]::FromImage($bmp)
 try {
   $gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $bmp.Size)
   $null = [HexWingScreenHelper]::MaskOverlayWindow($bmp, $geom.bx, $geom.by)
-  [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
-  [HexWingScreenHelper]::AnalyzeTitleBand($bmp, [ref]$bh, [ref]$ac, [ref]$ml)
-  $ocr = Invoke-HexWingDualPassOcr -Engine $res.engine -MaxDim $res.maxDim -BandBmp $bmp -Geom $geom -ForceSlotPass $true
+  [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0; [int]$ac3 = 0; [int]$ac4 = 0
+  [HexWingScreenHelper]::AnalyzeTitleBand($bmp, $geom.gh, [ref]$bh, [ref]$ac, [ref]$ml, [ref]$ac3, [ref]$ac4)
+  $ocr = Invoke-HexWingDualPassOcr -Engine $res.engine -MaxDim $res.maxDim -BandBmp $bmp -Geom $geom -ForceSlotPass $true -ActiveCols3 $ac3 -ActiveCols4 $ac4
   $out = [PSCustomObject]@{
     passUsed = $ocr.passUsed
     windowSource = $win.source
@@ -872,9 +935,9 @@ try {
           Ensure-BandBitmap -w $geom.bw -h $geom.bh
           $script:gfx.CopyFromScreen($geom.bx, $geom.by, 0, 0, $script:bmp.Size)
           $null = [HexWingScreenHelper]::MaskOverlayWindow($script:bmp, $geom.bx, $geom.by)
-          [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0
-          [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bh, [ref]$ac, [ref]$ml)
-          $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $true
+          [uint64]$bh = 0; [int]$ac = 0; [int]$ml = 0; [int]$ac3 = 0; [int]$ac4 = 0
+          [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, $geom.gh, [ref]$bh, [ref]$ac, [ref]$ml, [ref]$ac3, [ref]$ac4)
+          $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $true -ActiveCols3 $ac3 -ActiveCols4 $ac4
           $ocrRuns++
           $lastOcrLineCount = @($ocr.lines).Count
           Emit-WorkerJson -Obj ([PSCustomObject]@{
@@ -954,7 +1017,9 @@ try {
       [uint64]$bandHash = 0
       [int]$activeCols = 0
       [int]$meanLuma = 0
-      [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, [ref]$bandHash, [ref]$activeCols, [ref]$meanLuma)
+      [int]$activeCols3 = 0
+      [int]$activeCols4 = 0
+      [HexWingScreenHelper]::AnalyzeTitleBand($script:bmp, $geom.gh, [ref]$bandHash, [ref]$activeCols, [ref]$meanLuma, [ref]$activeCols3, [ref]$activeCols4)
 
       $hashUnchanged = $hasLastOcrHash -and ($bandHash -eq $lastOcrHash)
       if ($hashUnchanged) {
@@ -973,7 +1038,7 @@ try {
         $idleTicksSinceOcr = 0
 
         $forceSlots = $cardsShowing -or $inBurst -or ($activeCols -ge 2)
-        $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $forceSlots
+        $ocr = Invoke-HexWingDualPassOcr -Engine $engine -MaxDim $maxDim -BandBmp $script:bmp -Geom $geom -ForceSlotPass $forceSlots -ActiveCols3 $activeCols3 -ActiveCols4 $activeCols4
         $ocrRuns++
         $lastOcrLineCount = @($ocr.lines).Count
 
@@ -996,6 +1061,8 @@ try {
           windowRect = [PSCustomObject]@{ x = $win.x; y = $win.y; w = $win.w; h = $win.h }
           meanLuma = $meanLuma
           activeCols = $activeCols
+          activeCols3 = $activeCols3
+          activeCols4 = $activeCols4
           inBurst = $inBurst
           cardsShowing = $cardsShowing
           ocrRuns = $ocrRuns
@@ -1034,8 +1101,14 @@ function normalizeOcrLines(raw: unknown): OcrTextLine[] {
     if (typeof obj.cy === 'number' && Number.isFinite(obj.cy)) {
       line.cy = obj.cy;
     }
-    if (obj.slotHint === 0 || obj.slotHint === 1 || obj.slotHint === 2) {
+    if (typeof obj.dxH === 'number' && Number.isFinite(obj.dxH)) {
+      line.dxH = obj.dxH;
+    }
+    if (obj.slotHint === 0 || obj.slotHint === 1 || obj.slotHint === 2 || obj.slotHint === 3) {
       line.slotHint = obj.slotHint;
+    }
+    if (obj.layoutHint === 3 || obj.layoutHint === 4) {
+      line.layoutHint = obj.layoutHint;
     }
     out.push(line);
   }
@@ -1198,7 +1271,7 @@ export async function captureAndOcrAugmentCards(): Promise<OcrScanResult> {
       windowRect: parsed.windowRect,
       meanLuma: parsed.meanLuma,
       lineCount: lines.length,
-      texts: lines.map((l) => l.text).slice(0, 12),
+      texts: lines.map((l) => l.text).slice(0, 16),
     });
     return {
       lines,
@@ -1472,6 +1545,8 @@ export class WindowsOcrService {
         windowFound?: boolean;
         meanLuma?: number;
         activeCols?: number;
+        activeCols3?: number;
+        activeCols4?: number;
         inBurst?: boolean;
         cardsShowing?: boolean;
         ocrRuns?: number;
@@ -1496,6 +1571,8 @@ export class WindowsOcrService {
           windowRect: msg.windowRect,
           meanLuma: msg.meanLuma,
           activeCols: msg.activeCols,
+          activeCols3: msg.activeCols3,
+          activeCols4: msg.activeCols4,
           inBurst: msg.inBurst,
           cardsShowing: msg.cardsShowing,
           ocrRuns: msg.ocrRuns,
@@ -1514,7 +1591,7 @@ export class WindowsOcrService {
             passUsed: result.passUsed,
             meanLuma: result.meanLuma,
             lineCount: result.lines.length,
-            texts: result.lines.map((l) => l.text).slice(0, 12),
+            texts: result.lines.map((l) => l.text).slice(0, 16),
           });
         }
         void Promise.resolve(this.callbacks.onAutoOcrResult(result)).then((matchedCards) => {
@@ -1552,7 +1629,7 @@ export class WindowsOcrService {
           windowRect: msg.windowRect,
           meanLuma: msg.meanLuma,
           lineCount: lines.length,
-          texts: lines.map((l) => l.text).slice(0, 12),
+          texts: lines.map((l) => l.text).slice(0, 16),
         });
         if (this.pendingManual) {
           const p = this.pendingManual;

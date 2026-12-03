@@ -1,5 +1,7 @@
 import type {
+  AugmentCardCount,
   AugmentRarity,
+  AugmentSlotIndex,
   AugmentTier,
   CCHappyHeroData,
   DetectedAugmentChoice,
@@ -11,7 +13,9 @@ export interface OcrTextLine {
   text: string;
   cx: number;
   cy?: number;
-  slotHint?: 0 | 1 | 2;
+  dxH?: number;
+  slotHint?: AugmentSlotIndex;
+  layoutHint?: AugmentCardCount;
 }
 
 export interface GlobalAugmentMeta {
@@ -300,13 +304,33 @@ function buildDictionary(
   return Array.from(byId.values());
 }
 
-function slotOfLine(line: OcrTextLine): 0 | 1 | 2 {
-  if (line.slotHint === 0 || line.slotHint === 1 || line.slotHint === 2) {
-    return line.slotHint;
+const SLOT_SPACING_H = 0.342;
+const CENTERS_3: readonly number[] = [-SLOT_SPACING_H, 0, SLOT_SPACING_H];
+const CENTERS_4: readonly number[] = [
+  -1.5 * SLOT_SPACING_H,
+  -0.5 * SLOT_SPACING_H,
+  0.5 * SLOT_SPACING_H,
+  1.5 * SLOT_SPACING_H,
+];
+
+function lineDxH(line: OcrTextLine, aspectRatio: number): number {
+  if (typeof line.dxH === 'number' && Number.isFinite(line.dxH)) {
+    return line.dxH;
   }
-  if (line.cx < 0.405) return 0;
-  if (line.cx <= 0.595) return 1;
-  return 2;
+  return (line.cx - 0.5) * aspectRatio;
+}
+
+function nearestSlotForDxH(dxH: number, centers: readonly number[]): AugmentSlotIndex {
+  let bestSlot = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < centers.length; i++) {
+    const d = Math.abs(dxH - centers[i]);
+    if (d < bestDist) {
+      bestDist = d;
+      bestSlot = i;
+    }
+  }
+  return bestSlot as AugmentSlotIndex;
 }
 
 function scoreEntryAgainstRaw(normRaw: string, entry: DictionaryEntry): number {
@@ -343,16 +367,21 @@ function isUiOrAnvilNoiseLine(text: string): boolean {
 }
 
 interface LineMatchCandidate {
-  slot: 0 | 1 | 2;
+  slot: AugmentSlotIndex;
   entry: DictionaryEntry;
   score: number;
   rawText: string;
   cy?: number;
+  dxH: number;
+  fromSlotCrop: boolean;
+  explicitLayout?: AugmentCardCount;
 }
 
 function matchBestForSlot(
   lines: OcrTextLine[],
-  slot: 0 | 1 | 2,
+  slot: AugmentSlotIndex,
+  slotCenterDxH: number,
+  aspectRatio: number,
   dict: DictionaryEntry[],
   minConfidence: number,
   preferredRarity?: AugmentRarity,
@@ -363,24 +392,62 @@ function matchBestForSlot(
   if (cleanLines.length === 0) return null;
 
   // Build individual lines and adjacent joined pairs (for wrapped 2-line titles).
-  const probes: Array<{ raw: string; cy?: number }> = [];
-  const seenProbe = new Set<string>();
-  const addProbe = (raw: string, cy?: number) => {
+  const probes: Array<{
+    raw: string;
+    cy?: number;
+    dxH: number;
+    fromSlotCrop: boolean;
+    explicitLayout?: AugmentCardCount;
+  }> = [];
+  const probeIdxByNorm = new Map<string, number>();
+  const addProbe = (
+    raw: string,
+    cy: number | undefined,
+    dxH: number,
+    fromSlotCrop: boolean,
+    explicitLayout?: AugmentCardCount,
+  ) => {
     const norm = normalizeCnText(raw);
-    if (!norm || norm.length > 16 || seenProbe.has(norm)) return;
-    seenProbe.add(norm);
-    probes.push({ raw, cy });
+    if (!norm || norm.length > 16) return;
+    const existingIdx = probeIdxByNorm.get(norm);
+    if (existingIdx !== undefined) {
+      const existing = probes[existingIdx];
+      if (existing.fromSlotCrop && !fromSlotCrop) {
+        probes[existingIdx] = {
+          raw,
+          cy: cy ?? existing.cy,
+          dxH,
+          fromSlotCrop: false,
+          explicitLayout: existing.explicitLayout ?? explicitLayout,
+        };
+      } else if (!existing.explicitLayout && explicitLayout) {
+        existing.explicitLayout = explicitLayout;
+      }
+      return;
+    }
+    probeIdxByNorm.set(norm, probes.length);
+    probes.push({ raw, cy, dxH, fromSlotCrop, explicitLayout });
   };
 
   for (const l of cleanLines) {
-    addProbe(l.text, l.cy);
+    const fromSlotCrop = l.slotHint !== undefined || l.layoutHint !== undefined;
+    addProbe(l.text, l.cy, lineDxH(l, aspectRatio), fromSlotCrop, l.layoutHint);
   }
   for (let i = 0; i < cleanLines.length - 1; i++) {
     const a = cleanLines[i];
     const b = cleanLines[i + 1];
     const closeY = a.cy === undefined || b.cy === undefined || Math.abs(a.cy - b.cy) <= 0.14;
     if (closeY) {
-      addProbe(`${a.text}${b.text}`, a.cy ?? b.cy);
+      const aCrop = a.slotHint !== undefined || a.layoutHint !== undefined;
+      const bCrop = b.slotHint !== undefined || b.layoutHint !== undefined;
+      const dxH = (lineDxH(a, aspectRatio) + lineDxH(b, aspectRatio)) / 2;
+      addProbe(
+        `${a.text}${b.text}`,
+        a.cy ?? b.cy,
+        dxH,
+        aCrop || bCrop,
+        a.layoutHint ?? b.layoutHint,
+      );
     }
   }
 
@@ -413,18 +480,177 @@ function matchBestForSlot(
     // Margin guard (like AramHex NameMatcher): avoid ambiguous fuzzy guesses.
     if (top1.score < 0.95 && top1.score - top2Score < 0.06) continue;
 
-    if (!bestCandidate || top1.score > bestCandidate.score) {
+    const betterCandidate =
+      !bestCandidate ||
+      top1.score > bestCandidate.score ||
+      (top1.score === bestCandidate.score &&
+        ((!probe.fromSlotCrop && bestCandidate.fromSlotCrop) ||
+          (probe.fromSlotCrop === bestCandidate.fromSlotCrop &&
+            Math.abs(probe.dxH - slotCenterDxH) < Math.abs(bestCandidate.dxH - slotCenterDxH))));
+
+    if (betterCandidate) {
       bestCandidate = {
         slot,
         entry: top1.entry,
         score: top1.score,
         rawText: probe.raw,
         cy: probe.cy,
+        dxH: probe.dxH,
+        fromSlotCrop: probe.fromSlotCrop,
+        explicitLayout: probe.explicitLayout,
       };
     }
   }
 
   return bestCandidate;
+}
+
+interface LayoutEvaluation {
+  layoutCount: AugmentCardCount;
+  matches: LineMatchCandidate[];
+  avgErr: number;
+  avgConf: number;
+  hasExplicitLayoutMatch: boolean;
+}
+
+function evaluateLayout(
+  layoutCount: AugmentCardCount,
+  lines: OcrTextLine[],
+  dict: DictionaryEntry[],
+  minConfidence: number,
+  aspectRatio: number,
+  inferredLegacyLayout: AugmentCardCount,
+): LayoutEvaluation {
+  const centers = layoutCount === 4 ? CENTERS_4 : CENTERS_3;
+  const slotLines: OcrTextLine[][] = Array.from({ length: layoutCount }, () => []);
+
+  for (const line of lines) {
+    const text = line.text.trim();
+    if (!text) continue;
+    if (line.layoutHint !== undefined) {
+      if (line.layoutHint !== layoutCount) continue;
+    } else if (line.slotHint !== undefined) {
+      if (layoutCount !== inferredLegacyLayout || line.slotHint >= layoutCount) continue;
+    }
+    const slot: AugmentSlotIndex =
+      line.slotHint !== undefined && line.slotHint < layoutCount
+        ? line.slotHint
+        : nearestSlotForDxH(lineDxH(line, aspectRatio), centers);
+    slotLines[slot].push({ ...line, text });
+  }
+
+  // Pass 1: find best candidate per slot.
+  const initialMatches: Array<LineMatchCandidate | null> = centers.map((center, slot) =>
+    matchBestForSlot(
+      slotLines[slot],
+      slot as AugmentSlotIndex,
+      center,
+      aspectRatio,
+      dict,
+      minConfidence,
+    ),
+  );
+
+  // Determine majority rarity across matched slots to break ties on noisy cards.
+  const rarityCounts: Record<AugmentRarity, number> = { prismatic: 0, gold: 0, silver: 0 };
+  for (const m of initialMatches) {
+    if (m) rarityCounts[m.entry.rarity] += 1;
+  }
+  let majorityRarity: AugmentRarity | undefined;
+  let majorityCount = 0;
+  for (const r of ['prismatic', 'gold', 'silver'] as const) {
+    if (rarityCounts[r] > majorityCount) {
+      majorityCount = rarityCounts[r];
+      majorityRarity = r;
+    }
+  }
+
+  // Pass 2: if >= 2 slots agree on rarity, re-check any unmatched/disagreeing slot with rarity consensus.
+  const dedupById = new Map<string, LineMatchCandidate>();
+  for (let slot = 0; slot < layoutCount; slot++) {
+    let m = initialMatches[slot];
+    if (majorityRarity && majorityCount >= 2 && (!m || m.entry.rarity !== majorityRarity)) {
+      const retry = matchBestForSlot(
+        slotLines[slot],
+        slot as AugmentSlotIndex,
+        centers[slot],
+        aspectRatio,
+        dict,
+        Math.max(0.56, minConfidence - 0.04),
+        majorityRarity,
+      );
+      if (retry && retry.entry.rarity === majorityRarity) {
+        m = retry;
+      }
+    }
+    if (!m) continue;
+    const prev = dedupById.get(m.entry.augmentId);
+    if (
+      !prev ||
+      m.score > prev.score ||
+      (m.score === prev.score &&
+        Math.abs(m.dxH - centers[m.slot]) < Math.abs(prev.dxH - centers[prev.slot]))
+    ) {
+      dedupById.set(m.entry.augmentId, m);
+    }
+  }
+
+  const refinedMatches = Array.from(dedupById.values()).sort((a, b) => a.slot - b.slot);
+
+  // Row-alignment sanity filter when cy coordinates are provided on >=2 matches:
+  // drop extreme vertical outliers (>0.28 away from median cy) that came from non-title areas.
+  const withCy = refinedMatches.filter((m) => m.cy !== undefined);
+  let finalMatches = refinedMatches;
+  if (withCy.length >= 2) {
+    const sortedCy = withCy.map((m) => m.cy!).sort((a, b) => a - b);
+    const medianCy = sortedCy[Math.floor(sortedCy.length / 2)];
+    const aligned = refinedMatches.filter(
+      (m) => m.cy === undefined || Math.abs(m.cy - medianCy) <= 0.28,
+    );
+    if (aligned.length > 0) {
+      finalMatches = aligned;
+    }
+  }
+
+  const avgErr =
+    finalMatches.length > 0
+      ? finalMatches.reduce((acc, m) => acc + Math.abs(m.dxH - centers[m.slot]), 0) /
+        finalMatches.length
+      : 0;
+  const avgConf =
+    finalMatches.length > 0
+      ? finalMatches.reduce((acc, m) => acc + m.score, 0) / finalMatches.length
+      : 0;
+  const hasExplicitLayoutMatch = finalMatches.some(
+    (m) => m.explicitLayout === layoutCount || (layoutCount === 4 && m.slot === 3),
+  );
+
+  return {
+    layoutCount,
+    matches: finalMatches,
+    avgErr,
+    avgConf,
+    hasExplicitLayoutMatch,
+  };
+}
+
+function chooseBestLayout(res3: LayoutEvaluation, res4: LayoutEvaluation): LayoutEvaluation {
+  if (res4.matches.length === 0) return res3;
+  if (res3.matches.length === 0) return res4;
+  if (res4.matches.length > res3.matches.length) return res4;
+  if (res3.matches.length > res4.matches.length) return res3;
+
+  if (res4.matches.length === 1) {
+    return res4.hasExplicitLayoutMatch && !res3.hasExplicitLayoutMatch ? res4 : res3;
+  }
+
+  if (
+    res4.avgErr + 0.03 < res3.avgErr ||
+    (res4.hasExplicitLayoutMatch && !res3.hasExplicitLayoutMatch && res4.avgErr <= res3.avgErr + 0.03)
+  ) {
+    return res4;
+  }
+  return res3;
 }
 
 function formatChoiceReason(
@@ -451,80 +677,35 @@ export function matchAugmentChoices(
   lines: OcrTextLine[],
   aramhex: HeroHexDetail | null,
   cchappy: CCHappyHeroData | null,
-  options?: { minConfidence?: number; allAugments?: GlobalAugmentMeta[] },
-): { choices: DetectedAugmentChoice[]; inferredRarity: AugmentRarity | null } {
+  options?: {
+    minConfidence?: number;
+    allAugments?: GlobalAugmentMeta[];
+    windowRect?: { x: number; y: number; w: number; h: number };
+  },
+): {
+  choices: DetectedAugmentChoice[];
+  inferredRarity: AugmentRarity | null;
+  cardCount: AugmentCardCount;
+} {
   const minConfidence = options?.minConfidence ?? 0.62;
   const dict = buildDictionary(aramhex, cchappy, options?.allAugments);
   if (dict.length === 0 || lines.length === 0) {
-    return { choices: [], inferredRarity: null };
+    return { choices: [], inferredRarity: null, cardCount: 3 };
   }
 
-  const slotLines: [OcrTextLine[], OcrTextLine[], OcrTextLine[]] = [[], [], []];
-  for (const line of lines) {
-    const text = line.text.trim();
-    if (!text) continue;
-    slotLines[slotOfLine(line)].push({ ...line, text });
-  }
+  const aspectRatio =
+    options?.windowRect && options.windowRect.w > 0 && options.windowRect.h > 0
+      ? options.windowRect.w / options.windowRect.h
+      : 16 / 9;
+  const inferredLegacyLayout: AugmentCardCount = lines.some((l) => l.slotHint === 3) ? 4 : 3;
 
-  // Pass 1: find best candidate per slot.
-  const initialMatches: Array<LineMatchCandidate | null> = [0, 1, 2].map((slot) =>
-    matchBestForSlot(slotLines[slot as 0 | 1 | 2], slot as 0 | 1 | 2, dict, minConfidence),
-  );
-
-  // Determine majority rarity across matched slots to break ties on noisy 3rd card.
-  const rarityCounts: Record<AugmentRarity, number> = { prismatic: 0, gold: 0, silver: 0 };
-  for (const m of initialMatches) {
-    if (m) rarityCounts[m.entry.rarity] += 1;
-  }
-  let majorityRarity: AugmentRarity | undefined;
-  let majorityCount = 0;
-  for (const r of ['prismatic', 'gold', 'silver'] as const) {
-    if (rarityCounts[r] > majorityCount) {
-      majorityCount = rarityCounts[r];
-      majorityRarity = r;
-    }
-  }
-
-  // Pass 2: if 2 slots agree on rarity, re-check any unmatched/disagreeing slot with rarity consensus.
-  const refinedMatches: LineMatchCandidate[] = [];
-  const usedIds = new Set<string>();
-  for (const slot of [0, 1, 2] as const) {
-    let m = initialMatches[slot];
-    if (majorityRarity && majorityCount >= 2 && (!m || m.entry.rarity !== majorityRarity)) {
-      const retry = matchBestForSlot(
-        slotLines[slot],
-        slot,
-        dict,
-        Math.max(0.56, minConfidence - 0.04),
-        majorityRarity,
-      );
-      if (retry && retry.entry.rarity === majorityRarity) {
-        m = retry;
-      }
-    }
-    if (m && !usedIds.has(m.entry.augmentId)) {
-      usedIds.add(m.entry.augmentId);
-      refinedMatches.push(m);
-    }
-  }
-
-  // Row-alignment sanity filter when cy coordinates are provided on >=2 non-slotHint matches:
-  // drop extreme vertical outliers (>0.30 away from median cy) that came from non-title areas.
-  const withCy = refinedMatches.filter((m) => m.cy !== undefined);
-  let finalMatches = refinedMatches;
-  if (withCy.length >= 2) {
-    const sortedCy = withCy.map((m) => m.cy!).sort((a, b) => a - b);
-    const medianCy = sortedCy[Math.floor(sortedCy.length / 2)];
-    const aligned = refinedMatches.filter(
-      (m) => m.cy === undefined || Math.abs(m.cy - medianCy) <= 0.28,
-    );
-    if (aligned.length > 0) {
-      finalMatches = aligned;
-    }
-  }
+  const res3 = evaluateLayout(3, lines, dict, minConfidence, aspectRatio, inferredLegacyLayout);
+  const res4 = evaluateLayout(4, lines, dict, minConfidence, aspectRatio, inferredLegacyLayout);
+  const chosen = chooseBestLayout(res3, res4);
+  const finalMatches = chosen.matches;
 
   if (finalMatches.length === 0) {
-    return { choices: [], inferredRarity: null };
+    return { choices: [], inferredRarity: null, cardCount: 3 };
   }
 
   const candidates: Array<Omit<DetectedAugmentChoice, 'recommended' | 'reason'>> = finalMatches.map(
@@ -589,7 +770,7 @@ export function matchAugmentChoices(
     }
   }
 
-  return { choices, inferredRarity };
+  return { choices, inferredRarity, cardCount: chosen.layoutCount };
 }
 
 export function selectBestGuideForAugments(

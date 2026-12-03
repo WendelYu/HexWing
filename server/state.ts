@@ -1,4 +1,5 @@
 import type {
+  AugmentCardCount,
   AugmentRarity,
   AugmentStage,
   DetectedAugmentChoice,
@@ -77,6 +78,7 @@ export class LiveStateManager {
   private activeChoiceStage: AugmentStage | null = null;
   private rarityAutoDetectEnabled: boolean;
   private detectedChoices: DetectedAugmentChoice[] = [];
+  private detectedCardCount: AugmentCardCount = 3;
   private detectedAt: number | null = null;
   private ocrBusy = false;
   private ocrError: string | null = null;
@@ -138,6 +140,7 @@ export class LiveStateManager {
       stageRarities: { ...this.stageRarities },
       rarityAutoDetectEnabled: this.rarityAutoDetectEnabled,
       detectedChoices: this.detectedChoices,
+      detectedCardCount: this.detectedCardCount,
       detectedAt: this.detectedAt,
       ocrBusy: this.ocrBusy,
       ocrError: this.ocrError,
@@ -247,6 +250,7 @@ export class LiveStateManager {
     this.completedStages.clear();
     this.activeChoiceStage = null;
     this.detectedChoices = [];
+    this.detectedCardCount = 3;
     this.detectedAt = null;
     this.ocrError = null;
     this.pickedAugmentIds = [];
@@ -280,6 +284,7 @@ export class LiveStateManager {
       prev.ocrStatus.ready !== next.ocrStatus.ready ||
       prev.ocrStatus.workerState !== next.ocrStatus.workerState ||
       prev.detectedChoices.length !== next.detectedChoices.length ||
+      prev.detectedCardCount !== next.detectedCardCount ||
       prev.ocrError !== next.ocrError
     ) {
       diagLogger.info('State', '状态变更', {
@@ -296,6 +301,7 @@ export class LiveStateManager {
         ocrReady: next.ocrStatus.ready,
         workerState: next.ocrStatus.workerState,
         choices: next.detectedChoices.length,
+        cardCount: next.detectedChoices.length > 0 ? next.detectedCardCount : undefined,
         ocrError: next.ocrError || undefined,
       });
     }
@@ -371,6 +377,7 @@ export class LiveStateManager {
     choices: DetectedAugmentChoice[],
     inferredRarity: AugmentRarity | null,
     source: RaritySource = 'screen',
+    cardCount?: AugmentCardCount,
   ): LiveState {
     const wasEmpty = this.detectedChoices.length === 0 || this.activeChoiceStage === null;
     let targetStage = this.activeChoiceStage ?? this.currentStageValue();
@@ -403,6 +410,8 @@ export class LiveStateManager {
     this.ocrBusy = false;
     this.ocrError = null;
     this.detectedChoices = choices;
+    this.detectedCardCount =
+      cardCount ?? (choices.length >= 4 || choices.some((c) => c.slot === 3) ? 4 : 3);
     this.detectedAt = choices.length > 0 ? Date.now() : null;
     if (inferredRarity) {
       this.activeRarity = inferredRarity;
@@ -422,6 +431,7 @@ export class LiveStateManager {
 
   clearDetectedChoices(): LiveState {
     this.detectedChoices = [];
+    this.detectedCardCount = 3;
     this.detectedAt = null;
     this.ocrError = null;
     this.recomputeAndNotify();
@@ -435,6 +445,7 @@ export class LiveStateManager {
         this.activeChoiceStage = null;
       }
       this.detectedChoices = [];
+      this.detectedCardCount = 3;
       this.detectedAt = null;
       this.ocrError = null;
       this.recomputeAndNotify();
@@ -452,6 +463,7 @@ export class LiveStateManager {
       this.activeChoiceStage = null;
     }
     this.detectedChoices = [];
+    this.detectedCardCount = 3;
     this.detectedAt = null;
     this.ocrError = null;
     this.selectedGuideIndex = null;

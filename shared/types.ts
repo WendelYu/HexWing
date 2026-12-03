@@ -43,8 +43,12 @@ export interface OverlayPositionConfig {
   y?: number;
 }
 
+export type AugmentSlotIndex = 0 | 1 | 2 | 3;
+
+export type AugmentCardCount = 3 | 4;
+
 export interface DetectedAugmentChoice {
-  slot: 0 | 1 | 2;
+  slot: AugmentSlotIndex;
   augmentId: string;
   name: string;
   rarity: AugmentRarity;
@@ -76,8 +80,16 @@ export interface OcrDebugInfo {
   passUsed: 'title-band' | 'slot-crops' | 'combined' | 'none';
   windowSource: 'game-window' | 'primary-screen' | 'none';
   windowRect?: { x: number; y: number; w: number; h: number };
-  rawLines: Array<{ text: string; cx: number; cy?: number; slotHint?: number }>;
+  rawLines: Array<{
+    text: string;
+    cx: number;
+    cy?: number;
+    dxH?: number;
+    slotHint?: number;
+    layoutHint?: AugmentCardCount;
+  }>;
   matchedCount: number;
+  cardCount?: AugmentCardCount;
 }
 
 export interface OcrEnvStatus {
@@ -112,6 +124,7 @@ export interface LiveState {
   stageRarities: StageRarityMap;
   rarityAutoDetectEnabled: boolean;
   detectedChoices: DetectedAugmentChoice[];
+  detectedCardCount?: AugmentCardCount;
   detectedAt: number | null;
   ocrBusy: boolean;
   ocrError: string | null;

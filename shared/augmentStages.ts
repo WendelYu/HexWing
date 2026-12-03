@@ -1,4 +1,5 @@
 import type {
+  AugmentCardCount,
   AugmentRarity,
   AugmentStage,
   DetectedAugmentChoice,
@@ -196,17 +197,20 @@ export interface CardBadgeStripLayout {
   slotWidthPct: number;
 }
 
-export function computeCardBadgeStripLayout(gameDipRect: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}): CardBadgeStripLayout {
+export function computeCardBadgeStripLayout(
+  gameDipRect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  },
+  cardCount: AugmentCardCount = 3,
+): CardBadgeStripLayout {
   const h = Math.max(320, Math.round(gameDipRect.height));
   const gameW = Math.max(480, Math.round(gameDipRect.width));
   const slotSpacing = h * 0.342;
   const cardWidthPx = Math.max(150, Math.round(h * 0.26));
-  const rawWidth = Math.round(slotSpacing * 2 + cardWidthPx);
+  const rawWidth = Math.round(slotSpacing * (cardCount - 1) + cardWidthPx);
   const width = Math.max(320, Math.min(gameW, rawWidth));
   const x = Math.round(gameDipRect.x + (gameW - width) / 2);
   const bottomY = Math.round(gameDipRect.y + h * 0.204);
