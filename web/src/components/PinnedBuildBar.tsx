@@ -156,12 +156,38 @@ export function PinnedBuildBar({
 
           {skillText && <span className="cw-skill-chip">{skillText}</span>}
 
+          {activeOption?.pentakillText && (
+            <span className="cw-skill-chip" style={{ borderColor: 'rgba(192, 132, 252, 0.45)', color: '#e9d5ff', background: 'rgba(168, 85, 247, 0.16)' }}>
+              {activeOption.pentakillText}
+            </span>
+          )}
+
           {spells.length > 0 && (
             <div className="pinned-spells">
               {spells.map((sp) =>
                 sp.iconUrl ? (
                   <img key={String(sp.id)} src={sp.iconUrl} alt={sp.name} title={sp.name} />
                 ) : null,
+              )}
+            </div>
+          )}
+
+          {(activeOption?.startingTip || (activeOption?.startingItems?.length ?? 0) > 0) && (
+            <div className="pinned-sub-items">
+              <span className="pinned-gear-tag start">出门</span>
+              {activeOption?.startingTip ? (
+                <span className="pinned-tip-chip" title={activeOption.startingTip}>
+                  {activeOption.startingTip}
+                </span>
+              ) : (
+                activeOption?.startingItems?.map((it, idx) => (
+                  <img
+                    key={`start-${it.id}-${idx}`}
+                    src={it.iconUrl}
+                    alt={it.name}
+                    title={`出门装 · ${it.name}`}
+                  />
+                ))
               )}
             </div>
           )}
@@ -183,6 +209,20 @@ export function PinnedBuildBar({
               );
             })}
           </div>
+
+          {(activeOption?.optionalItems?.length ?? 0) > 0 && (
+            <div className="pinned-sub-items">
+              <span className="pinned-gear-tag opt">备选</span>
+              {activeOption?.optionalItems?.slice(0, 3).map((it, idx) => (
+                <img
+                  key={`opt-${it.id}-${idx}`}
+                  src={it.iconUrl}
+                  alt={it.name}
+                  title={`备选装备 · ${it.name}`}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>

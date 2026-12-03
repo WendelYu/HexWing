@@ -211,6 +211,70 @@
       margin: 0 1px;
       flex-shrink: 0;
     }
+    .sub-gear-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 3px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      min-width: 0;
+    }
+    .sub-gear-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .sub-gear-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+    .sub-gear-label {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(200, 170, 110, 0.16);
+      color: #fde047;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .sub-gear-label.opt {
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+    }
+    .sub-item-icon {
+      width: 17px;
+      height: 17px;
+      border-radius: 3px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #0b0f17;
+      flex-shrink: 0;
+    }
+    .sub-tip-text {
+      font-size: 9.5px;
+      color: #fde68a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 108px;
+    }
+    .penta-pill {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(168, 85, 247, 0.18);
+      border: 1px solid rgba(192, 132, 252, 0.42);
+      color: #e9d5ff;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
     .spell-alert-bar {
       width: 100%;
       display: flex;
@@ -822,11 +886,22 @@
         return m ? ('主' + m[1].toUpperCase() + '副' + m[2].toUpperCase()) : '';
       }
 
+      function formatPentakillText(guide) {
+        if (!guide) return '';
+        var parts = [];
+        if (guide.pentakillFirstSkill) parts.push('1级' + guide.pentakillFirstSkill);
+        if (guide.pentakillSecondSkill) parts.push('18级' + guide.pentakillSecondSkill);
+        return parts.length ? ('五杀 ' + parts.join('/')) : '';
+      }
+
       function buildOptions(mod) {
         var options = [];
         var cchappy = mod && mod.cchappy ? mod.cchappy : null;
         var aram = mod && mod.aramhex ? mod.aramhex : null;
         var defaultSpells = (aram && aram.spells && aram.spells.length) ? aram.spells[0].spells : [];
+        var defaultGuide = (cchappy && cchappy.guides && cchappy.guides[0]) ? cchappy.guides[0] : null;
+        var defaultStartingItems = (defaultGuide && defaultGuide.startingItems) ? defaultGuide.startingItems.slice(0, 3) : [];
+        var defaultPentakill = formatPentakillText(defaultGuide);
 
         if (cchappy && cchappy.guides && cchappy.guides.length) {
           for (var i = 0; i < cchappy.guides.length; i++) {
@@ -836,6 +911,8 @@
             for (var a = 0; a < all.length; a++) augIds.push(String(all[a].id));
             var baseSkill = g.primarySkill ? ('主' + g.primarySkill + '副' + (g.secondarySkill || '-')) : '';
             var gSpells = (g.summonerSpells && g.summonerSpells.length) ? g.summonerSpells : defaultSpells;
+            var gStart = (g.startingItems && g.startingItems.length) ? g.startingItems.slice(0, 3) : defaultStartingItems;
+            var gPenta = formatPentakillText(g) || defaultPentakill;
             var rawGroups = g.itemGroups || [];
             var groups = [];
             for (var gi = 0; gi < rawGroups.length; gi++) {
@@ -848,11 +925,22 @@
                 var ovSkill = extractSkillFromTitle(grp.title);
                 var cleanT = String(grp.title || '').replace(/[（(]\s*主\s*[QWER]\s*副\s*[QWER]\s*[）)]/gi, '').trim() || grp.title;
                 var dName = g.name === '常规出装' ? cleanT : (g.name + '·' + cleanT);
+                var startTip = '';
+                for (var st = 0; st < grp.items.length; st++) {
+                  if (grp.items[st].tip && grp.items[st].tip.indexOf('出门') >= 0) {
+                    startTip = grp.items[st].tip;
+                    break;
+                  }
+                }
                 options.push({
                   name: dName,
                   skillText: ovSkill || baseSkill,
+                  pentakillText: gPenta,
+                  startingTip: startTip,
                   spells: gSpells,
+                  startingItems: gStart,
                   items: grp.items.slice(0, 6),
+                  optionalItems: (grp.optionalItems || []).slice(0, 4),
                   coreCount: 0,
                   augmentIds: augIds
                 });
@@ -861,14 +949,27 @@
             }
 
             var oneGrp = groups[0];
-            var items = (oneGrp && oneGrp.items && oneGrp.items.length)
-              ? oneGrp.items.slice(0, 6)
-              : ((g.coreItems && g.coreItems.length) ? g.coreItems.slice(0, 6) : ((g.startingItems || []).slice(0, 6)));
+            var srcItems = (oneGrp && oneGrp.items && oneGrp.items.length) ? oneGrp.items : (g.coreItems || []);
+            var singleTip = '';
+            for (var st2 = 0; st2 < srcItems.length; st2++) {
+              if (srcItems[st2].tip && srcItems[st2].tip.indexOf('出门') >= 0) {
+                singleTip = srcItems[st2].tip;
+                break;
+              }
+            }
+            var items = srcItems.length ? srcItems.slice(0, 6) : ((g.startingItems || []).slice(0, 6));
+            var optItems = (oneGrp && oneGrp.optionalItems && oneGrp.optionalItems.length)
+              ? oneGrp.optionalItems.slice(0, 4)
+              : (g.optionalItems || []).slice(0, 4);
             options.push({
               name: g.name,
               skillText: (oneGrp ? extractSkillFromTitle(oneGrp.title) : '') || baseSkill,
+              pentakillText: gPenta,
+              startingTip: singleTip,
               spells: gSpells,
+              startingItems: gStart,
               items: items,
+              optionalItems: optItems,
               coreCount: 0,
               augmentIds: augIds
             });
@@ -890,17 +991,24 @@
             var seenIds = {};
             var seenNames = {};
             var merged = [];
+            var aramOpt = [];
             for (var ci = 0; ci < core.length; ci++) {
               seenIds[String(core[ci].id)] = true;
               seenNames[core[ci].name] = true;
               merged.push(core[ci]);
             }
-            for (var fi = 0; fi < followUps.length && merged.length < 6; fi++) {
+            for (var fi = 0; fi < followUps.length; fi++) {
               var fx = followUps[fi];
               if (seenIds[String(fx.id)] || seenNames[fx.name]) continue;
               seenIds[String(fx.id)] = true;
               seenNames[fx.name] = true;
-              merged.push({ id: fx.id, name: fx.name, iconUrl: fx.iconUrl });
+              if (merged.length < 6) {
+                merged.push({ id: fx.id, name: fx.name, iconUrl: fx.iconUrl });
+              } else if (aramOpt.length < 3) {
+                aramOpt.push({ id: fx.id, name: fx.name, iconUrl: fx.iconUrl });
+              } else {
+                break;
+              }
             }
             var extraCount = Math.max(0, merged.length - core.length);
             options.push({
@@ -908,8 +1016,12 @@
                 ? ('核心' + core.length + '件+' + extraCount + '补装 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)')
                 : ('高胜率核心 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)'),
               skillText: '',
+              pentakillText: defaultPentakill,
+              startingTip: '',
               spells: defaultSpells,
+              startingItems: defaultStartingItems,
               items: merged,
+              optionalItems: aramOpt,
               coreCount: core.length,
               augmentIds: []
             });
@@ -1101,7 +1213,40 @@
           + esc((isAutoReady ? '自动识图已开启，点击立即重识 (' + scanHint + ')' : '立即识别海克斯 (' + scanHint + ')') + buildHint)
           + '">'
           + (isAutoReady ? '<span class="auto-dot"></span>' : '')
-          + esc(btnText) + '</button></div></div>';
+          + esc(btnText) + '</button></div>';
+
+        var startItems = (active && active.startingItems) || [];
+        var startTip = (active && active.startingTip) || '';
+        var optItemsList = (active && active.optionalItems) || [];
+        var pentaText = (active && active.pentakillText) || '';
+        if (startItems.length > 0 || startTip || optItemsList.length > 0 || pentaText) {
+          html += '<div class="sub-gear-row"><div class="sub-gear-left">';
+          if (startTip) {
+            html += '<div class="sub-gear-group" title="' + esc(startTip) + '">'
+              + '<span class="sub-gear-label">出门</span>'
+              + '<span class="sub-tip-text">' + esc(startTip) + '</span>'
+              + '</div>';
+          } else if (startItems.length > 0) {
+            html += '<div class="sub-gear-group"><span class="sub-gear-label">出门</span>';
+            for (var si = 0; si < startItems.length; si++) {
+              html += '<img class="sub-item-icon" src="' + esc(startItems[si].iconUrl) + '" title="出门装 · ' + esc(startItems[si].name) + '" />';
+            }
+            html += '</div>';
+          }
+          if (optItemsList.length > 0) {
+            html += '<div class="sub-gear-group"><span class="sub-gear-label opt">备选</span>';
+            for (var oi = 0; oi < optItemsList.length && oi < 3; oi++) {
+              html += '<img class="sub-item-icon" src="' + esc(optItemsList[oi].iconUrl) + '" title="备选装 · ' + esc(optItemsList[oi].name) + '" />';
+            }
+            html += '</div>';
+          }
+          html += '</div>';
+          if (pentaText) {
+            html += '<span class="penta-pill" title="五杀摇滚推荐：' + esc(pentaText) + '">' + esc(pentaText) + '</span>';
+          }
+          html += '</div>';
+        }
+        html += '</div>';
 
         var spellRem = resolveSpellReminder(state, mod);
         if (spellRem) {

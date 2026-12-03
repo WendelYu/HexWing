@@ -173,9 +173,9 @@ export class GameOverlayManager {
     this.badgeWin = new BrowserWindow({
       title: 'HexWing Card Badges',
       width: 1007,
-      height: 276,
+      height: 206,
       x: 350,
-      y: 21,
+      y: 12,
       transparent: true,
       frame: false,
       alwaysOnTop: true,
@@ -223,11 +223,11 @@ export class GameOverlayManager {
 
     const width = OVERLAY_WIDTH;
     const maxH = Math.max(240, wa.height - 28);
-    let height = 118;
+    let height = 146;
     if (hasChoices) {
-      height = top20Expanded ? Math.min(435, maxH) : Math.min(152, maxH);
+      height = top20Expanded ? Math.min(463, maxH) : Math.min(180, maxH);
     } else if (top20Expanded) {
-      height = Math.min(405, maxH);
+      height = Math.min(433, maxH);
     }
     if (hasSpellReminder) {
       height = Math.min(height + 34, maxH);

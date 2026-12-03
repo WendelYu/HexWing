@@ -1,10 +1,12 @@
-import type { CCHappyHeroData, HeroHexDetail } from './types.js';
+import type { CCHappyGuide, CCHappyHeroData, HeroHexDetail } from './types.js';
 
 export interface PlaystyleOption {
   id: string;
   name: string;
   source: 'cchappy' | 'aramhex';
   skillText: string;
+  pentakillText?: string;
+  startingTip?: string;
   groupTitle?: string;
   coreCount?: number;
   spells: Array<{ id: string | number; name: string; iconUrl: string }>;
@@ -20,6 +22,14 @@ function extractSkillFromTitle(title: string): string {
   return `主${m[1].toUpperCase()}副${m[2].toUpperCase()}`;
 }
 
+function formatPentakillText(guide: CCHappyGuide | undefined): string {
+  if (!guide) return '';
+  const parts: string[] = [];
+  if (guide.pentakillFirstSkill) parts.push(`1级${guide.pentakillFirstSkill}`);
+  if (guide.pentakillSecondSkill) parts.push(`18级${guide.pentakillSecondSkill}`);
+  return parts.length > 0 ? `五杀 ${parts.join('/')}` : '';
+}
+
 /**
  * Combines CCHappy playstyle guides (including multi-group sub-builds like AP vs Crit)
  * and AramHex top core builds (padded with top single completed items up to 6 slots)
@@ -31,6 +41,9 @@ export function buildPlaystyleOptions(
 ): PlaystyleOption[] {
   const options: PlaystyleOption[] = [];
   const defaultAramSpells = aramhex?.spells[0]?.spells ?? [];
+  const defaultGuide = cchappy?.guides?.[0];
+  const defaultStartingItems = defaultGuide?.startingItems?.slice(0, 3) ?? [];
+  const defaultPentakill = formatPentakillText(defaultGuide);
 
   if (cchappy?.guides?.length) {
     for (const guide of cchappy.guides) {
@@ -44,6 +57,9 @@ export function buildPlaystyleOptions(
         ? `主${guide.primarySkill}副${guide.secondarySkill || '-'}`
         : '';
       const spells = guide.summonerSpells.length > 0 ? guide.summonerSpells : defaultAramSpells;
+      const startingItems =
+        guide.startingItems.length > 0 ? guide.startingItems.slice(0, 3) : defaultStartingItems;
+      const pentakillText = formatPentakillText(guide) || defaultPentakill || undefined;
       const groups = guide.itemGroups?.filter((grp) => grp.items.length > 0) ?? [];
 
       if (groups.length > 1) {
@@ -52,16 +68,19 @@ export function buildPlaystyleOptions(
           const cleanTitle = grp.title.replace(/[（(]\s*主\s*[QWER]\s*副\s*[QWER]\s*[）)]/gi, '').trim() || grp.title;
           const displayName =
             guide.name === '常规出装' ? cleanTitle : `${guide.name}·${cleanTitle}`;
+          const startingTip = grp.items.find((it) => it.tip && it.tip.includes('出门'))?.tip;
           options.push({
             id: `cc-${guide.id}-${grp.id}`,
             name: displayName,
             source: 'cchappy',
             skillText: overrideSkill || baseSkillText,
+            pentakillText,
+            startingTip,
             groupTitle: grp.title,
             spells,
             items: grp.items.slice(0, 6),
             optionalItems: grp.optionalItems.slice(0, 4),
-            startingItems: guide.startingItems.slice(0, 3),
+            startingItems,
             augmentIds,
           });
         }
@@ -69,12 +88,12 @@ export function buildPlaystyleOptions(
       }
 
       const singleGroup = groups[0];
+      const groupSourceItems = singleGroup?.items.length ? singleGroup.items : guide.coreItems;
+      const startingTip = groupSourceItems.find((it) => it.tip && it.tip.includes('出门'))?.tip;
       const items =
-        singleGroup?.items.length
-          ? singleGroup.items.slice(0, 6)
-          : guide.coreItems.length > 0
-            ? guide.coreItems.slice(0, 6)
-            : guide.startingItems.slice(0, 6);
+        groupSourceItems.length > 0
+          ? groupSourceItems.slice(0, 6)
+          : guide.startingItems.slice(0, 6);
       const optionalItems =
         singleGroup?.optionalItems.length
           ? singleGroup.optionalItems.slice(0, 4)
@@ -85,11 +104,13 @@ export function buildPlaystyleOptions(
         name: guide.name,
         source: 'cchappy',
         skillText: (singleGroup ? extractSkillFromTitle(singleGroup.title) : '') || baseSkillText,
+        pentakillText,
+        startingTip,
         groupTitle: singleGroup?.title,
         spells,
         items,
         optionalItems,
-        startingItems: guide.startingItems.slice(0, 3),
+        startingItems,
         augmentIds,
       });
     }
@@ -109,17 +130,27 @@ export function buildPlaystyleOptions(
       const seenIds = new Set(core.map((it) => String(it.id)));
       const seenNames = new Set(core.map((it) => it.name));
       const merged = [...core];
+      const aramOptional: Array<{ id: string | number; name: string; iconUrl: string }> = [];
 
       for (const extra of rankedFollowUps) {
-        if (merged.length >= 6) break;
         if (seenIds.has(String(extra.id)) || seenNames.has(extra.name)) continue;
         seenIds.add(String(extra.id));
         seenNames.add(extra.name);
-        merged.push({
-          id: extra.id,
-          name: extra.name,
-          iconUrl: extra.iconUrl,
-        });
+        if (merged.length < 6) {
+          merged.push({
+            id: extra.id,
+            name: extra.name,
+            iconUrl: extra.iconUrl,
+          });
+        } else if (aramOptional.length < 3) {
+          aramOptional.push({
+            id: extra.id,
+            name: extra.name,
+            iconUrl: extra.iconUrl,
+          });
+        } else {
+          break;
+        }
       }
 
       const extraCount = Math.max(0, merged.length - core.length);
@@ -131,9 +162,12 @@ export function buildPlaystyleOptions(
             : `高胜率核心 #${idx + 1} (${wrPct}%)`,
         source: 'aramhex',
         skillText: '',
+        pentakillText: defaultPentakill || undefined,
         coreCount: core.length,
         spells: defaultAramSpells,
         items: merged,
+        optionalItems: aramOptional,
+        startingItems: defaultStartingItems,
         augmentIds: [],
       });
     });

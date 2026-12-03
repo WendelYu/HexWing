@@ -615,6 +615,12 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
   if (guides.length === 0) return <div className="cw-empty">CCHappy 暂无该英雄攻略数据</div>;
   const g = guides[Math.min(guideIdx, guides.length - 1)];
   const itemGroups = g.itemGroups?.filter((grp) => grp.items.length > 0) ?? [];
+  const defaultGuide = guides[0];
+  const displayStarting =
+    g.startingItems.length > 0 ? g.startingItems : (defaultGuide?.startingItems ?? []);
+  const startingInherited = g.startingItems.length === 0 && displayStarting.length > 0;
+  const displaySpells =
+    g.summonerSpells.length > 0 ? g.summonerSpells : (defaultGuide?.summonerSpells ?? []);
 
   return (
     <div className="cw-scroll-list">
@@ -645,7 +651,7 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
             {g.pentakillSecondSkill ? `18级${g.pentakillSecondSkill}` : ''}
           </span>
         )}
-        {g.summonerSpells.map((sp) => (
+        {displaySpells.map((sp) => (
           <span key={sp.id} className="spell-pill">
             {sp.iconUrl && <img src={sp.iconUrl} alt={sp.name} />}
             <span>{sp.name}</span>
@@ -655,11 +661,11 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
 
       {g.notes && <div className="cw-guide-notes">提示：{g.notes}</div>}
 
-      {g.startingItems.length > 0 && (
+      {displayStarting.length > 0 && (
         <div className="cw-item-row">
-          <span className="cw-row-label">出门</span>
+          <span className="cw-row-label">{startingInherited ? '出门(参考)' : '出门'}</span>
           <div className="cw-item-chips">
-            {g.startingItems.map((it) => (
+            {displayStarting.map((it) => (
               <div key={it.id} className="core-item-chip" title={it.description}>
                 <img src={it.iconUrl} alt={it.name} className="core-item-icon" />
                 <span className="core-item-name">{it.name}</span>

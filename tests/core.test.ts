@@ -1243,12 +1243,12 @@ test('LiveStateManager initializes overlayPosition right by default and persists
   assert.deepEqual(mgr.getState().overlayPosition, { mode: 'custom', x: 1180, y: 92 });
 });
 
-test('computeCardBadgeStripLayout aligns Top20 and three card badges cleanly above cards without colliding with OCR band or right HUD', () => {
+test('computeCardBadgeStripLayout aligns Top20 and three card badges strictly above cards without overlapping card top or right HUD', () => {
   // 2560x1600 @ 1.5x Windows DPI -> 1707x1067 DIP
   const layout1610 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1707, height: 1067 });
-  assert.ok(layout1610.y >= 8);
-  assert.ok(layout1610.height >= 240);
-  assert.ok(layout1610.y + layout1610.height < Math.round(1067 * 0.30));
+  assert.ok(layout1610.y >= 6);
+  assert.ok(layout1610.height >= 190);
+  assert.ok(layout1610.y + layout1610.height <= Math.round(1067 * 0.21));
   assert.ok(layout1610.x + layout1610.width <= 1707 - 324 - 12);
 
   const slotW1610 = (layout1610.width * layout1610.slotWidthPct) / 100;
@@ -1260,16 +1260,16 @@ test('computeCardBadgeStripLayout aligns Top20 and three card badges cleanly abo
 
   // 1920x1080 @ 1.0x DIP
   const layout169 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1920, height: 1080 });
-  assert.ok(layout169.y >= 8);
-  assert.ok(layout169.height >= 240);
-  assert.ok(layout169.y + layout169.height < Math.round(1080 * 0.30));
+  assert.ok(layout169.y >= 6);
+  assert.ok(layout169.height >= 190);
+  assert.ok(layout169.y + layout169.height <= Math.round(1080 * 0.21));
   assert.ok(layout169.x + layout169.width <= 1920 - 324 - 12);
 
   // Compact 1280x720 display
   const layout720 = computeCardBadgeStripLayout({ x: 0, y: 0, width: 1280, height: 720 });
-  assert.ok(layout720.y >= 8);
-  assert.ok(layout720.height >= 190);
-  assert.ok(layout720.y + layout720.height < Math.round(720 * 0.30));
+  assert.ok(layout720.y >= 6);
+  assert.ok(layout720.height >= 135);
+  assert.ok(layout720.y + layout720.height <= Math.round(720 * 0.21));
 });
 
 test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and completes AramHex 3-core builds up to 6 items', () => {
@@ -1282,7 +1282,12 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
         name: '常规出装',
         primarySkill: 'Q',
         secondarySkill: 'E',
-        startingItems: [],
+        pentakillFirstSkill: 'Q',
+        pentakillSecondSkill: 'E',
+        startingItems: [
+          { id: 3112, name: '守护者法球', iconUrl: 'i3112' },
+          { id: 1052, name: '增幅典籍', iconUrl: 'i1052' },
+        ],
         summonerSpells: [
           { id: 32, key: 'SummonerSnowball', name: '雪球', iconUrl: 'sp32' },
           { id: 4, key: 'SummonerFlash', name: '闪现', iconUrl: 'sp4' },
@@ -1344,6 +1349,7 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
       { id: '3089', name: '灭世者的死亡之帽', iconUrl: 'i3089', winRate: 0.59, delta: 0.05, games: 800, lowSample: false },
       { id: '3135', name: '虚空之杖', iconUrl: 'i3135', winRate: 0.55, delta: 0.02, games: 700, lowSample: false },
       { id: '4646', name: '风暴狂涌', iconUrl: 'i4646', winRate: 0.54, delta: 0.01, games: 600, lowSample: false },
+      { id: '3152', name: '海克斯科技火箭腰带', iconUrl: 'i3152', winRate: 0.53, delta: 0.01, games: 500, lowSample: false },
     ],
   };
 
@@ -1351,11 +1357,17 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
   assert.equal(opts.length, 3);
   assert.equal(opts[0]?.name, 'AP出装');
   assert.equal(opts[0]?.skillText, '主Q副E');
+  assert.equal(opts[0]?.pentakillText, '五杀 1级Q/18级E');
+  assert.equal(opts[0]?.startingItems?.length, 2);
   assert.equal(opts[1]?.name, '暴击出装');
   assert.equal(opts[1]?.skillText, '主W副E');
+  assert.equal(opts[1]?.startingTip, '出门装守护者+长剑');
   assert.equal(opts[1]?.optionalItems?.length, 2);
   assert.equal(opts[2]?.coreCount, 3);
   assert.equal(opts[2]?.items.length, 6);
+  assert.equal(opts[2]?.startingItems?.length, 2);
+  assert.equal(opts[2]?.optionalItems?.length, 1);
+  assert.equal(opts[2]?.pentakillText, '五杀 1级Q/18级E');
   const ids = opts[2]!.items.map((x) => String(x.id));
   assert.equal(new Set(ids).size, 6);
 });

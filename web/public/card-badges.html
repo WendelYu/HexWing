@@ -22,23 +22,23 @@
       flex-direction: column;
       justify-content: flex-end;
       gap: 6px;
-      padding-bottom: 6px;
+      padding-bottom: 5px;
       pointer-events: none;
     }
     .top20-dock {
       width: 100%;
-      background: rgba(9, 13, 21, 0.92);
-      border: 1px solid rgba(200, 170, 110, 0.5);
-      border-radius: 10px;
-      padding: 6px 8px 7px;
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+      background: rgba(8, 12, 20, 0.82);
+      border: 1px solid rgba(200, 170, 110, 0.42);
+      border-radius: 9px;
+      padding: 4px 7px 5px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.44);
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 4px;
     }
-    .top20-dock.prismatic { border-color: rgba(192, 132, 252, 0.68); }
-    .top20-dock.gold { border-color: rgba(250, 204, 21, 0.68); }
-    .top20-dock.silver { border-color: rgba(203, 213, 225, 0.56); }
+    .top20-dock.prismatic { border-color: rgba(192, 132, 252, 0.56); }
+    .top20-dock.gold { border-color: rgba(250, 204, 21, 0.56); }
+    .top20-dock.silver { border-color: rgba(203, 213, 225, 0.46); }
     .top20-head {
       display: flex;
       align-items: center;
@@ -47,7 +47,7 @@
       min-width: 0;
     }
     .top20-title {
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 800;
       color: #fde047;
       white-space: nowrap;
@@ -57,61 +57,62 @@
     .top20-dock.prismatic .top20-title { color: #e9d5ff; }
     .top20-dock.silver .top20-title { color: #e2e8f0; }
     .advice-pill {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 800;
-      padding: 1px 8px;
+      padding: 1px 7px;
       border-radius: 999px;
-      border: 1px solid rgba(148, 163, 184, 0.42);
-      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.36);
+      background: rgba(15, 23, 42, 0.86);
       color: #e2e8f0;
       white-space: nowrap;
       flex-shrink: 0;
     }
     .advice-pill.keep-great {
-      border-color: rgba(250, 204, 21, 0.78);
-      background: rgba(48, 36, 10, 0.94);
+      border-color: rgba(250, 204, 21, 0.72);
+      background: rgba(48, 36, 10, 0.9);
       color: #fef08a;
     }
     .advice-pill.keep-good {
-      border-color: rgba(16, 185, 129, 0.68);
-      background: rgba(10, 38, 30, 0.94);
+      border-color: rgba(16, 185, 129, 0.64);
+      background: rgba(10, 38, 30, 0.9);
       color: #6ee7b7;
     }
     .advice-pill.borderline {
-      border-color: rgba(56, 189, 248, 0.6);
-      background: rgba(12, 32, 50, 0.94);
+      border-color: rgba(56, 189, 248, 0.56);
+      background: rgba(12, 32, 50, 0.9);
       color: #bae6fd;
     }
     .advice-pill.reroll {
-      border-color: rgba(248, 113, 113, 0.75);
-      background: rgba(50, 15, 20, 0.94);
+      border-color: rgba(248, 113, 113, 0.68);
+      background: rgba(50, 15, 20, 0.9);
       color: #fecaca;
     }
     .top20-grid-5 {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 4px;
+      gap: 3px;
     }
     .top20-cell {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 4px;
-      padding: 3px 6px;
-      border-radius: 6px;
-      background: rgba(17, 24, 39, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      font-size: 10.5px;
+      gap: 3px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      font-size: 10px;
+      line-height: 1.25;
       min-width: 0;
     }
     .top20-cell.is-offered {
       border-color: #facc15;
-      background: rgba(52, 39, 10, 0.95);
-      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.38);
+      background: rgba(54, 40, 10, 0.92);
+      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.34);
     }
     .top20-cell.is-picked {
-      border-color: rgba(16, 185, 129, 0.58);
-      background: rgba(12, 38, 28, 0.88);
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(12, 38, 28, 0.82);
     }
     .top20-cell-left {
       display: flex;
@@ -121,10 +122,10 @@
       flex: 1;
     }
     .top20-rank {
-      font-size: 9.5px;
+      font-size: 9px;
       font-weight: 800;
       color: #94a3b8;
-      width: 19px;
+      width: 17px;
       flex-shrink: 0;
     }
     .top20-cell.top3 .top20-rank { color: #facc15; }
@@ -140,7 +141,7 @@
       font-weight: 800;
     }
     .top20-wr {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 800;
       color: #2dd4bf;
       flex-shrink: 0;
@@ -164,45 +165,45 @@
     .badge-card {
       position: relative;
       width: 100%;
-      max-width: 256px;
-      background: rgba(9, 13, 21, 0.94);
-      border: 1.5px solid rgba(148, 163, 184, 0.45);
-      border-radius: 10px;
-      padding: 6px 10px;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      max-width: 232px;
+      background: rgba(9, 13, 21, 0.88);
+      border: 1.5px solid rgba(148, 163, 184, 0.42);
+      border-radius: 9px;
+      padding: 4px 9px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
     }
     .badge-card::after {
       content: "";
       position: absolute;
       left: 50%;
-      bottom: -6px;
-      width: 10px;
-      height: 10px;
-      background: rgba(9, 13, 21, 0.94);
-      border-right: 1.5px solid rgba(148, 163, 184, 0.45);
-      border-bottom: 1.5px solid rgba(148, 163, 184, 0.45);
+      bottom: -5px;
+      width: 8px;
+      height: 8px;
+      background: rgba(9, 13, 21, 0.88);
+      border-right: 1.5px solid rgba(148, 163, 184, 0.42);
+      border-bottom: 1.5px solid rgba(148, 163, 184, 0.42);
       transform: translateX(-50%) rotate(45deg);
     }
     .badge-card.best {
-      background: linear-gradient(180deg, rgba(46, 35, 11, 0.96), rgba(20, 16, 8, 0.96));
+      background: linear-gradient(180deg, rgba(44, 33, 10, 0.92), rgba(20, 16, 8, 0.92));
       border-color: #facc15;
-      box-shadow: 0 0 14px rgba(250, 204, 21, 0.34), 0 6px 18px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 0 12px rgba(250, 204, 21, 0.28), 0 4px 14px rgba(0, 0, 0, 0.48);
     }
     .badge-card.best::after {
-      background: rgba(20, 16, 8, 0.96);
+      background: rgba(20, 16, 8, 0.92);
       border-right-color: #facc15;
       border-bottom-color: #facc15;
     }
     .badge-card.trap {
-      background: linear-gradient(180deg, rgba(50, 14, 18, 0.96), rgba(24, 9, 12, 0.96));
+      background: linear-gradient(180deg, rgba(48, 14, 18, 0.92), rgba(24, 9, 12, 0.92));
       border-color: #f87171;
-      box-shadow: 0 0 12px rgba(248, 113, 113, 0.28), 0 6px 18px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 0 10px rgba(248, 113, 113, 0.24), 0 4px 14px rgba(0, 0, 0, 0.48);
     }
     .badge-card.trap::after {
-      background: rgba(24, 9, 12, 0.96);
+      background: rgba(24, 9, 12, 0.92);
       border-right-color: #f87171;
       border-bottom-color: #f87171;
     }
@@ -210,17 +211,17 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
     }
     .verdict {
       display: inline-flex;
       align-items: center;
-      gap: 3px;
-      font-size: 11px;
+      gap: 2px;
+      font-size: 10px;
       font-weight: 800;
-      padding: 1px 6px;
-      border-radius: 5px;
+      padding: 1px 5px;
+      border-radius: 4px;
       background: rgba(148, 163, 184, 0.2);
       color: #cbd5e1;
       white-space: nowrap;
@@ -236,30 +237,30 @@
     .pills {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       flex-shrink: 0;
     }
     .rank-pill {
-      font-size: 10.5px;
+      font-size: 9.5px;
       font-weight: 800;
-      padding: 1px 5px;
-      border-radius: 5px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.32);
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.3);
       color: #cbd5e1;
       white-space: nowrap;
     }
     .rank-pill.in-top {
-      border-color: rgba(250, 204, 21, 0.58);
+      border-color: rgba(250, 204, 21, 0.56);
       color: #fde047;
     }
     .tier-pill {
-      font-size: 10.5px;
+      font-size: 9.5px;
       font-weight: 800;
-      padding: 1px 5px;
-      border-radius: 5px;
+      padding: 1px 4px;
+      border-radius: 4px;
       background: rgba(45, 212, 191, 0.16);
-      border: 1px solid rgba(45, 212, 191, 0.42);
+      border: 1px solid rgba(45, 212, 191, 0.4);
       color: #5eead4;
       white-space: nowrap;
     }
@@ -267,16 +268,16 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 6px;
+      gap: 5px;
       white-space: nowrap;
     }
     .stats-main {
       display: inline-flex;
       align-items: baseline;
-      gap: 6px;
+      gap: 5px;
     }
     .wr {
-      font-size: 17px;
+      font-size: 15px;
       font-weight: 900;
       line-height: 1.1;
       color: #2dd4bf;
@@ -285,29 +286,29 @@
     .badge-card.best .wr { color: #fef08a; }
     .badge-card.trap .wr { color: #fca5a5; }
     .delta {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 800;
       color: #94a3b8;
     }
     .delta.pos { color: #4ade80; }
     .delta.neg { color: #f87171; }
     .games {
-      font-size: 10.5px;
+      font-size: 9.5px;
       font-weight: 600;
       color: #94a3b8;
     }
-    @media (max-height: 230px) {
-      .root-stack { gap: 4px; padding-bottom: 5px; }
-      .top20-dock { padding: 4px 6px 5px; gap: 3px; }
-      .top20-title, .advice-pill { font-size: 9.5px; }
-      .top20-grid-5 { gap: 3px; }
-      .top20-cell { padding: 2px 4px; font-size: 9.5px; }
-      .top20-rank { width: 16px; font-size: 8.5px; }
-      .top20-wr { font-size: 9.5px; }
-      .badge-card { padding: 4px 8px; gap: 2px; }
-      .wr { font-size: 14px; }
-      .delta { font-size: 10.5px; }
-      .verdict, .rank-pill, .tier-pill, .games { font-size: 9.5px; }
+    @media (max-height: 170px) {
+      .root-stack { gap: 3px; padding-bottom: 4px; }
+      .top20-dock { padding: 3px 5px 4px; gap: 2px; }
+      .top20-title, .advice-pill { font-size: 9px; }
+      .top20-grid-5 { gap: 2px; }
+      .top20-cell { padding: 1px 4px; font-size: 9px; }
+      .top20-rank { width: 15px; font-size: 8px; }
+      .top20-wr { font-size: 9px; }
+      .badge-card { padding: 2px 6px; gap: 1px; }
+      .wr { font-size: 13px; }
+      .delta { font-size: 10px; }
+      .verdict, .rank-pill, .tier-pill, .games { font-size: 8.5px; }
     }
   </style>
 </head>
