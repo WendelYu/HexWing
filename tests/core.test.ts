@@ -678,6 +678,8 @@ test('PowerShell WinRT OCR scripts include Hexsight/AramHex dual-pass projection
   assert.ok(worker.includes('0.715'));
   assert.ok(worker.includes('activeCols4'));
   assert.ok(worker.includes('layoutHint'));
+  assert.ok(worker.includes('titleCjkMatches'));
+  assert.ok(worker.includes('复原力'));
   assert.ok(worker.includes('-0.513'));
   assert.ok(worker.includes('0.513'));
   assert.ok(ZH_OCR_INSTALL_COMMAND.includes('Language.OCR~~~zh-CN~0.0.1.0'));
@@ -1363,9 +1365,14 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
   assert.equal(opts[0]?.name, 'AP出装');
   assert.equal(opts[0]?.skillText, '主Q副E');
   assert.equal(opts[0]?.pentakillText, '五杀 1级Q/18级E');
+  assert.equal(opts[0]?.enhanceFirstSkill, 'Q');
+  assert.equal(opts[0]?.enhanceSecondSkill, 'E');
+  assert.equal(opts[0]?.enhanceFromFallback, undefined);
   assert.equal(opts[0]?.startingItems?.length, 2);
   assert.equal(opts[1]?.name, '暴击出装');
   assert.equal(opts[1]?.skillText, '主W副E');
+  assert.equal(opts[1]?.enhanceFirstSkill, 'Q');
+  assert.equal(opts[1]?.enhanceSecondSkill, 'E');
   assert.equal(opts[1]?.startingTip, '出门装守护者+长剑');
   assert.equal(opts[1]?.optionalItems?.length, 2);
   assert.equal(opts[2]?.coreCount, 3);
@@ -1373,8 +1380,36 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
   assert.equal(opts[2]?.startingItems?.length, 2);
   assert.equal(opts[2]?.optionalItems?.length, 1);
   assert.equal(opts[2]?.pentakillText, '五杀 1级Q/18级E');
+  assert.equal(opts[2]?.enhanceFirstSkill, 'Q');
+  assert.equal(opts[2]?.enhanceSecondSkill, 'E');
   const ids = opts[2]!.items.map((x) => String(x.id));
   assert.equal(new Set(ids).size, 6);
+
+  // When a guide omits pentakillFirstSkill/pentakillSecondSkill, fall back to primarySkill/secondarySkill
+  const fallbackCC: CCHappyHeroData = {
+    championId: 'Viktor',
+    slug: 'viktor',
+    guides: [
+      {
+        id: 'g-fb',
+        name: '常规出装',
+        primarySkill: 'E',
+        secondarySkill: 'Q',
+        startingItems: [],
+        summonerSpells: [],
+        coreItems: [{ id: 3118, name: '残疫', iconUrl: 'i3118' }],
+        optionalItems: [],
+        prismaticAugments: [],
+        goldAugments: [],
+        silverAugments: [],
+        trapAugments: [],
+      },
+    ],
+  };
+  const fbOpts = buildPlaystyleOptions(null, fallbackCC);
+  assert.equal(fbOpts[0]?.enhanceFirstSkill, 'E');
+  assert.equal(fbOpts[0]?.enhanceSecondSkill, 'Q');
+  assert.equal(fbOpts[0]?.enhanceFromFallback, true);
 });
 
 test('evaluateSummonerSpellReminder alerts when Snowball or recommended spells are missing in ChampSelect', () => {
@@ -1736,4 +1771,42 @@ test('computeCardBadgeStripLayout aligns 4 card badges cleanly and LiveStateMana
   mgr.setDetectedChoices(fourChoices, 'gold', 'simulator', 4);
   mgr.clearDetectedChoices();
   assert.equal(mgr.getState().detectedCardCount, 3);
+});
+
+test('matchAugmentChoices recovers dense 2-char augment 豪猪 via description snippet fallback without false-triggering standalone descriptions', () => {
+  const globalMeta = [
+    { id: '2139', name: '豪猪', rarity: 'gold' as const },
+    { id: '2137', name: '命运之武器', rarity: 'gold' as const },
+    { id: '3099', name: '升级：无尽之刃', rarity: 'gold' as const },
+  ];
+
+  // Exact OCR line pattern captured in diagnostic log (19:36:55): Slot 0 lost "豪猪" title, kept tag + description
+  const recovered = matchAugmentChoices(
+    [
+      { text: '复 原 力 伤 害', cx: 0.28, cy: 0.25, dxH: -0.342, slotHint: 0, layoutHint: 3 },
+      { text: '承 受 来 自 英 雄 的 伤 害 会 积 攒 一 次 尖 针 迸 发 ，', cx: 0.28, cy: 0.65, dxH: -0.342, slotHint: 0, layoutHint: 3 },
+      { text: '命 运 之 武 器', cx: 0.5, cy: 0.35, dxH: 0, slotHint: 1, layoutHint: 3 },
+      { text: '升 级 ： 无 尽 之 刃', cx: 0.72, cy: 0.35, dxH: 0.342, slotHint: 2, layoutHint: 3 },
+    ],
+    null,
+    null,
+    { allAugments: globalMeta, windowRect: { x: 0, y: 0, w: 2560, h: 1600 } },
+  );
+
+  assert.equal(recovered.cardCount, 3);
+  assert.equal(recovered.choices.length, 3);
+  assert.equal(recovered.choices[0]?.slot, 0);
+  assert.equal(recovered.choices[0]?.name, '豪猪');
+  assert.equal(recovered.choices[0]?.augmentId, '2139');
+  assert.equal(recovered.choices[1]?.name, '命运之武器');
+  assert.equal(recovered.choices[2]?.name, '升级：无尽之刃');
+
+  // Guard: standalone description snippet with zero confirmed card titles must NOT trigger
+  const standalone = matchAugmentChoices(
+    [{ text: '承 受 来 自 英 雄 的 伤 害 会 积 攒 一 次 尖 针 迸 发 ，', cx: 0.28, dxH: -0.342 }],
+    null,
+    null,
+    { allAugments: globalMeta, windowRect: { x: 0, y: 0, w: 2560, h: 1600 } },
+  );
+  assert.equal(standalone.choices.length, 0);
 });

@@ -30,6 +30,7 @@ interface DictionaryEntry {
   norm: string;
   prefixNorm?: string;
   aliases: string[];
+  descHints: string[];
   rarity: AugmentRarity;
   winRate?: number;
   delta?: number;
@@ -53,6 +54,20 @@ const AUGMENT_OCR_ALIASES: Record<string, string[]> = {
   '1211': ['杀参時間', '杀参时间'],
   '1420': ['秦鳴曲', '秦鸣曲', '奏嗚曲', '奏呜曲'],
   '3058': ['喻喻怪兽'],
+};
+
+/**
+ * Unique description-line fingerprints for dense 2-character augment titles that WinRT OCR
+ * can occasionally omit on bright/warm card frames while still reading the description line cleanly.
+ */
+const AUGMENT_DESCRIPTION_HINTS: Record<string, string[]> = {
+  '1092': ['装备效果和持续伤害效果可以暴击'],
+  '1308': ['自动施放火狐', '周期性发射狐火'],
+  '1358': ['雪球获得技能急速', '雪球从墙体上反弹'],
+  '1384': ['获得金币并赠送'],
+  '2111': ['终极技能在命中时产生爆炸'],
+  '2139': ['尖针迸发', '积攒一次尖针迸发', '承受来自英雄的伤害会积攒一次尖针'],
+  '3039': ['生命值低于50%时会触发一道冲击波'],
 };
 
 /**
@@ -195,11 +210,38 @@ function buildDictionary(
 
   const attachAliases = (entry: DictionaryEntry) => {
     const extra = AUGMENT_OCR_ALIASES[entry.augmentId];
-    if (!extra) return;
-    for (const al of extra) {
-      const n = normalizeCnText(al);
-      if (n && !entry.aliases.includes(n)) {
-        entry.aliases.push(n);
+    if (extra) {
+      for (const al of extra) {
+        const n = normalizeCnText(al);
+        if (n && !entry.aliases.includes(n)) {
+          entry.aliases.push(n);
+        }
+      }
+    }
+    const hints = AUGMENT_DESCRIPTION_HINTS[entry.augmentId];
+    if (hints) {
+      for (const h of hints) {
+        const n = normalizeCnText(h);
+        if (n.length >= 4 && !entry.descHints.includes(n)) {
+          entry.descHints.push(n);
+        }
+      }
+    }
+  };
+
+  const attachDescriptionClauses = (entry: DictionaryEntry, desc?: string) => {
+    if (!desc) return;
+    const clauses = desc
+      .split(/[，。；;\n]+/)
+      .map((c) => normalizeCnText(c))
+      .filter((n) => n.length >= 8);
+    for (const clause of clauses) {
+      const sub = clause.slice(0, 14);
+      if (sub.length >= 8 && !entry.descHints.includes(sub)) {
+        entry.descHints.push(sub);
+      }
+      if (clause.length <= 18 && !entry.descHints.includes(clause)) {
+        entry.descHints.push(clause);
       }
     }
   };
@@ -214,6 +256,7 @@ function buildDictionary(
         norm,
         prefixNorm: extractPrefixNorm(a.name),
         aliases: [],
+        descHints: [],
         rarity: a.rarity,
       };
       attachAliases(entry);
@@ -247,6 +290,7 @@ function buildDictionary(
           norm,
           prefixNorm: extractPrefixNorm(a.name),
           aliases: [],
+          descHints: [],
           rarity: a.rarity,
           winRate: a.winRate,
           delta: a.delta,
@@ -281,6 +325,7 @@ function buildDictionary(
           existing.cchappyNote = existing.cchappyNote ?? note;
           if (ca.isMustPick) existing.isMustPick = true;
           if (isTrapFlag) existing.isTrap = true;
+          attachDescriptionClauses(existing, ca.description);
         } else {
           const entry: DictionaryEntry = {
             augmentId: String(ca.id),
@@ -288,12 +333,14 @@ function buildDictionary(
             norm,
             prefixNorm: extractPrefixNorm(ca.name),
             aliases: [],
+            descHints: [],
             rarity: ca.rarity,
             isMustPick: ca.isMustPick,
             isTrap: isTrapFlag,
             cchappyNote: note,
           };
           attachAliases(entry);
+          attachDescriptionClauses(entry, ca.description);
           byId.set(entry.augmentId, entry);
           byNorm.set(norm, entry);
         }
@@ -505,6 +552,68 @@ function matchBestForSlot(
   return bestCandidate;
 }
 
+function matchSlotByDescriptionFallback(
+  lines: OcrTextLine[],
+  slot: AugmentSlotIndex,
+  aspectRatio: number,
+  dict: DictionaryEntry[],
+  preferredRarity: AugmentRarity | undefined,
+  usedIds: Set<string>,
+): LineMatchCandidate | null {
+  if (lines.length === 0) return null;
+  const cleanLines = lines.filter((l) => !isUiOrAnvilNoiseLine(l.text));
+  let best: {
+    entry: DictionaryEntry;
+    hintLen: number;
+    rarityMatch: number;
+    dxH: number;
+    rawHint: string;
+    explicitLayout?: AugmentCardCount;
+  } | null = null;
+
+  for (const line of cleanLines) {
+    const normLine = normalizeCnText(line.text);
+    if (normLine.length < 6) continue;
+    const dxH = lineDxH(line, aspectRatio);
+    for (const entry of dict) {
+      if (usedIds.has(entry.augmentId) || entry.descHints.length === 0) continue;
+      const rarityMatch = preferredRarity && entry.rarity === preferredRarity ? 1 : 0;
+      for (const hint of entry.descHints) {
+        if (hint.length < 4 || !normLine.includes(hint)) continue;
+        if (
+          !best ||
+          rarityMatch > best.rarityMatch ||
+          (rarityMatch === best.rarityMatch && hint.length > best.hintLen)
+        ) {
+          best = {
+            entry,
+            hintLen: hint.length,
+            rarityMatch,
+            dxH,
+            rawHint: hint,
+            explicitLayout: line.layoutHint,
+          };
+        }
+      }
+    }
+  }
+
+  if (!best) return null;
+  if (preferredRarity && best.rarityMatch === 0 && best.hintLen < 10) {
+    return null;
+  }
+  return {
+    slot,
+    entry: best.entry,
+    score: 0.92,
+    rawText: `desc:${best.rawHint}`,
+    cy: undefined,
+    dxH: best.dxH,
+    fromSlotCrop: false,
+    explicitLayout: best.explicitLayout,
+  };
+}
+
 interface LayoutEvaluation {
   layoutCount: AugmentCardCount;
   matches: LineMatchCandidate[];
@@ -592,6 +701,31 @@ function evaluateLayout(
         Math.abs(m.dxH - centers[m.slot]) < Math.abs(prev.dxH - centers[prev.slot]))
     ) {
       dedupById.set(m.entry.augmentId, m);
+    }
+  }
+
+  // Description-snippet fallback for dense 2-char titles (e.g. "豪猪") omitted by WinRT OCR
+  // when at least one peer slot already confirmed a real augment title.
+  const matchedEntries = Array.from(dedupById.values());
+  if (matchedEntries.some((m) => m.score >= 0.92)) {
+    const filledSlots = new Set(matchedEntries.map((m) => m.slot));
+    const usedIds = new Set(matchedEntries.map((m) => m.entry.augmentId));
+    const consensusRarity = majorityCount >= 1 ? majorityRarity : undefined;
+    for (let slot = 0; slot < layoutCount; slot++) {
+      const sIdx = slot as AugmentSlotIndex;
+      if (filledSlots.has(sIdx)) continue;
+      const recovered = matchSlotByDescriptionFallback(
+        slotLines[sIdx],
+        sIdx,
+        aspectRatio,
+        dict,
+        consensusRarity,
+        usedIds,
+      );
+      if (recovered) {
+        dedupById.set(recovered.entry.augmentId, recovered);
+        usedIds.add(recovered.entry.augmentId);
+      }
     }
   }
 

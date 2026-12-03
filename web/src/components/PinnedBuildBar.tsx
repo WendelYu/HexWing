@@ -161,9 +161,30 @@ export function PinnedBuildBar({
 
           {skillText && <span className="cw-skill-chip">{skillText}</span>}
 
-          {activeOption?.pentakillText && (
-            <span className="cw-skill-chip" style={{ borderColor: 'rgba(192, 132, 252, 0.45)', color: '#e9d5ff', background: 'rgba(168, 85, 247, 0.16)' }}>
-              {activeOption.pentakillText}
+          {(activeOption?.enhanceFirstSkill || activeOption?.enhanceSecondSkill) && (
+            <span
+              className="pinned-enhance-pill"
+              title={
+                activeOption.enhanceFromFallback
+                  ? '基于主副加点推导的强化技能参考'
+                  : '五杀摇滚强化技能推荐（1级强化基础技能，18级可强化第2个或R技能）'
+              }
+            >
+              <span className="pinned-enhance-title">⚡ 强化</span>
+              {activeOption.enhanceFirstSkill && (
+                <span
+                  className={`pinned-enhance-key ${(state.playerLevel ?? 0) <= 4 ? 'active-now' : ''}`}
+                >
+                  1级<b>{activeOption.enhanceFirstSkill}</b>
+                </span>
+              )}
+              {activeOption.enhanceSecondSkill && (
+                <span
+                  className={`pinned-enhance-key ${(state.playerLevel ?? 0) >= 17 ? 'active-now' : ''}`}
+                >
+                  18级<b>{activeOption.enhanceSecondSkill}</b>
+                </span>
+              )}
             </span>
           )}
 

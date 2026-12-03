@@ -444,12 +444,12 @@ public static class HexWingScreenHelper {
         int red = raw[sIdx + 2];
         int luma = (red * 77 + g * 150 + b * 29) >> 8;
         int v;
-        if (luma <= 85) {
+        if (luma <= 75) {
           v = 255;
-        } else if (luma >= 210) {
+        } else if (luma >= 195) {
           v = 0;
         } else {
-          v = 255 - ((luma - 85) * 255 / 125);
+          v = 255 - ((luma - 75) * 255 / 120);
         }
         byte bv = (byte)v;
         outBuf[dIdx] = bv;
@@ -726,13 +726,15 @@ function Invoke-HexWingDualPassOcr {
         $slotBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $cropX, $relY, $cropW, $slotH, $stw, $sth)
         try {
           $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
-          $cjkMatches = 0
+          $titleCjkMatches = 0
           foreach ($ln in $slotRes) {
-            if ($ln -and $ln.text) {
-              $cjkMatches += ([regex]::Matches($ln.text, '\p{IsCJKUnifiedIdeographs}')).Count
+            if ($ln -and $ln.text -and ([double]$ln.fy -lt 0.62)) {
+              $compact = [regex]::Replace([string]$ln.text, '\s+', '')
+              if ($compact -match '^(伤害|功能|速度|综合|复原力|防御|控制|治疗|机动)+$') { continue }
+              $titleCjkMatches += ([regex]::Matches($compact, '\p{IsCJKUnifiedIdeographs}')).Count
             }
           }
-          if ($cjkMatches -lt 2) {
+          if ($titleCjkMatches -lt 2) {
             $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
             try {
               $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp

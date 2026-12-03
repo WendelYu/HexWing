@@ -264,14 +264,58 @@
       text-overflow: ellipsis;
       max-width: 108px;
     }
-    .penta-pill {
-      font-size: 9px;
+    .enhance-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 3px;
+      border-top: 1px solid rgba(192, 132, 252, 0.24);
+      min-width: 0;
+    }
+    .enhance-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+    .enhance-label {
+      font-size: 9.5px;
       font-weight: 800;
-      padding: 1px 4px;
-      border-radius: 4px;
-      background: rgba(168, 85, 247, 0.18);
-      border: 1px solid rgba(192, 132, 252, 0.42);
       color: #e9d5ff;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .enhance-keycap {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(88, 28, 135, 0.34);
+      border: 1px solid rgba(192, 132, 252, 0.42);
+      color: #ddd6fe;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .enhance-keycap b {
+      color: #fef08a;
+      font-weight: 900;
+    }
+    .enhance-keycap.active-now {
+      background: rgba(147, 51, 234, 0.42);
+      border-color: #facc15;
+      color: #fef08a;
+      box-shadow: 0 0 6px rgba(250, 204, 21, 0.28);
+    }
+    .enhance-source {
+      font-size: 9px;
+      color: #a78bfa;
+      font-weight: 700;
       white-space: nowrap;
       flex-shrink: 0;
     }
@@ -881,17 +925,43 @@
           .replace(/"/g, '&quot;');
       }
 
-      function extractSkillFromTitle(title) {
+      function parseSkillPair(title) {
         var m = String(title || '').match(/主\s*([QWER])\s*副\s*([QWER])/i);
-        return m ? ('主' + m[1].toUpperCase() + '副' + m[2].toUpperCase()) : '';
+        return m ? { first: m[1].toUpperCase(), second: m[2].toUpperCase() } : {};
       }
 
-      function formatPentakillText(guide) {
-        if (!guide) return '';
+      function extractSkillFromTitle(title) {
+        var p = parseSkillPair(title);
+        return (p.first && p.second) ? ('主' + p.first + '副' + p.second) : '';
+      }
+
+      function resolveEnhancedSkills(guide, fallbackGuide, overrideSkillText) {
+        var first = (guide && guide.pentakillFirstSkill) ? String(guide.pentakillFirstSkill).trim().toUpperCase() : '';
+        var second = (guide && guide.pentakillSecondSkill) ? String(guide.pentakillSecondSkill).trim().toUpperCase() : '';
+        var fromFallback = false;
+
+        if (!first && !second && fallbackGuide && fallbackGuide !== guide) {
+          first = fallbackGuide.pentakillFirstSkill ? String(fallbackGuide.pentakillFirstSkill).trim().toUpperCase() : '';
+          second = fallbackGuide.pentakillSecondSkill ? String(fallbackGuide.pentakillSecondSkill).trim().toUpperCase() : '';
+        }
+
+        if (!first && !second) {
+          var ov = parseSkillPair(overrideSkillText);
+          first = ov.first || (guide && guide.primarySkill ? String(guide.primarySkill).trim().toUpperCase() : '') || (fallbackGuide && fallbackGuide.primarySkill ? String(fallbackGuide.primarySkill).trim().toUpperCase() : '');
+          second = ov.second || (guide && guide.secondarySkill ? String(guide.secondarySkill).trim().toUpperCase() : '') || (fallbackGuide && fallbackGuide.secondarySkill ? String(fallbackGuide.secondarySkill).trim().toUpperCase() : '');
+          if (first || second) fromFallback = true;
+        }
+
+        if (!first && !second) return {};
         var parts = [];
-        if (guide.pentakillFirstSkill) parts.push('1级' + guide.pentakillFirstSkill);
-        if (guide.pentakillSecondSkill) parts.push('18级' + guide.pentakillSecondSkill);
-        return parts.length ? ('五杀 ' + parts.join('/')) : '';
+        if (first) parts.push('1级' + first);
+        if (second) parts.push('18级' + second);
+        return {
+          enhanceFirstSkill: first,
+          enhanceSecondSkill: second,
+          enhanceFromFallback: fromFallback,
+          pentakillText: (fromFallback ? '强化参考 ' : '五杀 ') + parts.join('/')
+        };
       }
 
       function buildOptions(mod) {
@@ -901,7 +971,7 @@
         var defaultSpells = (aram && aram.spells && aram.spells.length) ? aram.spells[0].spells : [];
         var defaultGuide = (cchappy && cchappy.guides && cchappy.guides[0]) ? cchappy.guides[0] : null;
         var defaultStartingItems = (defaultGuide && defaultGuide.startingItems) ? defaultGuide.startingItems.slice(0, 3) : [];
-        var defaultPentakill = formatPentakillText(defaultGuide);
+        var defaultEnh = resolveEnhancedSkills(defaultGuide, null, '');
 
         if (cchappy && cchappy.guides && cchappy.guides.length) {
           for (var i = 0; i < cchappy.guides.length; i++) {
@@ -912,7 +982,6 @@
             var baseSkill = g.primarySkill ? ('主' + g.primarySkill + '副' + (g.secondarySkill || '-')) : '';
             var gSpells = (g.summonerSpells && g.summonerSpells.length) ? g.summonerSpells : defaultSpells;
             var gStart = (g.startingItems && g.startingItems.length) ? g.startingItems.slice(0, 3) : defaultStartingItems;
-            var gPenta = formatPentakillText(g) || defaultPentakill;
             var rawGroups = g.itemGroups || [];
             var groups = [];
             for (var gi = 0; gi < rawGroups.length; gi++) {
@@ -932,10 +1001,14 @@
                     break;
                   }
                 }
+                var gEnh = resolveEnhancedSkills(g, defaultGuide, ovSkill || baseSkill);
                 options.push({
                   name: dName,
                   skillText: ovSkill || baseSkill,
-                  pentakillText: gPenta,
+                  pentakillText: gEnh.pentakillText || '',
+                  enhanceFirstSkill: gEnh.enhanceFirstSkill || '',
+                  enhanceSecondSkill: gEnh.enhanceSecondSkill || '',
+                  enhanceFromFallback: Boolean(gEnh.enhanceFromFallback),
                   startingTip: startTip,
                   spells: gSpells,
                   startingItems: gStart,
@@ -961,10 +1034,15 @@
             var optItems = (oneGrp && oneGrp.optionalItems && oneGrp.optionalItems.length)
               ? oneGrp.optionalItems.slice(0, 4)
               : (g.optionalItems || []).slice(0, 4);
+            var resolvedSk = (oneGrp ? extractSkillFromTitle(oneGrp.title) : '') || baseSkill;
+            var sEnh = resolveEnhancedSkills(g, defaultGuide, resolvedSk);
             options.push({
               name: g.name,
-              skillText: (oneGrp ? extractSkillFromTitle(oneGrp.title) : '') || baseSkill,
-              pentakillText: gPenta,
+              skillText: resolvedSk,
+              pentakillText: sEnh.pentakillText || '',
+              enhanceFirstSkill: sEnh.enhanceFirstSkill || '',
+              enhanceSecondSkill: sEnh.enhanceSecondSkill || '',
+              enhanceFromFallback: Boolean(sEnh.enhanceFromFallback),
               startingTip: singleTip,
               spells: gSpells,
               startingItems: gStart,
@@ -1016,7 +1094,10 @@
                 ? ('核心' + core.length + '件+' + extraCount + '补装 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)')
                 : ('高胜率核心 #' + count + ' (' + (cb.winRate * 100).toFixed(1) + '%)'),
               skillText: '',
-              pentakillText: defaultPentakill,
+              pentakillText: defaultEnh.pentakillText || '',
+              enhanceFirstSkill: defaultEnh.enhanceFirstSkill || '',
+              enhanceSecondSkill: defaultEnh.enhanceSecondSkill || '',
+              enhanceFromFallback: Boolean(defaultEnh.enhanceFromFallback),
               startingTip: '',
               spells: defaultSpells,
               startingItems: defaultStartingItems,
@@ -1218,8 +1299,10 @@
         var startItems = (active && active.startingItems) || [];
         var startTip = (active && active.startingTip) || '';
         var optItemsList = (active && active.optionalItems) || [];
-        var pentaText = (active && active.pentakillText) || '';
-        if (startItems.length > 0 || startTip || optItemsList.length > 0 || pentaText) {
+        var enh1 = (active && active.enhanceFirstSkill) || '';
+        var enh2 = (active && active.enhanceSecondSkill) || '';
+        var enhFallback = Boolean(active && active.enhanceFromFallback);
+        if (startItems.length > 0 || startTip || optItemsList.length > 0) {
           html += '<div class="sub-gear-row"><div class="sub-gear-left">';
           if (startTip) {
             html += '<div class="sub-gear-group" title="' + esc(startTip) + '">'
@@ -1240,11 +1323,19 @@
             }
             html += '</div>';
           }
-          html += '</div>';
-          if (pentaText) {
-            html += '<span class="penta-pill" title="五杀摇滚推荐：' + esc(pentaText) + '">' + esc(pentaText) + '</span>';
-          }
-          html += '</div>';
+          html += '</div></div>';
+        }
+        if (enh1 || enh2) {
+          var pLvl = state.playerLevel;
+          var lv1Active = pLvl == null || pLvl <= 4;
+          var lv18Active = typeof pLvl === 'number' && pLvl >= 17;
+          html += '<div class="enhance-row"><div class="enhance-left">'
+            + '<span class="enhance-label">⚡ 强化技能</span>'
+            + (enh1 ? ('<span class="enhance-keycap' + (lv1Active ? ' active-now' : '') + '">1级 <b>' + esc(enh1) + '</b></span>') : '')
+            + (enh2 ? ('<span class="enhance-keycap' + (lv18Active ? ' active-now' : '') + '">18级 <b>' + esc(enh2) + '</b></span>') : '')
+            + '</div>'
+            + '<span class="enhance-source">' + (enhFallback ? '主副参考' : '五杀摇滚') + '</span>'
+            + '</div>';
         }
         html += '</div>';
 

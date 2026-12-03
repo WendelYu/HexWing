@@ -621,6 +621,15 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
   const startingInherited = g.startingItems.length === 0 && displayStarting.length > 0;
   const displaySpells =
     g.summonerSpells.length > 0 ? g.summonerSpells : (defaultGuide?.summonerSpells ?? []);
+  const enhance1 =
+    g.pentakillFirstSkill || defaultGuide?.pentakillFirstSkill || g.primarySkill || defaultGuide?.primarySkill;
+  const enhance2 =
+    g.pentakillSecondSkill || defaultGuide?.pentakillSecondSkill || g.secondarySkill || defaultGuide?.secondarySkill;
+  const enhanceIsFallback =
+    !g.pentakillFirstSkill &&
+    !g.pentakillSecondSkill &&
+    !defaultGuide?.pentakillFirstSkill &&
+    !defaultGuide?.pentakillSecondSkill;
 
   return (
     <div className="cw-scroll-list">
@@ -639,16 +648,30 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
         </div>
       )}
 
+      {(enhance1 || enhance2) && (
+        <div className="cw-enhance-banner">
+          <span className="cw-enhance-title">
+            ⚡ 强化技能推荐（{enhanceIsFallback ? '主副加点参考' : '五杀摇滚'}）
+          </span>
+          <div className="cw-enhance-keys">
+            {enhance1 && (
+              <span className="cw-enhance-key">
+                1级强化 <b>{enhance1}</b>
+              </span>
+            )}
+            {enhance2 && (
+              <span className="cw-enhance-key">
+                18级强化 <b>{enhance2}</b>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="cw-cc-build-meta">
         {g.primarySkill && (
           <span className="cw-skill-chip">
             常规加点 主{g.primarySkill}副{g.secondarySkill || '-'}
-          </span>
-        )}
-        {(g.pentakillFirstSkill || g.pentakillSecondSkill) && (
-          <span className="cw-skill-chip">
-            五杀摇滚 {g.pentakillFirstSkill ? `1级${g.pentakillFirstSkill}` : ''}{' '}
-            {g.pentakillSecondSkill ? `18级${g.pentakillSecondSkill}` : ''}
           </span>
         )}
         {displaySpells.map((sp) => (

@@ -6,6 +6,9 @@ export interface PlaystyleOption {
   source: 'cchappy' | 'aramhex';
   skillText: string;
   pentakillText?: string;
+  enhanceFirstSkill?: string;
+  enhanceSecondSkill?: string;
+  enhanceFromFallback?: boolean;
   startingTip?: string;
   groupTitle?: string;
   coreCount?: number;
@@ -16,18 +19,67 @@ export interface PlaystyleOption {
   augmentIds: string[];
 }
 
-function extractSkillFromTitle(title: string): string {
-  const m = title.match(/主\s*([QWER])\s*副\s*([QWER])/i);
-  if (!m) return '';
-  return `主${m[1].toUpperCase()}副${m[2].toUpperCase()}`;
+function parseSkillPair(text: string): { first?: string; second?: string } {
+  const m = text.match(/主\s*([QWER])\s*副\s*([QWER])/i);
+  if (!m) return {};
+  return { first: m[1].toUpperCase(), second: m[2].toUpperCase() };
 }
 
-function formatPentakillText(guide: CCHappyGuide | undefined): string {
-  if (!guide) return '';
+function extractSkillFromTitle(title: string): string {
+  const { first, second } = parseSkillPair(title);
+  if (!first || !second) return '';
+  return `主${first}副${second}`;
+}
+
+function resolveEnhancedSkills(
+  guide: CCHappyGuide | undefined,
+  fallbackGuide: CCHappyGuide | undefined,
+  overrideSkillText = '',
+): {
+  enhanceFirstSkill?: string;
+  enhanceSecondSkill?: string;
+  enhanceFromFallback?: boolean;
+  pentakillText?: string;
+} {
+  let first = guide?.pentakillFirstSkill?.trim().toUpperCase() || '';
+  let second = guide?.pentakillSecondSkill?.trim().toUpperCase() || '';
+  let fromFallback = false;
+
+  if (!first && !second && fallbackGuide && fallbackGuide !== guide) {
+    first = fallbackGuide.pentakillFirstSkill?.trim().toUpperCase() || '';
+    second = fallbackGuide.pentakillSecondSkill?.trim().toUpperCase() || '';
+  }
+
+  if (!first && !second) {
+    const parsedOverride = parseSkillPair(overrideSkillText);
+    const basePrimary =
+      parsedOverride.first ||
+      guide?.primarySkill?.trim().toUpperCase() ||
+      fallbackGuide?.primarySkill?.trim().toUpperCase() ||
+      '';
+    const baseSecondary =
+      parsedOverride.second ||
+      guide?.secondarySkill?.trim().toUpperCase() ||
+      fallbackGuide?.secondarySkill?.trim().toUpperCase() ||
+      '';
+    if (basePrimary || baseSecondary) {
+      first = basePrimary;
+      second = baseSecondary;
+      fromFallback = true;
+    }
+  }
+
+  if (!first && !second) return {};
   const parts: string[] = [];
-  if (guide.pentakillFirstSkill) parts.push(`1级${guide.pentakillFirstSkill}`);
-  if (guide.pentakillSecondSkill) parts.push(`18级${guide.pentakillSecondSkill}`);
-  return parts.length > 0 ? `五杀 ${parts.join('/')}` : '';
+  if (first) parts.push(`1级${first}`);
+  if (second) parts.push(`18级${second}`);
+  const prefix = fromFallback ? '强化参考' : '五杀';
+  return {
+    enhanceFirstSkill: first || undefined,
+    enhanceSecondSkill: second || undefined,
+    enhanceFromFallback: fromFallback || undefined,
+    pentakillText: `${prefix} ${parts.join('/')}`,
+  };
 }
 
 /**
@@ -43,7 +95,7 @@ export function buildPlaystyleOptions(
   const defaultAramSpells = aramhex?.spells[0]?.spells ?? [];
   const defaultGuide = cchappy?.guides?.[0];
   const defaultStartingItems = defaultGuide?.startingItems?.slice(0, 3) ?? [];
-  const defaultPentakill = formatPentakillText(defaultGuide);
+  const defaultEnh = resolveEnhancedSkills(defaultGuide, undefined);
 
   if (cchappy?.guides?.length) {
     for (const guide of cchappy.guides) {
@@ -59,7 +111,6 @@ export function buildPlaystyleOptions(
       const spells = guide.summonerSpells.length > 0 ? guide.summonerSpells : defaultAramSpells;
       const startingItems =
         guide.startingItems.length > 0 ? guide.startingItems.slice(0, 3) : defaultStartingItems;
-      const pentakillText = formatPentakillText(guide) || defaultPentakill || undefined;
       const groups = guide.itemGroups?.filter((grp) => grp.items.length > 0) ?? [];
 
       if (groups.length > 1) {
@@ -69,12 +120,16 @@ export function buildPlaystyleOptions(
           const displayName =
             guide.name === '常规出装' ? cleanTitle : `${guide.name}·${cleanTitle}`;
           const startingTip = grp.items.find((it) => it.tip && it.tip.includes('出门'))?.tip;
+          const enh = resolveEnhancedSkills(guide, defaultGuide, overrideSkill || baseSkillText);
           options.push({
             id: `cc-${guide.id}-${grp.id}`,
             name: displayName,
             source: 'cchappy',
             skillText: overrideSkill || baseSkillText,
-            pentakillText,
+            pentakillText: enh.pentakillText,
+            enhanceFirstSkill: enh.enhanceFirstSkill,
+            enhanceSecondSkill: enh.enhanceSecondSkill,
+            enhanceFromFallback: enh.enhanceFromFallback,
             startingTip,
             groupTitle: grp.title,
             spells,
@@ -98,13 +153,18 @@ export function buildPlaystyleOptions(
         singleGroup?.optionalItems.length
           ? singleGroup.optionalItems.slice(0, 4)
           : guide.optionalItems.slice(0, 4);
+      const resolvedSkillText = (singleGroup ? extractSkillFromTitle(singleGroup.title) : '') || baseSkillText;
+      const enh = resolveEnhancedSkills(guide, defaultGuide, resolvedSkillText);
 
       options.push({
         id: `cc-${guide.id}`,
         name: guide.name,
         source: 'cchappy',
-        skillText: (singleGroup ? extractSkillFromTitle(singleGroup.title) : '') || baseSkillText,
-        pentakillText,
+        skillText: resolvedSkillText,
+        pentakillText: enh.pentakillText,
+        enhanceFirstSkill: enh.enhanceFirstSkill,
+        enhanceSecondSkill: enh.enhanceSecondSkill,
+        enhanceFromFallback: enh.enhanceFromFallback,
         startingTip,
         groupTitle: singleGroup?.title,
         spells,
@@ -162,7 +222,10 @@ export function buildPlaystyleOptions(
             : `高胜率核心 #${idx + 1} (${wrPct}%)`,
         source: 'aramhex',
         skillText: '',
-        pentakillText: defaultPentakill || undefined,
+        pentakillText: defaultEnh.pentakillText,
+        enhanceFirstSkill: defaultEnh.enhanceFirstSkill,
+        enhanceSecondSkill: defaultEnh.enhanceSecondSkill,
+        enhanceFromFallback: defaultEnh.enhanceFromFallback,
         coreCount: core.length,
         spells: defaultAramSpells,
         items: merged,
