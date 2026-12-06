@@ -52,6 +52,7 @@ import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import {
   buildMatchDetail,
   buildSummonerProfile,
+  enrichProfileWithMatchDetails,
   estimateHiddenMmr,
   parseRankedStats,
 } from '../server/summonerStats.js';
@@ -1851,19 +1852,27 @@ test('fated weapon detection and style-aware optimal item selection', () => {
   );
 });
 
-test('computeChampSelectOverlayLayout aligns up to 5 team slots and 10 centered bench slots', () => {
+test('computeChampSelectOverlayLayout aligns up to 5 team slots and 10 left-aligned bench slots across resolutions', () => {
   const layout = computeChampSelectOverlayLayout(5, 6);
   assert.equal(layout.teamSlots.length, 5);
   assert.equal(layout.benchSlots.length, 6);
   assert.ok(layout.teamSlots[0].topPct < layout.teamSlots[4].topPct);
-  const firstBench = layout.benchSlots[0];
-  const lastBench = layout.benchSlots[5];
-  const centerMid = (firstBench.leftPct + lastBench.leftPct + lastBench.widthPct) / 2;
-  assert.ok(Math.abs(centerMid - 50) < 0.2);
+  assert.ok(Math.abs(layout.teamSlots[0].leftPct - 6.85) < 0.05);
+  assert.ok(Math.abs(layout.benchSlots[0].leftPct - 30.9) < 0.05);
+  assert.ok(Math.abs(layout.benchSlots[1].leftPct - layout.benchSlots[0].leftPct - 4.79) < 0.05);
+  assert.ok(layout.benchSlots[5].leftPct < 60);
 
   const clamped = computeChampSelectOverlayLayout(9, 15);
   assert.equal(clamped.teamSlots.length, 5);
   assert.equal(clamped.benchSlots.length, 10);
+
+  // Verify electron/clientWindow.ts enables per-monitor DPI awareness so Windows 125%/150%/200% scaling aligns cleanly
+  const clientWinSrc = readFileSync(
+    path.join(process.cwd(), 'electron', 'clientWindow.ts'),
+    'utf8',
+  );
+  assert.ok(clientWinSrc.includes('SetProcessDpiAwareness'));
+  assert.ok(clientWinSrc.includes('EnableDpiAwareness'));
 });
 
 test('buildSummonerProfile summarizes overall, ARAM/Hextech ARAM win rate, streaks, and skips remakes', () => {
@@ -2096,4 +2105,150 @@ test('buildMatchDetail computes 10-player scores, MVP/SVP, damage shares, badges
 
   const tank = detail.teams[0].participants.find((p) => p.participantId === 7);
   assert.ok(tank?.badges.includes('扛伤最多'));
+});
+
+test('enrichProfileWithMatchDetails computes 8-metric performance averages, blue/red side split, lobby MMR rug stats, and histogram', () => {
+  const baseProfile = buildSummonerProfile(
+    {
+      puuid: 'me-puuid',
+      gameName: '召唤师示例',
+      tagLine: '12345',
+      summonerLevel: 410,
+      profileIconId: 588,
+    },
+    [
+      {
+        gameId: 5001,
+        queueId: 2400,
+        gameDuration: 1000,
+        gameCreation: 2000000,
+        participants: [{ championId: 517, teamId: 100, stats: { win: true, kills: 12, deaths: 5, assists: 18, item0: 4645 } }],
+      },
+      {
+        gameId: 5002,
+        queueId: 2400,
+        gameDuration: 900,
+        gameCreation: 1000000,
+        participants: [{ championId: 901, teamId: 200, stats: { win: false, kills: 8, deaths: 7, assists: 10, item0: 3031 } }],
+      },
+    ],
+    '16.23.1',
+  );
+
+  const mkDetail = (gameId: number, myTeam: 100 | 200, win: boolean) =>
+    buildMatchDetail(
+      {
+        gameId,
+        queueId: 2400,
+        gameDuration: gameId === 5001 ? 1000 : 900,
+        gameCreation: gameId === 5001 ? 2000000 : 1000000,
+        participants: [
+          {
+            participantId: 1,
+            teamId: myTeam,
+            championId: 517,
+            stats: {
+              win,
+              kills: win ? 12 : 8,
+              deaths: win ? 5 : 7,
+              assists: win ? 18 : 10,
+              champLevel: 18,
+              totalDamageDealtToChampions: 36000,
+              totalDamageTaken: 24000,
+              goldEarned: 16000,
+              totalMinionsKilled: 60,
+              playerAugment1: 3081,
+            },
+          },
+          {
+            participantId: 2,
+            teamId: myTeam,
+            championId: 62,
+            stats: {
+              win,
+              kills: 10,
+              deaths: 8,
+              assists: 14,
+              champLevel: 18,
+              totalDamageDealtToChampions: 24000,
+              totalDamageTaken: 36000,
+              goldEarned: 14000,
+              totalMinionsKilled: 40,
+            },
+          },
+          {
+            participantId: 6,
+            teamId: myTeam === 100 ? 200 : 100,
+            championId: 11,
+            stats: {
+              win: !win,
+              kills: 11,
+              deaths: 10,
+              assists: 9,
+              champLevel: 18,
+              totalDamageDealtToChampions: 29000,
+              totalDamageTaken: 28000,
+              goldEarned: 15000,
+              totalMinionsKilled: 50,
+            },
+          },
+          {
+            participantId: 7,
+            teamId: myTeam === 100 ? 200 : 100,
+            championId: 89,
+            stats: {
+              win: !win,
+              kills: 4,
+              deaths: 12,
+              assists: 18,
+              champLevel: 18,
+              totalDamageDealtToChampions: 14000,
+              totalDamageTaken: 42000,
+              goldEarned: 12000,
+              totalMinionsKilled: 30,
+            },
+          },
+        ],
+        participantIdentities: [
+          { participantId: 1, player: { gameName: '召唤师示例', tagLine: '12345', puuid: 'me-puuid' } },
+          { participantId: 2, player: { gameName: '队友A', tagLine: '1001', puuid: 'ally-1' } },
+          { participantId: 6, player: { gameName: '对手A', tagLine: '2001', puuid: 'enemy-1' } },
+          { participantId: 7, player: { gameName: '对手B', tagLine: '2002', puuid: 'enemy-2' } },
+        ],
+      },
+      { puuid: 'me-puuid' },
+      new Map([['3081', { name: '命运之武器', rarity: 'gold' }]]),
+      new Map([
+        ['me-puuid', { mmr: 1880, tierCn: '翡翠 II' }],
+        ['ally-1', { mmr: 1920, tierCn: '翡翠 I' }],
+        ['enemy-1', { mmr: 2040, tierCn: '钻石 IV' }],
+        ['enemy-2', { mmr: 1760, tierCn: '铂金 II' }],
+      ]),
+    )!;
+
+  const detailsMap = new Map([
+    [5001, mkDetail(5001, 100, true)],
+    [5002, mkDetail(5002, 200, false)],
+  ]);
+
+  const enriched = enrichProfileWithMatchDetails(baseProfile, detailsMap);
+  assert.ok(enriched.performanceAverages);
+  assert.equal(enriched.performanceAverages.sampleCount, 2);
+  assert.ok(enriched.performanceAverages.avgDamageShare > 0.5);
+  assert.ok(enriched.performanceAverages.avgDamageConversion > 2.0);
+  assert.equal(enriched.performanceAverages.avgDurationSec, 950);
+
+  assert.ok(enriched.sideSplit);
+  assert.equal(enriched.sideSplit.blue.games, 1);
+  assert.equal(enriched.sideSplit.blue.wins, 1);
+  assert.equal(enriched.sideSplit.red.games, 1);
+  assert.equal(enriched.sideSplit.red.losses, 1);
+
+  assert.ok(enriched.mmrEstimate);
+  assert.equal(enriched.mmrEstimate.histogramBins.length, 10);
+  assert.ok(enriched.mmrEstimate.performanceScore100 >= 1 && enriched.mmrEstimate.performanceScore100 <= 100);
+  assert.ok(enriched.mmrEstimate.lobby);
+  assert.ok(enriched.mmrEstimate.lobby.totalSamples >= 4);
+  assert.equal(enriched.recentMatches[0]?.augments?.[0]?.name, '命运之武器');
+  assert.ok((enriched.recentMatches[0]?.myTeamAvgMmr ?? 0) > 1800);
 });

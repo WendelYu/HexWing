@@ -29,23 +29,22 @@
       gap: 3px;
       padding: 1px 5px;
       border-radius: 6px;
-      background: rgba(8, 12, 22, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.45);
-      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
+      background: rgba(8, 12, 22, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.48);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
       white-space: nowrap;
-      line-height: 1.25;
-      transform: translateX(-50%);
+      line-height: 1.2;
+      transform: translate(-50%, -50%);
     }
     .cs-badge.bench {
       flex-direction: column;
       gap: 0;
-      padding: 2px 4px;
-      border-radius: 6px;
-      min-width: 44px;
+      padding: 1px 4px;
+      border-radius: 5px;
+      min-width: clamp(38px, 3.8vw, 56px);
     }
     .cs-badge.team {
-      transform: none;
-      padding: 2px 6px;
+      padding: 1px 6px;
       border-radius: 6px;
     }
     .cs-badge.tier-top {
@@ -65,19 +64,19 @@
       box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.85), 0 4px 12px rgba(0, 0, 0, 0.65);
     }
     .cs-wr {
-      font-size: 11px;
+      font-size: clamp(9.5px, 0.88vw, 12.5px);
       font-weight: 900;
       letter-spacing: -0.2px;
       color: #f8fafc;
     }
     .cs-badge.bench .cs-wr {
-      font-size: 10.5px;
+      font-size: clamp(9px, 0.82vw, 11.5px);
     }
     .cs-badge.tier-top .cs-wr { color: #fde047; }
     .cs-badge.tier-good .cs-wr { color: #5eead4; }
     .cs-badge.tier-low .cs-wr { color: #fca5a5; }
     .cs-rank {
-      font-size: 9.5px;
+      font-size: clamp(8px, 0.72vw, 10.5px);
       font-weight: 800;
       color: #cbd5e1;
       opacity: 0.95;
@@ -132,23 +131,21 @@
         for (var i = 0; i < safeTeam; i++) {
           teamSlots.push({
             index: i,
-            leftPct: 1.8,
-            topPct: Number((18.2 + i * 11.15).toFixed(2)),
-            widthPct: 7.4
+            leftPct: 6.85,
+            topPct: Number((23.2 + i * 11.42).toFixed(2)),
+            widthPct: 6.2
           });
         }
         var benchSlots = [];
         if (safeBench > 0) {
-          var slotWidthPct = 4.25;
-          var stepPct = 4.65;
-          var totalSpan = (safeBench - 1) * stepPct + slotWidthPct;
-          var startLeft = 50 - totalSpan / 2;
+          var startCenterPct = 30.9;
+          var stepPct = 4.79;
           for (var j = 0; j < safeBench; j++) {
             benchSlots.push({
               index: j,
-              leftPct: Number((startLeft + j * stepPct + slotWidthPct / 2).toFixed(2)),
-              topPct: 6.4,
-              widthPct: slotWidthPct
+              leftPct: Number((startCenterPct + j * stepPct).toFixed(2)),
+              topPct: 7.9,
+              widthPct: 4.35
             });
           }
         }

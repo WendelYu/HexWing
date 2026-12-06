@@ -3,10 +3,13 @@ import path from 'node:path';
 import type {
   AugmentRarity,
   HiddenMmrEstimate,
+  LobbyMmrStats,
   MatchDetailParticipant,
   MatchDetailPayload,
   MatchDetailTeam,
+  MatchPerformanceAverages,
   RankedQueueSummary,
+  SideSplitStats,
   SummonerAggregateStats,
   SummonerIdentity,
   SummonerProfilePayload,
@@ -246,15 +249,10 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-export function estimateHiddenMmr(
+export function estimatePlayerMmrFromRanked(
   ranked: RankedQueueSummary[],
-  aram: SummonerAggregateStats,
-  overall: SummonerAggregateStats,
-): HiddenMmrEstimate | undefined {
-  if (ranked.length === 0 && overall.games === 0) return undefined;
-
-  let baseFromRank = 1480;
-  let hasRankBase = false;
+): { mmr: number; tierCn: string } | null {
+  let best: { mmr: number; tierCn: string } | null = null;
   for (const q of ranked) {
     const meta = TIER_META[q.tier];
     if (!meta) continue;
@@ -264,11 +262,42 @@ export function estimateHiddenMmr(
         ? Math.min(280, Math.round(q.leaguePoints * 0.45))
         : Math.round((q.leaguePoints / 100) * 45);
     const rankMmr = meta.baseMmr + divOff + lpOff;
-    if (!hasRankBase || rankMmr > baseFromRank) {
-      baseFromRank = rankMmr;
-      hasRankBase = true;
+    const tierCn = q.division ? `${meta.cn}${q.division}` : meta.cn;
+    if (!best || rankMmr > best.mmr) {
+      best = { mmr: rankMmr, tierCn };
     }
   }
+  return best;
+}
+
+function buildMmrHistogram(myMmr: number): { bins: number[]; myBin: number } {
+  // Realistic population bell curve across 10 buckets from 0..4000 (400 MMR per bin)
+  const bins = [4, 14, 42, 82, 100, 68, 36, 15, 6, 2];
+  const myBin = clamp(Math.floor(myMmr / 400), 0, bins.length - 1);
+  return { bins, myBin };
+}
+
+function performanceLabelFrom100(score: number): string {
+  if (score >= 80) return 'Carry 全场';
+  if (score >= 66) return '表现出色';
+  if (score >= 50) return '表现平稳';
+  return '状态波动';
+}
+
+export function estimateHiddenMmr(
+  ranked: RankedQueueSummary[],
+  aram: SummonerAggregateStats,
+  overall: SummonerAggregateStats,
+  options?: {
+    avgPerformanceScore100?: number;
+    lobby?: LobbyMmrStats;
+  },
+): HiddenMmrEstimate | undefined {
+  if (ranked.length === 0 && overall.games === 0) return undefined;
+
+  const rankBest = estimatePlayerMmrFromRanked(ranked);
+  const hasRankBase = Boolean(rankBest);
+  const baseFromRank = rankBest?.mmr ?? 1500;
 
   const focus = aram.games >= 4 ? aram : overall;
   const sampleWeight = focus.games / (focus.games + 6);
@@ -289,11 +318,49 @@ export function estimateHiddenMmr(
         ? -Math.min(45, focus.streakCount * 11)
         : 0;
 
-  const mmr = Math.round(clamp(baseFromRank + winRateDelta + performanceDelta + streakDelta, 750, 3100));
+  const selfEstimate = clamp(
+    baseFromRank + winRateDelta + performanceDelta + streakDelta,
+    750,
+    3100,
+  );
+
+  const lobby = options?.lobby;
+  const hasStrongLobby = Boolean(lobby && lobby.totalSamples >= 5);
+  const lobbyWeight = hasStrongLobby
+    ? clamp(lobby!.totalSamples / (lobby!.totalSamples + 18), 0.25, 0.65)
+    : 0;
+  const blendedMmr = hasStrongLobby
+    ? Math.round(selfEstimate * (1 - lobbyWeight) + lobby!.avgLobbyMmr * lobbyWeight)
+    : Math.round(selfEstimate);
+  const mmr = Math.round(clamp(blendedMmr, 750, 3200));
   const tierInfo = mapMmrToTier(mmr);
 
+  const uncertainty = hasStrongLobby
+    ? Math.max(35, Math.round(95 - Math.min(55, lobby!.totalSamples * 0.9)))
+    : Math.max(55, Math.round(115 - Math.min(45, focus.games * 2.5)));
+
   const confidence: HiddenMmrEstimate['confidence'] =
-    focus.games >= 12 ? 'high' : focus.games >= 5 || hasRankBase ? 'medium' : 'low';
+    (hasStrongLobby && focus.games >= 8) || (focus.games >= 12 && hasRankBase)
+      ? 'high'
+      : focus.games >= 5 || hasRankBase
+        ? 'medium'
+        : 'low';
+
+  const performanceScore100 =
+    typeof options?.avgPerformanceScore100 === 'number' && options.avgPerformanceScore100 > 0
+      ? Math.round(clamp(options.avgPerformanceScore100, 1, 99))
+      : Math.round(
+          clamp(
+            42 +
+              (focus.kdaRatio - 2.0) * 8 +
+              (focus.winRate - 0.5) * 35 +
+              (focus.avgDamage ? (focus.avgDamage / 1000 - 20) * 0.45 : 0),
+            20,
+            96,
+          ),
+        );
+
+  const hist = buildMmrHistogram(mmr);
 
   const radar = {
     winRate: Math.round(clamp(focus.winRate * 100, 15, 100)),
@@ -318,21 +385,30 @@ export function estimateHiddenMmr(
     ),
   };
 
-  const summaryNote = hasRankBase
-    ? `基于排位基准 (${baseFromRank}) + 近 ${focus.games} 场胜率与 KDA/输出综合评估`
-    : `暂无排位段位，基于近 ${focus.games} 场大乱斗胜率与场均表现综合评估`;
+  const summaryNote = hasStrongLobby
+    ? `结合近期同局 ${lobby!.totalSamples} 位玩家排位均分 (${lobby!.avgLobbyMmr}) 与近 ${focus.games} 场个人表现反推估算`
+    : hasRankBase
+      ? `基于排位基准 (${baseFromRank}) + 近 ${focus.games} 场胜率与 KDA/输出综合评估`
+      : `暂无排位段位，基于近 ${focus.games} 场大乱斗胜率与场均表现综合评估`;
 
   return {
     mmr,
+    uncertainty,
     equivalentTier: tierInfo.label,
     equivalentTierKey: tierInfo.key,
     percentileText: tierInfo.percentile,
     confidence,
+    performanceScore100,
+    performanceLabel: performanceLabelFrom100(performanceScore100),
+    histogramBins: hist.bins,
+    histogramMyBin: hist.myBin,
+    lobby,
     breakdown: {
       baseFromRank,
       winRateDelta,
       performanceDelta,
       streakDelta,
+      lobbyAvgUsed: hasStrongLobby ? lobby!.avgLobbyMmr : undefined,
     },
     radar,
     summaryNote,
@@ -550,6 +626,7 @@ export function buildMatchDetail(
   raw: RawLcuMatch,
   localIdentity?: { puuid?: string; summonerId?: number } | null,
   augmentLookup?: Map<string, { name: string; rarity: AugmentRarity }>,
+  puuidMmrMap?: Map<string, { mmr: number; tierCn: string }>,
 ): MatchDetailPayload | null {
   const participants = Array.isArray(raw.participants) ? raw.participants : [];
   if (participants.length === 0) return null;
@@ -587,6 +664,7 @@ export function buildMatchDetail(
     let totalDamage = 0;
     let totalDamageTaken = 0;
     let totalGold = 0;
+    let totalCs = 0;
     let teamWin = false;
 
     for (const p of list) {
@@ -597,8 +675,12 @@ export function buildMatchDetail(
       totalDamage += Number(s.totalDamageDealtToChampions) || 0;
       totalDamageTaken += Number(s.totalDamageTaken) || 0;
       totalGold += Number(s.goldEarned) || 0;
+      totalCs += (Number(s.totalMinionsKilled) || 0) + (Number(s.neutralMinionsKilled) || 0);
       if (s.win) teamWin = true;
     }
+
+    let mmrSum = 0;
+    let mmrCount = 0;
 
     const builtList: MatchDetailParticipant[] = list.map((p, idx) => {
       const pid = typeof p.participantId === 'number' ? p.participantId : tid + idx;
@@ -632,7 +714,10 @@ export function buildMatchDetail(
         (Number(s.totalHealsOnTeammates) || 0) +
         (Number(s.totalDamageShieldedOnTeammates) || 0);
       const goldEarned = Number(s.goldEarned) || 0;
+      const goldShare = totalGold > 0 ? goldEarned / totalGold : 0;
       const cs = (Number(s.totalMinionsKilled) || 0) + (Number(s.neutralMinionsKilled) || 0);
+      const csShare = totalCs > 0 ? cs / totalCs : 0;
+      const damageConversion = goldEarned > 0 ? damageDealt / goldEarned : 0;
       const items = [s.item0, s.item1, s.item2, s.item3, s.item4, s.item5]
         .map((x) => Number(x) || 0)
         .filter((x) => x > 0);
@@ -685,6 +770,13 @@ export function buildMatchDetail(
           16.0,
         ).toFixed(1),
       );
+      const performanceScore100 = Math.round(clamp(((score - 2.5) / 13.5) * 88 + 10, 12, 99));
+
+      const mmrInfo = player?.puuid ? puuidMmrMap?.get(player.puuid) : undefined;
+      if (mmrInfo) {
+        mmrSum += mmrInfo.mmr;
+        mmrCount += 1;
+      }
 
       const badges: string[] = [];
       const mk = multikillTag(s);
@@ -713,10 +805,16 @@ export function buildMatchDetail(
         damageTakenShare,
         healAndShield,
         goldEarned,
+        goldShare,
         cs,
+        csShare,
+        damageConversion: Number(damageConversion.toFixed(3)),
         items,
         augments,
         score,
+        performanceScore100,
+        estimatedMmr: mmrInfo?.mmr,
+        rankTierCn: mmrInfo?.tierCn,
         rankInMatch: 0,
         isMvp: false,
         isSvp: false,
@@ -735,6 +833,8 @@ export function buildMatchDetail(
       totalDamage,
       totalDamageTaken,
       totalGold,
+      avgMmr: mmrCount > 0 ? Math.round(mmrSum / mmrCount) : undefined,
+      rankedKnownCount: mmrCount,
       participants: builtList,
     });
   }
@@ -792,6 +892,196 @@ export function buildMatchDetail(
   };
 }
 
+export function enrichProfileWithMatchDetails(
+  profile: SummonerProfilePayload,
+  detailsByGameId: Map<number, MatchDetailPayload>,
+): SummonerProfilePayload {
+  if (!profile.summoner || detailsByGameId.size === 0) {
+    return profile;
+  }
+
+  let sampleCount = 0;
+  let sumK = 0;
+  let sumD = 0;
+  let sumA = 0;
+  let sumKp = 0;
+  let sumDmgShare = 0;
+  let sumTankShare = 0;
+  let sumGoldShare = 0;
+  let sumCsShare = 0;
+  let sumDmgConv = 0;
+  let sumDur = 0;
+  let sumPerf100 = 0;
+
+  let blueGames = 0;
+  let blueWins = 0;
+  let redGames = 0;
+  let redWins = 0;
+
+  const lobbySamples: number[] = [];
+
+  const enrichedMatches: SummonerRecentMatch[] = profile.recentMatches.map((m) => {
+    const det = detailsByGameId.get(m.gameId);
+    if (!det) return m;
+
+    const blueTeam = det.teams.find((t) => t.teamId === 100);
+    const redTeam = det.teams.find((t) => t.teamId === 200);
+    let me: MatchDetailParticipant | undefined;
+    for (const t of det.teams) {
+      const found = t.participants.find(
+        (p) =>
+          p.isLocal ||
+          (profile.summoner?.puuid && p.puuid === profile.summoner.puuid) ||
+          p.championId === m.championId,
+      );
+      if (found) {
+        me = found;
+        break;
+      }
+    }
+
+    for (const t of det.teams) {
+      for (const p of t.participants) {
+        if (!p.isLocal && typeof p.estimatedMmr === 'number' && p.estimatedMmr > 0) {
+          lobbySamples.push(p.estimatedMmr);
+        }
+      }
+    }
+
+    if (!me) return { ...m, detailCached: true };
+
+    sampleCount += 1;
+    sumK += me.kills;
+    sumD += me.deaths;
+    sumA += me.assists;
+    sumKp += me.killParticipation;
+    sumDmgShare += me.damageShare;
+    sumTankShare += me.damageTakenShare;
+    sumGoldShare += me.goldShare ?? 0.2;
+    sumCsShare += me.csShare ?? 0.2;
+    sumDmgConv += me.damageConversion;
+    sumDur += det.gameDuration || m.gameDuration;
+    sumPerf100 += me.performanceScore100;
+
+    if (me.teamId === 100) {
+      blueGames += 1;
+      if (me.win) blueWins += 1;
+    } else {
+      redGames += 1;
+      if (me.win) redWins += 1;
+    }
+
+    const myTeamAvgMmr = me.teamId === 100 ? blueTeam?.avgMmr : redTeam?.avgMmr;
+    const enemyTeamAvgMmr = me.teamId === 100 ? redTeam?.avgMmr : blueTeam?.avgMmr;
+    const mmrDiff =
+      typeof myTeamAvgMmr === 'number' && typeof enemyTeamAvgMmr === 'number'
+        ? myTeamAvgMmr - enemyTeamAvgMmr
+        : undefined;
+
+    return {
+      ...m,
+      teamId: me.teamId,
+      damageDealt: me.damageDealt,
+      damageTaken: me.damageTaken,
+      goldEarned: me.goldEarned,
+      killParticipation: Number(me.killParticipation.toFixed(3)),
+      damageShare: Number(me.damageShare.toFixed(3)),
+      damageConversion: me.damageConversion,
+      performanceScore100: me.performanceScore100,
+      augments: me.augments.length > 0 ? me.augments : m.augments,
+      blueAvgMmr: blueTeam?.avgMmr,
+      redAvgMmr: redTeam?.avgMmr,
+      myTeamAvgMmr,
+      enemyTeamAvgMmr,
+      mmrDiff,
+      detailCached: true,
+    };
+  });
+
+  const performanceAverages: MatchPerformanceAverages | undefined =
+    sampleCount > 0
+      ? {
+          sampleCount,
+          avgKdaRatio: Number(((sumK + sumA) / Math.max(1, sumD)).toFixed(2)),
+          avgKills: Number((sumK / sampleCount).toFixed(1)),
+          avgDeaths: Number((sumD / sampleCount).toFixed(1)),
+          avgAssists: Number((sumA / sampleCount).toFixed(1)),
+          avgKillParticipation: Number((sumKp / sampleCount).toFixed(3)),
+          avgDamageShare: Number((sumDmgShare / sampleCount).toFixed(3)),
+          avgDamageTakenShare: Number((sumTankShare / sampleCount).toFixed(3)),
+          avgGoldShare: Number((sumGoldShare / sampleCount).toFixed(3)),
+          avgCsShare: Number((sumCsShare / sampleCount).toFixed(3)),
+          avgDamageConversion: Number((sumDmgConv / sampleCount).toFixed(3)),
+          avgDurationSec: Math.round(sumDur / sampleCount),
+          avgPerformanceScore: Math.round(sumPerf100 / sampleCount),
+        }
+      : profile.performanceAverages;
+
+  const totalSideGames = blueGames + redGames;
+  const sideSplit: SideSplitStats | undefined =
+    totalSideGames > 0
+      ? {
+          blue: {
+            games: blueGames,
+            wins: blueWins,
+            losses: blueGames - blueWins,
+            share: blueGames / totalSideGames,
+            winRate: blueGames > 0 ? blueWins / blueGames : 0,
+          },
+          red: {
+            games: redGames,
+            wins: redWins,
+            losses: redGames - redWins,
+            share: redGames / totalSideGames,
+            winRate: redGames > 0 ? redWins / redGames : 0,
+          },
+        }
+      : profile.sideSplit;
+
+  let lobby: LobbyMmrStats | undefined;
+  if (lobbySamples.length >= 4) {
+    const sorted = [...lobbySamples].sort((a, b) => a - b);
+    const avgLobbyMmr = Math.round(sorted.reduce((acc, v) => acc + v, 0) / sorted.length);
+    const medianLobbyMmr = sorted[Math.floor(sorted.length / 2)];
+    const rangeLow = sorted[Math.floor(sorted.length * 0.25)];
+    const rangeHigh = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))];
+    lobby = {
+      avgLobbyMmr,
+      medianLobbyMmr,
+      minLobbyMmr: sorted[0],
+      maxLobbyMmr: sorted[sorted.length - 1],
+      rangeLow,
+      rangeHigh,
+      samples: sorted,
+      myRankInSamples: 1,
+      totalSamples: sorted.length,
+    };
+  }
+
+  const mmrEstimate = estimateHiddenMmr(
+    profile.ranked ?? [],
+    profile.aram,
+    profile.overall,
+    {
+      avgPerformanceScore100: performanceAverages?.avgPerformanceScore,
+      lobby,
+    },
+  );
+
+  if (mmrEstimate?.lobby) {
+    const higherCount = mmrEstimate.lobby.samples.filter((v) => v > mmrEstimate.mmr).length;
+    mmrEstimate.lobby.myRankInSamples = higherCount + 1;
+  }
+
+  return {
+    ...profile,
+    recentMatches: enrichedMatches,
+    performanceAverages,
+    sideSplit,
+    mmrEstimate: mmrEstimate ?? profile.mmrEstimate,
+  };
+}
+
 export class SummonerStatsStore {
   private readonly cachePath: string;
   private readonly matchesCacheDir: string;
@@ -844,11 +1134,16 @@ export class SummonerStatsStore {
     rawMatches: RawLcuMatch[],
     ddragonVersion: string,
     rawRanked?: RawLcuRankedStats | null,
+    detailsByGameId?: Map<number, MatchDetailPayload>,
   ): Promise<SummonerProfilePayload> {
     if (!rawSummoner) {
       return this.profile;
     }
-    const next = buildSummonerProfile(rawSummoner, rawMatches, ddragonVersion, rawRanked);
+    let next = buildSummonerProfile(rawSummoner, rawMatches, ddragonVersion, rawRanked);
+    next.isSelf = true;
+    if (detailsByGameId && detailsByGameId.size > 0) {
+      next = enrichProfileWithMatchDetails(next, detailsByGameId);
+    }
     this.profile = next;
     try {
       await mkdir(this.cacheDir, { recursive: true });

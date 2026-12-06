@@ -234,10 +234,11 @@ export interface ChampSelectOverlayLayout {
 }
 
 /**
- * Computes percentage-based portrait badge anchors inside the League of Legends
- * ARAM ChampSelect client window (16:9 UI layout across 1024x576 / 1280x720 / 1600x900).
- * - Left column: up to 5 player/ally portraits stacked vertically.
- * - Top bar: up to 10 bench champion portraits centered horizontally.
+ * Computes resolution-independent percentage badge anchors inside the League of Legends
+ * ARAM ChampSelect client window (Riot CEF UI locks to 16:9 proportional scaling across
+ * 1024x576, 1280x720, 1600x900, and all Windows DPI scales once physical pixels are mapped).
+ * - Left column: up to 5 player/ally circular portraits stacked vertically (center X = 6.85%).
+ * - Top bench bar: up to 10 square portraits LEFT-ALIGNED after the "可用" label (start center X = 30.9%, step = 4.79%).
  */
 export function computeChampSelectOverlayLayout(
   teamCount: number,
@@ -250,23 +251,22 @@ export function computeChampSelectOverlayLayout(
   for (let i = 0; i < safeTeam; i++) {
     teamSlots.push({
       index: i,
-      leftPct: 1.8,
-      topPct: Number((18.2 + i * 11.15).toFixed(2)),
-      widthPct: 7.4,
+      leftPct: 6.85,
+      topPct: Number((23.2 + i * 11.42).toFixed(2)),
+      widthPct: 6.2,
     });
   }
 
   const benchSlots: ChampSelectBadgeAnchor[] = [];
   if (safeBench > 0) {
-    const slotWidthPct = 4.25;
-    const stepPct = 4.65;
-    const totalSpan = (safeBench - 1) * stepPct + slotWidthPct;
-    const startLeft = 50 - totalSpan / 2;
+    const startCenterPct = 30.9;
+    const stepPct = 4.79;
+    const slotWidthPct = 4.35;
     for (let i = 0; i < safeBench; i++) {
       benchSlots.push({
         index: i,
-        leftPct: Number((startLeft + i * stepPct).toFixed(2)),
-        topPct: 6.4,
+        leftPct: Number((startCenterPct + i * stepPct).toFixed(2)),
+        topPct: 7.9,
         widthPct: slotWidthPct,
       });
     }

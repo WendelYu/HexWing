@@ -29,6 +29,12 @@ public static class HexClientWin {
   [StructLayout(LayoutKind.Sequential)]
   public struct POINT { public int X; public int Y; }
 
+  [DllImport("shcore.dll")]
+  private static extern int SetProcessDpiAwareness(int value);
+
+  [DllImport("user32.dll")]
+  private static extern bool SetProcessDPIAware();
+
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
 
@@ -49,6 +55,14 @@ public static class HexClientWin {
 
   [DllImport("user32.dll")]
   public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+  public static void EnableDpiAwareness() {
+    try {
+      SetProcessDpiAwareness(2);
+    } catch {
+      try { SetProcessDPIAware(); } catch {}
+    }
+  }
 
   public static IntPtr FindClientHwnd() {
     IntPtr h = FindWindowW("RCLIENT", "League of Legends");
@@ -85,6 +99,7 @@ public static class HexClientWin {
   }
 }
 "@
+[HexClientWin]::EnableDpiAwareness()
 $last = ""
 while ($true) {
   $line = [HexClientWin]::PollJson()

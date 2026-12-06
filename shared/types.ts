@@ -420,17 +420,65 @@ export interface RankedQueueSummary {
   winRate: number;
 }
 
+export interface SideRecord {
+  games: number;
+  wins: number;
+  losses: number;
+  share: number;
+  winRate: number;
+}
+
+export interface SideSplitStats {
+  blue: SideRecord;
+  red: SideRecord;
+}
+
+export interface MatchPerformanceAverages {
+  sampleCount: number;
+  avgKdaRatio: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+  avgKillParticipation: number;
+  avgDamageShare: number;
+  avgDamageTakenShare: number;
+  avgGoldShare: number;
+  avgCsShare: number;
+  avgDamageConversion: number;
+  avgDurationSec: number;
+  avgPerformanceScore: number;
+}
+
+export interface LobbyMmrStats {
+  avgLobbyMmr: number;
+  medianLobbyMmr: number;
+  minLobbyMmr: number;
+  maxLobbyMmr: number;
+  rangeLow: number;
+  rangeHigh: number;
+  samples: number[];
+  myRankInSamples: number;
+  totalSamples: number;
+}
+
 export interface HiddenMmrEstimate {
   mmr: number;
+  uncertainty: number;
   equivalentTier: string;
   equivalentTierKey: string;
   percentileText: string;
   confidence: 'high' | 'medium' | 'low';
+  performanceScore100: number;
+  performanceLabel: string;
+  histogramBins: number[];
+  histogramMyBin: number;
+  lobby?: LobbyMmrStats;
   breakdown: {
     baseFromRank: number;
     winRateDelta: number;
     performanceDelta: number;
     streakDelta: number;
+    lobbyAvgUsed?: number;
   };
   radar: {
     winRate: number;
@@ -459,6 +507,7 @@ export interface SummonerRecentMatch {
   isAram: boolean;
   isHextechAram: boolean;
   championId: number;
+  teamId?: 100 | 200;
   win: boolean;
   kills: number;
   deaths: number;
@@ -466,9 +515,20 @@ export interface SummonerRecentMatch {
   gameDuration: number;
   gameCreation: number;
   items: number[];
+  augments?: Array<{ id: string; name: string; rarity?: AugmentRarity }>;
   damageDealt?: number;
   damageTaken?: number;
   goldEarned?: number;
+  killParticipation?: number;
+  damageShare?: number;
+  damageConversion?: number;
+  performanceScore100?: number;
+  blueAvgMmr?: number;
+  redAvgMmr?: number;
+  myTeamAvgMmr?: number;
+  enemyTeamAvgMmr?: number;
+  mmrDiff?: number;
+  detailCached?: boolean;
   multikillLabel?: string;
 }
 
@@ -494,10 +554,16 @@ export interface MatchDetailParticipant {
   damageTakenShare: number;
   healAndShield: number;
   goldEarned: number;
+  goldShare?: number;
   cs: number;
+  csShare?: number;
+  damageConversion: number;
   items: number[];
   augments: Array<{ id: string; name: string; rarity?: AugmentRarity }>;
   score: number;
+  performanceScore100: number;
+  estimatedMmr?: number;
+  rankTierCn?: string;
   rankInMatch: number;
   isMvp: boolean;
   isSvp: boolean;
@@ -514,6 +580,8 @@ export interface MatchDetailTeam {
   totalDamage: number;
   totalDamageTaken: number;
   totalGold: number;
+  avgMmr?: number;
+  rankedKnownCount?: number;
   participants: MatchDetailParticipant[];
 }
 
@@ -539,10 +607,13 @@ export interface SummonerProfilePayload {
   aram: SummonerAggregateStats;
   ranked?: RankedQueueSummary[];
   mmrEstimate?: HiddenMmrEstimate;
+  performanceAverages?: MatchPerformanceAverages;
+  sideSplit?: SideSplitStats;
   topChampions: SummonerTopChampion[];
   recentMatches: SummonerRecentMatch[];
   source: 'lcu' | 'cache' | 'none';
   updatedAt: number | null;
+  isSelf?: boolean;
   error?: string;
 }
 

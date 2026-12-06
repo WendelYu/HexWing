@@ -35,7 +35,16 @@ import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
-import { buildMatchDetail, SummonerStatsStore } from './summonerStats.js';
+import {
+  buildMatchDetail,
+  buildSummonerProfile,
+  enrichProfileWithMatchDetails,
+  estimatePlayerMmrFromRanked,
+  parseRankedStats,
+  type RawLcuMatch,
+  type RawLcuSummoner,
+  SummonerStatsStore,
+} from './summonerStats.js';
 import { FallbackGithubUpdater, type UpdateBridge } from './updater.js';
 
 export interface OcrScanInput {
@@ -875,6 +884,126 @@ export async function startHexWingServer(
     res.json({ state });
   });
 
+  const hydrateMatchDetails = async (
+    matches: RawLcuMatch[],
+    targetSummoner: RawLcuSummoner,
+    probeLobbyRanked = true,
+  ) => {
+    const detailsMap = new Map<number, NonNullable<ReturnType<typeof buildMatchDetail>>>();
+    if (!lcuWatcher || matches.length === 0) return detailsMap;
+
+    const augLookup = new Map(
+      hexDataStore.getAllAugmentMeta().map((a) => [String(a.id), { name: a.name, rarity: a.rarity }]),
+    );
+    const rawByGameId = new Map<number, RawLcuMatch>();
+    const gameIds = matches
+      .map((m) => Number(m.gameId) || 0)
+      .filter((id) => id > 0)
+      .slice(0, 20);
+
+    // 1. Load cached details first, fetch missing ones in parallel (concurrency 5)
+    const missingIds: number[] = [];
+    for (const gid of gameIds) {
+      const cached = await summonerStatsStore.getCachedMatchDetail(gid);
+      if (cached) {
+        detailsMap.set(gid, cached);
+      } else {
+        missingIds.push(gid);
+      }
+    }
+
+    let cursor = 0;
+    const fetchWorker = async () => {
+      while (cursor < missingIds.length) {
+        const gid = missingIds[cursor++];
+        const raw = await lcuWatcher!.fetchMatchDetail(gid);
+        if (raw) rawByGameId.set(gid, raw);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(5, missingIds.length) }, () => fetchWorker()));
+
+    // 2. Optionally probe ranked tiers of lobby players from the latest 6 matches for real lobby MMR!
+    const puuidMmrMap = new Map<string, { mmr: number; tierCn: string }>();
+    if (probeLobbyRanked) {
+      const puuidSet = new Set<string>();
+      for (const gid of gameIds.slice(0, 6)) {
+        const raw = rawByGameId.get(gid);
+        if (raw?.participantIdentities) {
+          for (const ident of raw.participantIdentities) {
+            const p = ident.player?.puuid;
+            if (p && p !== targetSummoner.puuid) puuidSet.add(p);
+          }
+        } else {
+          const cached = detailsMap.get(gid);
+          if (cached) {
+            for (const t of cached.teams) {
+              for (const part of t.participants) {
+                if (part.puuid && part.puuid !== targetSummoner.puuid && !part.estimatedMmr) {
+                  puuidSet.add(part.puuid);
+                }
+              }
+            }
+          }
+        }
+      }
+      const puuids = Array.from(puuidSet).slice(0, 36);
+      let pCursor = 0;
+      const rankWorker = async () => {
+        while (pCursor < puuids.length) {
+          const puuid = puuids[pCursor++];
+          const rRaw = await lcuWatcher!.fetchRankedStatsByPuuid(puuid);
+          const parsed = parseRankedStats(rRaw);
+          const est = estimatePlayerMmrFromRanked(parsed);
+          if (est) puuidMmrMap.set(puuid, est);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, puuids.length) }, () => rankWorker()));
+    }
+
+    // 3. Build & cache newly fetched match details
+    for (const [gid, raw] of rawByGameId.entries()) {
+      const built = buildMatchDetail(raw, targetSummoner, augLookup, puuidMmrMap);
+      if (built) {
+        detailsMap.set(gid, built);
+        void summonerStatsStore.saveMatchDetail(built);
+      }
+    }
+
+    // Also patch cached details in-memory with newly probed lobby MMR if they lacked it
+    if (puuidMmrMap.size > 0) {
+      for (const gid of gameIds.slice(0, 6)) {
+        const det = detailsMap.get(gid);
+        if (!det || rawByGameId.has(gid)) continue;
+        let touched = false;
+        for (const team of det.teams) {
+          let sum = 0;
+          let cnt = 0;
+          for (const part of team.participants) {
+            if (!part.estimatedMmr && part.puuid && puuidMmrMap.has(part.puuid)) {
+              const info = puuidMmrMap.get(part.puuid)!;
+              part.estimatedMmr = info.mmr;
+              part.rankTierCn = info.tierCn;
+              touched = true;
+            }
+            if (typeof part.estimatedMmr === 'number' && part.estimatedMmr > 0) {
+              sum += part.estimatedMmr;
+              cnt += 1;
+            }
+          }
+          if (cnt > 0) {
+            team.avgMmr = Math.round(sum / cnt);
+            team.rankedKnownCount = cnt;
+          }
+        }
+        if (touched) {
+          void summonerStatsStore.saveMatchDetail(det);
+        }
+      }
+    }
+
+    return detailsMap;
+  };
+
   let summonerRefreshTimer: NodeJS.Timeout | null = null;
   let summonerFetching = false;
   const refreshSummonerStats = async (): Promise<void> => {
@@ -883,11 +1012,13 @@ export async function startHexWingServer(
     try {
       const fetched = await lcuWatcher.fetchSummonerAndMatches();
       if (fetched) {
+        const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
         await summonerStatsStore.updateFromLcu(
           fetched.summoner,
           fetched.matches,
           registry.getVersion(),
           fetched.ranked,
+          detailsMap,
         );
       }
     } finally {
@@ -902,6 +1033,51 @@ export async function startHexWingServer(
   app.post('/api/summoner/refresh', async (_req, res) => {
     await refreshSummonerStats();
     res.json({ profile: summonerStatsStore.getProfile() });
+  });
+
+  app.get('/api/summoner/search', async (req, res) => {
+    if (!lcuWatcher) {
+      res.status(503).json({ error: '未连接英雄联盟客户端，无法查询其他玩家战绩' });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const puuid = typeof req.query.puuid === 'string' ? req.query.puuid.trim() : '';
+    if (!q && !puuid) {
+      res.status(400).json({ error: '请输入玩家名称#Tag（例如 召唤师示例#12345）' });
+      return;
+    }
+    try {
+      const summoner = puuid
+        ? await lcuWatcher.fetchSummonerByPuuid(puuid)
+        : await lcuWatcher.lookupSummoner(q);
+      if (!summoner) {
+        res.status(404).json({ error: `未在本区找到召唤师「${q || puuid}」` });
+        return;
+      }
+      const fetched = await lcuWatcher.fetchMatchesAndRankedForSummoner(summoner);
+      if (!fetched) {
+        res.status(404).json({ error: '该玩家近期战绩不可见或暂未开放' });
+        return;
+      }
+      const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
+      let profile = buildSummonerProfile(
+        fetched.summoner,
+        fetched.matches,
+        registry.getVersion(),
+        fetched.ranked,
+      );
+      profile.isSelf = Boolean(
+        summonerStatsStore.getProfile().summoner?.puuid &&
+          summonerStatsStore.getProfile().summoner?.puuid === summoner.puuid,
+      );
+      if (detailsMap.size > 0) {
+        profile = enrichProfileWithMatchDetails(profile, detailsMap);
+      }
+      res.json({ profile });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: `查询玩家战绩失败: ${message}` });
+    }
   });
 
   app.get('/api/matches/:gameId', async (req, res) => {

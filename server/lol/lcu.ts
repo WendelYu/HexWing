@@ -608,7 +608,8 @@ export class LcuWatcher extends EventEmitter {
       .map((p) => (p.championId && p.championId > 0 ? p.championId : p.championPickIntent ?? 0))
       .filter((id) => Number.isFinite(id) && id > 0);
 
-    const myTeamSlots: ChampSelectTeamSlot[] = myTeam
+    const myTeamSlots: ChampSelectTeamSlot[] = [...myTeam]
+      .sort((a, b) => (a.cellId ?? 0) - (b.cellId ?? 0))
       .map((p, idx) => {
         const resolvedChamp =
           p.championId && p.championId > 0 ? p.championId : (p.championPickIntent ?? 0);
@@ -697,6 +698,117 @@ export class LcuWatcher extends EventEmitter {
     } catch {
       return null;
     }
+  }
+
+  private rankedByPuuidCache = new Map<string, { fetchedAt: number; data: RawLcuRankedStats | null }>();
+
+  async fetchRankedStatsByPuuid(puuid: string): Promise<RawLcuRankedStats | null> {
+    const creds = this.credentials;
+    if (!creds || !puuid) return null;
+    const cached = this.rankedByPuuidCache.get(puuid);
+    if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
+      return cached.data;
+    }
+    const headers = this.authHeader(creds);
+    try {
+      const data = await localHttpsGetJson<RawLcuRankedStats>(
+        `https://127.0.0.1:${creds.port}/lol-ranked/v1/stats/${encodeURIComponent(puuid)}`,
+        headers,
+        2500,
+      );
+      this.rankedByPuuidCache.set(puuid, { fetchedAt: Date.now(), data });
+      return data;
+    } catch {
+      this.rankedByPuuidCache.set(puuid, { fetchedAt: Date.now(), data: null });
+      return null;
+    }
+  }
+
+  async lookupSummoner(query: string): Promise<RawLcuSummoner | null> {
+    const creds = this.credentials;
+    const clean = query.trim();
+    if (!creds || !clean) return null;
+    const headers = this.authHeader(creds);
+
+    // Support Riot ID "gameName#tagLine"
+    const hashIdx = clean.indexOf('#');
+    if (hashIdx > 0 && hashIdx < clean.length - 1) {
+      const gameName = clean.slice(0, hashIdx).trim();
+      const tagLine = clean.slice(hashIdx + 1).trim();
+      try {
+        const res = await localHttpsGetJson<RawLcuSummoner>(
+          `https://127.0.0.1:${creds.port}/lol-summoner/v1/alias/lookup?gameName=${encodeURIComponent(gameName)}&tagLine=${encodeURIComponent(tagLine)}`,
+          headers,
+          3500,
+        );
+        if (res && (res.puuid || res.summonerId)) return res;
+      } catch {
+        // Fallback below.
+      }
+    }
+
+    try {
+      const res = await localHttpsGetJson<RawLcuSummoner>(
+        `https://127.0.0.1:${creds.port}/lol-summoner/v1/summoners?name=${encodeURIComponent(clean)}`,
+        headers,
+        3500,
+      );
+      if (res && (res.puuid || res.summonerId)) return res;
+    } catch {
+      // Fallback below.
+    }
+
+    return null;
+  }
+
+  async fetchSummonerByPuuid(puuid: string): Promise<RawLcuSummoner | null> {
+    const creds = this.credentials;
+    if (!creds || !puuid) return null;
+    const headers = this.authHeader(creds);
+    try {
+      const res = await localHttpsGetJson<RawLcuSummoner>(
+        `https://127.0.0.1:${creds.port}/lol-summoner/v2/summoners/puuid/${encodeURIComponent(puuid)}`,
+        headers,
+        3500,
+      );
+      return res && (res.puuid || res.summonerId) ? res : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchMatchesAndRankedForSummoner(summoner: RawLcuSummoner): Promise<{
+    summoner: RawLcuSummoner;
+    matches: RawLcuMatch[];
+    ranked: RawLcuRankedStats | null;
+  } | null> {
+    const creds = this.credentials;
+    if (!creds || !summoner.puuid) return null;
+    const headers = this.authHeader(creds);
+
+    const extractGames = (payload: unknown): RawLcuMatch[] => {
+      if (!payload) return [];
+      if (Array.isArray(payload)) return payload as RawLcuMatch[];
+      const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
+      if (Array.isArray(obj.games)) return obj.games;
+      if (obj.games && Array.isArray(obj.games.games)) return obj.games.games;
+      return [];
+    };
+
+    const [matchPayload, ranked] = await Promise.all([
+      localHttpsGetJson<unknown>(
+        `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches?begIndex=0&endIndex=19`,
+        headers,
+        5000,
+      ).catch(() => null),
+      this.fetchRankedStatsByPuuid(summoner.puuid),
+    ]);
+
+    return {
+      summoner,
+      matches: extractGames(matchPayload),
+      ranked,
+    };
   }
 
   async fetchMatchDetail(gameId: number): Promise<RawLcuMatch | null> {

@@ -26,8 +26,10 @@ interface MatchDetailModalProps {
   match: SummonerRecentMatch;
   championMap: Map<number, ChampionInfo>;
   ddragonVersion: string;
+  subjectPuuid?: string;
   onClose: () => void;
   onSelectChampionGuide: (championId: number) => void;
+  onSearchPlayer?: (puuid: string | undefined, name: string) => void;
 }
 
 function formatNumK(n: number): string {
@@ -62,8 +64,10 @@ export function MatchDetailModal({
   match,
   championMap,
   ddragonVersion,
+  subjectPuuid,
   onClose,
   onSelectChampionGuide,
+  onSearchPlayer,
 }: MatchDetailModalProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>('');
@@ -102,7 +106,9 @@ export function MatchDetailModal({
   const localPlayer: MatchDetailParticipant | null = (() => {
     if (!detail) return null;
     for (const t of detail.teams) {
-      const found = t.participants.find((p) => p.isLocal);
+      const found = t.participants.find((p) =>
+        subjectPuuid ? p.puuid === subjectPuuid : p.isLocal,
+      );
       if (found) return found;
     }
     return null;
@@ -241,6 +247,7 @@ export function MatchDetailModal({
                         </span>
                       </div>
                       <span className="md-team-totals">
+                        {team.avgMmr ? `均分 ${team.avgMmr} · ` : ''}
                         总输出 {formatNumK(team.totalDamage)} · 总承伤 {formatNumK(team.totalDamageTaken)} · 经济 {formatNumK(team.totalGold)}
                       </span>
                     </div>
@@ -253,10 +260,11 @@ export function MatchDetailModal({
                         const dmgPctOfMax = Math.min(100, Math.max(4, Math.round((p.damageDealt / detail.maxDamage) * 100)));
                         const tankPctOfMax = Math.min(100, Math.max(4, Math.round((p.damageTaken / detail.maxDamageTaken) * 100)));
 
+                        const isSubject = subjectPuuid ? p.puuid === subjectPuuid : p.isLocal;
                         return (
                           <div
                             key={p.participantId}
-                            className={`md-player-row ${p.isLocal ? 'is-local' : ''}`}
+                            className={`md-player-row ${isSubject ? 'is-local' : ''}`}
                           >
                             {/* Hero + Spells + Name */}
                             <div className="md-col-player">
@@ -298,15 +306,31 @@ export function MatchDetailModal({
 
                               <div className="md-name-col">
                                 <div className="md-name-top">
-                                  <span className="md-player-name" title={p.summonerName}>
-                                    {p.summonerName}
-                                  </span>
-                                  {p.isLocal && <span className="md-me-tag">我</span>}
+                                  {onSearchPlayer ? (
+                                    <button
+                                      type="button"
+                                      className="md-player-name-btn"
+                                      title={`点击查询 ${p.summonerName} 隐藏分与战绩`}
+                                      onClick={() => onSearchPlayer(p.puuid, p.summonerName)}
+                                    >
+                                      {p.summonerName}
+                                    </button>
+                                  ) : (
+                                    <span className="md-player-name" title={p.summonerName}>
+                                      {p.summonerName}
+                                    </span>
+                                  )}
+                                  {isSubject && <span className="md-me-tag">我</span>}
                                   {p.isMvp && <span className="md-crown mvp">MVP</span>}
                                   {p.isSvp && <span className="md-crown svp">SVP</span>}
                                 </div>
                                 <div className="md-name-sub">
                                   <span>{ch?.zhName ?? `#${p.championId}`}</span>
+                                  {p.estimatedMmr && (
+                                    <span className="md-mmr-badge" title={p.rankTierCn || '预估海斗分'}>
+                                      MMR {p.estimatedMmr}
+                                    </span>
+                                  )}
                                   {p.badges.slice(0, 2).map((b) => (
                                     <span key={b} className="md-mini-badge">{b}</span>
                                   ))}
@@ -329,7 +353,7 @@ export function MatchDetailModal({
                                 </span>
                               </div>
                               <div className="md-kda-sub">
-                                KDA {p.kdaRatio.toFixed(1)} · 参团 {(p.killParticipation * 100).toFixed(0)}%
+                                表现 {p.performanceScore100} · 参团 {(p.killParticipation * 100).toFixed(0)}%
                               </div>
                             </div>
 
