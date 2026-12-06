@@ -49,7 +49,12 @@ import { LayoutStore } from '../server/layouts.js';
 import { LocalDataManager } from '../server/localData.js';
 import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
-import { buildSummonerProfile } from '../server/summonerStats.js';
+import {
+  buildMatchDetail,
+  buildSummonerProfile,
+  estimateHiddenMmr,
+  parseRankedStats,
+} from '../server/summonerStats.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
 import { compareSemver } from '../server/updater.js';
@@ -1983,4 +1988,112 @@ test('OCR worker script preserves 3-card middle-slot scanning and tight upper-ti
   assert.ok(script.includes('$has3Evidence'));
   assert.ok(script.includes('$isCenterMissing'));
   assert.ok(script.includes('$upperInv'));
+});
+
+test('parseRankedStats and estimateHiddenMmr compute ranked badges, MMR breakdown, and 5-axis radar', () => {
+  const ranked = parseRankedStats({
+    queues: [
+      { queueType: 'RANKED_SOLO_5x5', tier: 'EMERALD', division: 'II', leaguePoints: 45, wins: 32, losses: 24 },
+      { queueType: 'RANKED_FLEX_SR', tier: 'GOLD', division: 'I', leaguePoints: 20, wins: 10, losses: 10 },
+    ],
+  });
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].label, '单双排位');
+  assert.equal(ranked[0].tierCn, '翡翠');
+  assert.equal(ranked[0].division, 'II');
+
+  const aramStats = {
+    games: 15,
+    wins: 10,
+    losses: 5,
+    winRate: 10 / 15,
+    avgKills: 11.2,
+    avgDeaths: 5.4,
+    avgAssists: 16.5,
+    kdaRatio: 5.13,
+    avgDamage: 34000,
+    streakType: 'win' as const,
+    streakCount: 3,
+    hextechGames: 12,
+  };
+  const mmr = estimateHiddenMmr(ranked, aramStats, aramStats);
+  assert.ok(mmr);
+  assert.ok(mmr.mmr > 2000);
+  assert.equal(mmr.confidence, 'high');
+  assert.ok(mmr.breakdown.winRateDelta > 0);
+  assert.ok(mmr.breakdown.performanceDelta > 0);
+  assert.ok(mmr.radar.winRate >= 65 && mmr.radar.kda >= 85);
+});
+
+test('buildMatchDetail computes 10-player scores, MVP/SVP, damage shares, badges, and orders local team first', () => {
+  const mkPlayer = (
+    pid: number,
+    teamId: 100 | 200,
+    win: boolean,
+    k: number,
+    d: number,
+    a: number,
+    dmg: number,
+    taken: number,
+    gold: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    participantId: pid,
+    teamId,
+    championId: 100 + pid,
+    spell1Id: 4,
+    spell2Id: 32,
+    stats: {
+      win,
+      kills: k,
+      deaths: d,
+      assists: a,
+      champLevel: 18,
+      totalDamageDealtToChampions: dmg,
+      totalDamageTaken: taken,
+      goldEarned: gold,
+      item0: 4645,
+      item1: 4646,
+      ...extra,
+    },
+  });
+
+  const detail = buildMatchDetail(
+    {
+      gameId: 998877,
+      queueId: 2400,
+      gameDuration: 960,
+      gameCreation: 1700000000000,
+      participants: [
+        mkPlayer(1, 100, false, 15, 5, 12, 42000, 18000, 15000),
+        mkPlayer(2, 100, false, 4, 11, 8, 12000, 22000, 11000),
+        mkPlayer(6, 200, true, 18, 3, 14, 52000, 21000, 17500, { pentaKills: 1, playerAugment1: 3081 }),
+        mkPlayer(7, 200, true, 5, 8, 22, 18000, 48000, 13000),
+      ],
+      participantIdentities: [
+        { participantId: 1, player: { gameName: '敌方大腿', tagLine: '1111', puuid: 'p-1' } },
+        { participantId: 2, player: { gameName: '敌方二号', tagLine: '2222', puuid: 'p-2' } },
+        { participantId: 6, player: { gameName: '我自己', tagLine: '8888', puuid: 'me-puuid' } },
+        { participantId: 7, player: { gameName: '好队友', tagLine: '9999', puuid: 'p-7' } },
+      ],
+    },
+    { puuid: 'me-puuid' },
+    new Map([['3081', { name: '命运之武器', rarity: 'gold' }]]),
+  );
+
+  assert.ok(detail);
+  assert.equal(detail.teams[0].teamId, 200);
+  const me = detail.teams[0].participants.find((p) => p.isLocal);
+  assert.ok(me);
+  assert.equal(me.isMvp, true);
+  assert.equal(me.rankInMatch, 1);
+  assert.ok(me.badges.includes('五杀'));
+  assert.ok(me.badges.includes('伤害最高'));
+  assert.equal(me.augments[0]?.name, '命运之武器');
+
+  const svp = detail.teams[1].participants.find((p) => p.isSvp);
+  assert.equal(svp?.participantId, 1);
+
+  const tank = detail.teams[0].participants.find((p) => p.participantId === 7);
+  assert.ok(tank?.badges.includes('扛伤最多'));
 });

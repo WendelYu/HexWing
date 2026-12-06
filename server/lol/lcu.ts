@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import type { ChampSelectTeamSlot } from '../../shared/types.js';
 import { diagLogger } from '../logger.js';
-import type { RawLcuMatch, RawLcuSummoner } from '../summonerStats.js';
+import type { RawLcuMatch, RawLcuRankedStats, RawLcuSummoner } from '../summonerStats.js';
 import { localHttpsGetJson } from './localHttps.js';
 
 const execFileAsync = promisify(execFile);
@@ -639,16 +639,24 @@ export class LcuWatcher extends EventEmitter {
   async fetchSummonerAndMatches(): Promise<{
     summoner: RawLcuSummoner;
     matches: RawLcuMatch[];
+    ranked: RawLcuRankedStats | null;
   } | null> {
     const creds = this.credentials;
     if (!creds) return null;
     const headers = this.authHeader(creds);
     try {
-      const summoner = await localHttpsGetJson<RawLcuSummoner>(
-        `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
-        headers,
-        3000,
-      );
+      const [summoner, ranked] = await Promise.all([
+        localHttpsGetJson<RawLcuSummoner>(
+          `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
+          headers,
+          3000,
+        ),
+        localHttpsGetJson<RawLcuRankedStats>(
+          `https://127.0.0.1:${creds.port}/lol-ranked/v1/current-ranked-stats`,
+          headers,
+          3000,
+        ).catch(() => null),
+      ]);
       if (!summoner) return null;
 
       let matches: RawLcuMatch[] = [];
@@ -685,7 +693,22 @@ export class LcuWatcher extends EventEmitter {
         }
       }
 
-      return { summoner, matches };
+      return { summoner, matches, ranked };
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchMatchDetail(gameId: number): Promise<RawLcuMatch | null> {
+    const creds = this.credentials;
+    if (!creds || !Number.isFinite(gameId) || gameId <= 0) return null;
+    const headers = this.authHeader(creds);
+    try {
+      return await localHttpsGetJson<RawLcuMatch>(
+        `https://127.0.0.1:${creds.port}/lol-match-history/v1/games/${Math.floor(gameId)}`,
+        headers,
+        4500,
+      );
     } catch {
       return null;
     }

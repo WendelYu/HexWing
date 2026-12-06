@@ -1,8 +1,11 @@
 import {
   ArrowRight,
+  Award,
+  ChevronRight,
   Database,
   Flame,
   FlaskConical,
+  Gauge,
   RefreshCw,
   Search,
   Sparkles,
@@ -16,7 +19,9 @@ import type {
   LiveState,
   LocalDataStatus,
   SummonerProfilePayload,
+  SummonerRecentMatch,
 } from '../../../shared/types';
+import { MatchDetailModal } from './MatchDetailModal';
 
 type MatchFilter = 'all' | 'hextech' | 'aram' | 'other';
 
@@ -42,6 +47,13 @@ function formatDuration(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function formatNumK(n?: number): string {
+  if (!n || n <= 0) return '';
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
 function formatRelativeTime(ts: number): string {
   if (!ts) return '';
   const diffMin = Math.max(1, Math.floor((Date.now() - ts) / 60000));
@@ -51,6 +63,16 @@ function formatRelativeTime(ts: number): string {
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}天前`;
 }
+
+function formatSigned(n: number): string {
+  return n >= 0 ? `+${n}` : String(n);
+}
+
+const CONFIDENCE_LABEL = {
+  high: '高置信度',
+  medium: '中置信度',
+  low: '样本较少',
+} as const;
 
 export function HomeDashboard({
   state,
@@ -68,10 +90,13 @@ export function HomeDashboard({
 }: HomeDashboardProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
+  const [selectedMatch, setSelectedMatch] = useState<SummonerRecentMatch | null>(null);
 
   const summoner = summonerProfile?.summoner ?? null;
   const overall = summonerProfile?.overall;
   const aram = summonerProfile?.aram;
+  const ranked = summonerProfile?.ranked ?? [];
+  const mmr = summonerProfile?.mmrEstimate;
   const topChamps = summonerProfile?.topChampions ?? [];
   const matches = summonerProfile?.recentMatches ?? [];
   const version = ddragonVersion || '16.23.1';
@@ -125,7 +150,13 @@ export function HomeDashboard({
               <img src={liveChampion.iconUrl} alt={liveChampion.zhName} />
               <div>
                 <div className="home-live-title">
-                  当前{state.phase === 'ChampSelect' ? '选人中' : state.phase === 'Simulated' ? '模拟测试中' : '对局进行中'}：{liveChampion.zhName}
+                  当前
+                  {state.phase === 'ChampSelect'
+                    ? '选人中'
+                    : state.phase === 'Simulated'
+                      ? '模拟测试中'
+                      : '对局进行中'}
+                  ：{liveChampion.zhName}
                 </div>
                 <div className="home-live-sub">点击立即回到英雄大数据与出装攻略界面</div>
               </div>
@@ -164,11 +195,26 @@ export function HomeDashboard({
                     <span className="home-src-pill cache">本地缓存战绩</span>
                   )}
                 </div>
-                <p className="home-summoner-sub">
-                  {summoner
-                    ? `最近 ${overall?.games ?? 0} 场有效对局${aram && aram.games > 0 ? ` · 含 ${aram.games} 场大乱斗` : ''}`
-                    : '启动英雄联盟客户端后将自动同步你的大乱斗胜率、常用英雄与近期战绩，离线时也保留本地记录'}
-                </p>
+                <div className="home-ranked-row">
+                  {ranked.length > 0 ? (
+                    ranked.map((rq) => (
+                      <span key={rq.queueType} className={`home-rank-pill tier-${rq.tier.toLowerCase()}`}>
+                        <Award size={11} />
+                        {rq.label} · {rq.tierCn}
+                        {rq.division ? ` ${rq.division}` : ''} {rq.leaguePoints}LP
+                        {rq.wins + rq.losses > 0 && (
+                          <em> ({(rq.winRate * 100).toFixed(0)}%)</em>
+                        )}
+                      </span>
+                    ))
+                  ) : (
+                    <p className="home-summoner-sub" style={{ margin: 0 }}>
+                      {summoner
+                        ? `最近 ${overall?.games ?? 0} 场有效对局${aram && aram.games > 0 ? ` · 含 ${aram.games} 场大乱斗` : ''}`
+                        : '启动英雄联盟客户端后将自动同步你的排位段位、大乱斗隐藏分评估与全场 10 人战绩明细'}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -178,7 +224,7 @@ export function HomeDashboard({
                 className="mini-btn active"
                 disabled={refreshing || !state.lcuConnected}
                 onClick={() => void handleRefresh()}
-                title={state.lcuConnected ? '立即从客户端刷新最新战绩' : '需先启动英雄联盟客户端'}
+                title={state.lcuConnected ? '立即从客户端刷新最新战绩与隐藏分' : '需先启动英雄联盟客户端'}
               >
                 <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
                 {refreshing ? '同步中' : '刷新战绩'}
@@ -189,6 +235,64 @@ export function HomeDashboard({
               </button>
             </div>
           </div>
+
+          {/* Hidden MMR & 5-Axis Combat Evaluation */}
+          {mmr && (
+            <div className="home-mmr-panel">
+              <div className="home-mmr-main">
+                <div className="home-mmr-head">
+                  <span className="home-mmr-label">
+                    <Gauge size={13} color="#fde047" />
+                    大乱斗隐藏分评估 (HexWing MMR)
+                  </span>
+                  <span className="home-mmr-conf">{CONFIDENCE_LABEL[mmr.confidence]}</span>
+                </div>
+                <div className="home-mmr-val-row">
+                  <strong className="home-mmr-score">{mmr.mmr}</strong>
+                  <span className={`home-mmr-tier tier-${mmr.equivalentTierKey.toLowerCase()}`}>
+                    {mmr.equivalentTier} 水准
+                  </span>
+                  <span className="home-mmr-pct">{mmr.percentileText}</span>
+                </div>
+                <div className="home-mmr-breakdown">
+                  <span>排位基准 {mmr.breakdown.baseFromRank}</span>
+                  <span className={mmr.breakdown.winRateDelta >= 0 ? 'pos' : 'neg'}>
+                    胜率修正 {formatSigned(mmr.breakdown.winRateDelta)}
+                  </span>
+                  <span className={mmr.breakdown.performanceDelta >= 0 ? 'pos' : 'neg'}>
+                    表现加成 {formatSigned(mmr.breakdown.performanceDelta)}
+                  </span>
+                  {mmr.breakdown.streakDelta !== 0 && (
+                    <span className={mmr.breakdown.streakDelta >= 0 ? 'pos' : 'neg'}>
+                      势头 {formatSigned(mmr.breakdown.streakDelta)}
+                    </span>
+                  )}
+                </div>
+                <div className="home-mmr-note">{mmr.summaryNote}</div>
+              </div>
+
+              <div className="home-radar-bars">
+                {[
+                  { label: '胜率稳定', val: mmr.radar.winRate, cls: 'teal' },
+                  { label: 'KDA 效率', val: mmr.radar.kda, cls: 'gold' },
+                  { label: '输出火力', val: mmr.radar.damage, cls: 'orange' },
+                  { label: '生存控制', val: mmr.radar.survival, cls: 'blue' },
+                  { label: '近期势头', val: mmr.radar.momentum, cls: 'purple' },
+                ].map((axis) => (
+                  <div key={axis.label} className="home-radar-row">
+                    <span className="home-radar-label">{axis.label}</span>
+                    <div className="home-radar-track">
+                      <div
+                        className={`home-radar-fill ${axis.cls}`}
+                        style={{ width: `${axis.val}%` }}
+                      />
+                    </div>
+                    <span className="home-radar-val">{axis.val}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {summoner && overall && overall.games > 0 && (
             <div className="home-kpi-grid">
@@ -239,14 +343,18 @@ export function HomeDashboard({
               </div>
 
               <div className="home-kpi-box">
-                <span className="home-kpi-label">场均 KDA</span>
+                <span className="home-kpi-label">场均 KDA / 输出</span>
                 <div className="home-kpi-val-row">
                   <span className="home-kpi-big neutral">{overall.kdaRatio.toFixed(2)}</span>
                   <span className="home-kpi-wl">
                     {overall.avgKills}/{overall.avgDeaths}/{overall.avgAssists}
                   </span>
                 </div>
-                <span className="home-kpi-sub">平均击杀 / 死亡 / 助攻</span>
+                <span className="home-kpi-sub">
+                  {overall.avgDamage && overall.avgDamage > 0
+                    ? `场均对英雄伤害 ${formatNumK(overall.avgDamage)}`
+                    : '平均击杀 / 死亡 / 助攻'}
+                </span>
               </div>
 
               <div className="home-kpi-box">
@@ -323,7 +431,7 @@ export function HomeDashboard({
           <section className="home-card">
             <div className="home-sec-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="home-sec-title">近期对局战绩</span>
+                <span className="home-sec-title">近期对局战绩（点开查看全场 10 人表现、MVP 与伤害占比）</span>
                 {filteredWinRate && (
                   <span className="home-filter-summary">
                     {filteredWinRate.wins}胜 {filteredWinRate.losses}负 ·{' '}
@@ -374,12 +482,14 @@ export function HomeDashboard({
             <div className="home-match-list">
               {filteredMatches.map((m) => {
                 const ch = championMap.get(m.championId);
+                const dmgStr = formatNumK(m.damageDealt);
                 return (
                   <button
                     key={m.gameId}
                     type="button"
                     className={`home-match-row ${m.win ? 'win' : 'loss'}`}
-                    onClick={() => onSelectPreview(m.championId)}
+                    onClick={() => setSelectedMatch(m)}
+                    title="点击查看本局全部 10 位玩家评分、伤害占比与出装明细"
                   >
                     <div className="home-match-left">
                       <span className={`home-match-badge ${m.win ? 'win' : 'loss'}`}>
@@ -400,9 +510,13 @@ export function HomeDashboard({
                           >
                             {m.queueLabel}
                           </span>
+                          {m.multikillLabel && (
+                            <span className="home-multi-tag">{m.multikillLabel}</span>
+                          )}
                         </div>
                         <span className="home-match-time">
                           {formatDuration(m.gameDuration)}
+                          {dmgStr ? ` · 伤害 ${dmgStr}` : ''}
                           {m.gameCreation ? ` · ${formatRelativeTime(m.gameCreation)}` : ''}
                         </span>
                       </div>
@@ -427,6 +541,10 @@ export function HomeDashboard({
                         />
                       ))}
                     </div>
+
+                    <span className="home-match-detail-hint">
+                      详情 <ChevronRight size={13} />
+                    </span>
                   </button>
                 );
               })}
@@ -473,6 +591,16 @@ export function HomeDashboard({
           </div>
         </section>
       </div>
+
+      {selectedMatch && (
+        <MatchDetailModal
+          match={selectedMatch}
+          championMap={championMap}
+          ddragonVersion={version}
+          onClose={() => setSelectedMatch(null)}
+          onSelectChampionGuide={(id) => onSelectPreview(id)}
+        />
+      )}
     </div>
   );
 }

@@ -401,9 +401,45 @@ export interface SummonerAggregateStats {
   avgDeaths: number;
   avgAssists: number;
   kdaRatio: number;
+  avgDamage?: number;
+  avgGold?: number;
   streakType: 'win' | 'loss' | 'none';
   streakCount: number;
   hextechGames?: number;
+}
+
+export interface RankedQueueSummary {
+  queueType: string;
+  label: string;
+  tier: string;
+  tierCn: string;
+  division: string;
+  leaguePoints: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+}
+
+export interface HiddenMmrEstimate {
+  mmr: number;
+  equivalentTier: string;
+  equivalentTierKey: string;
+  percentileText: string;
+  confidence: 'high' | 'medium' | 'low';
+  breakdown: {
+    baseFromRank: number;
+    winRateDelta: number;
+    performanceDelta: number;
+    streakDelta: number;
+  };
+  radar: {
+    winRate: number;
+    kda: number;
+    damage: number;
+    survival: number;
+    momentum: number;
+  };
+  summaryNote: string;
 }
 
 export interface SummonerTopChampion {
@@ -431,12 +467,78 @@ export interface SummonerRecentMatch {
   gameCreation: number;
   items: number[];
   damageDealt?: number;
+  damageTaken?: number;
+  goldEarned?: number;
+  multikillLabel?: string;
+}
+
+export interface MatchDetailParticipant {
+  participantId: number;
+  teamId: 100 | 200;
+  isLocal: boolean;
+  summonerName: string;
+  puuid?: string;
+  championId: number;
+  champLevel: number;
+  spell1Id: number;
+  spell2Id: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kdaRatio: number;
+  killParticipation: number;
+  damageDealt: number;
+  damageShare: number;
+  damageTaken: number;
+  damageTakenShare: number;
+  healAndShield: number;
+  goldEarned: number;
+  cs: number;
+  items: number[];
+  augments: Array<{ id: string; name: string; rarity?: AugmentRarity }>;
+  score: number;
+  rankInMatch: number;
+  isMvp: boolean;
+  isSvp: boolean;
+  badges: string[];
+}
+
+export interface MatchDetailTeam {
+  teamId: 100 | 200;
+  label: string;
+  win: boolean;
+  totalKills: number;
+  totalDeaths: number;
+  totalAssists: number;
+  totalDamage: number;
+  totalDamageTaken: number;
+  totalGold: number;
+  participants: MatchDetailParticipant[];
+}
+
+export interface MatchDetailPayload {
+  gameId: number;
+  queueId: number;
+  queueLabel: string;
+  isAram: boolean;
+  isHextechAram: boolean;
+  gameDuration: number;
+  gameCreation: number;
+  maxDamage: number;
+  maxDamageTaken: number;
+  maxGold: number;
+  teams: MatchDetailTeam[];
+  localParticipantId?: number;
+  source: 'lcu' | 'cache';
 }
 
 export interface SummonerProfilePayload {
   summoner: SummonerIdentity | null;
   overall: SummonerAggregateStats;
   aram: SummonerAggregateStats;
+  ranked?: RankedQueueSummary[];
+  mmrEstimate?: HiddenMmrEstimate;
   topChampions: SummonerTopChampion[];
   recentMatches: SummonerRecentMatch[];
   source: 'lcu' | 'cache' | 'none';

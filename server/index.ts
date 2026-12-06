@@ -35,7 +35,7 @@ import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
-import { SummonerStatsStore } from './summonerStats.js';
+import { buildMatchDetail, SummonerStatsStore } from './summonerStats.js';
 import { FallbackGithubUpdater, type UpdateBridge } from './updater.js';
 
 export interface OcrScanInput {
@@ -887,6 +887,7 @@ export async function startHexWingServer(
           fetched.summoner,
           fetched.matches,
           registry.getVersion(),
+          fetched.ranked,
         );
       }
     } finally {
@@ -901,6 +902,44 @@ export async function startHexWingServer(
   app.post('/api/summoner/refresh', async (_req, res) => {
     await refreshSummonerStats();
     res.json({ profile: summonerStatsStore.getProfile() });
+  });
+
+  app.get('/api/matches/:gameId', async (req, res) => {
+    const gameId = Number(req.params.gameId);
+    if (!Number.isFinite(gameId) || gameId <= 0) {
+      res.status(400).json({ error: '无效的对局 ID' });
+      return;
+    }
+
+    const cached = await summonerStatsStore.getCachedMatchDetail(gameId);
+    if (cached) {
+      res.json({ detail: cached });
+      return;
+    }
+
+    if (!lcuWatcher) {
+      res.status(404).json({ error: '未连接英雄联盟客户端，无法拉取该对局的完整 10 人数据' });
+      return;
+    }
+
+    const raw = await lcuWatcher.fetchMatchDetail(gameId);
+    if (!raw) {
+      res.status(404).json({ error: '客户端暂未返回该场对局详情（请确认英雄联盟客户端已打开）' });
+      return;
+    }
+
+    const augLookup = new Map(
+      hexDataStore.getAllAugmentMeta().map((a) => [String(a.id), { name: a.name, rarity: a.rarity }]),
+    );
+    const localSummoner = summonerStatsStore.getProfile().summoner;
+    const detail = buildMatchDetail(raw, localSummoner, augLookup);
+    if (!detail) {
+      res.status(404).json({ error: '对局详情数据解析为空' });
+      return;
+    }
+
+    await summonerStatsStore.saveMatchDetail(detail);
+    res.json({ detail });
   });
 
   app.get('/api/network', async (_req, res) => {
