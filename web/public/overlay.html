@@ -1006,21 +1006,13 @@
         return (p.first && p.second) ? ('主' + p.first + '副' + p.second) : '';
       }
 
-      function resolveEnhancedSkills(guide, fallbackGuide, overrideSkillText) {
+      function resolveEnhancedSkills(guide, fallbackGuide) {
         var first = (guide && guide.pentakillFirstSkill) ? String(guide.pentakillFirstSkill).trim().toUpperCase() : '';
         var second = (guide && guide.pentakillSecondSkill) ? String(guide.pentakillSecondSkill).trim().toUpperCase() : '';
-        var fromFallback = false;
 
         if (!first && !second && fallbackGuide && fallbackGuide !== guide) {
           first = fallbackGuide.pentakillFirstSkill ? String(fallbackGuide.pentakillFirstSkill).trim().toUpperCase() : '';
           second = fallbackGuide.pentakillSecondSkill ? String(fallbackGuide.pentakillSecondSkill).trim().toUpperCase() : '';
-        }
-
-        if (!first && !second) {
-          var ov = parseSkillPair(overrideSkillText);
-          first = ov.first || (guide && guide.primarySkill ? String(guide.primarySkill).trim().toUpperCase() : '') || (fallbackGuide && fallbackGuide.primarySkill ? String(fallbackGuide.primarySkill).trim().toUpperCase() : '');
-          second = ov.second || (guide && guide.secondarySkill ? String(guide.secondarySkill).trim().toUpperCase() : '') || (fallbackGuide && fallbackGuide.secondarySkill ? String(fallbackGuide.secondarySkill).trim().toUpperCase() : '');
-          if (first || second) fromFallback = true;
         }
 
         if (!first && !second) return {};
@@ -1030,8 +1022,8 @@
         return {
           enhanceFirstSkill: first,
           enhanceSecondSkill: second,
-          enhanceFromFallback: fromFallback,
-          pentakillText: (fromFallback ? '强化参考 ' : '五杀 ') + parts.join('/')
+          enhanceFromFallback: false,
+          pentakillText: '五杀 ' + parts.join('/')
         };
       }
 

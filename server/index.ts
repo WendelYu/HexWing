@@ -858,13 +858,13 @@ export async function startHexWingServer(
   });
 
   app.post('/api/local-data/open-dir', async (_req, res) => {
-    const cacheDir = localDataManager.getCacheDir();
+    const dataDir = localDataManager.getDataDir();
     if (!options.onOpenCacheDir) {
-      res.json({ ok: false, cacheDir, error: '仅桌面版支持直接打开本地文件夹' });
+      res.json({ ok: false, cacheDir: dataDir, error: '仅桌面版支持直接打开本地文件夹' });
       return;
     }
-    const ok = await options.onOpenCacheDir(cacheDir);
-    res.json({ ok: Boolean(ok), cacheDir });
+    const ok = await options.onOpenCacheDir(dataDir);
+    res.json({ ok: Boolean(ok), cacheDir: dataDir });
   });
 
   app.post('/api/champselect-overlay', (req, res) => {

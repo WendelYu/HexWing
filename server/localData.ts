@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { LocalDataStatus, LocalDataSyncStage } from '../shared/types.js';
+import { formatFetchError } from './aramhexFetch.js';
 import type { ChampionRegistry } from './champions.js';
 import type { CCHappyStore } from './cchappy.js';
 import type { HexDataStore } from './hexData.js';
@@ -47,6 +48,7 @@ export class LocalDataManager {
   private syncTotal = 0;
   private syncFailedCount = 0;
   private syncError?: string;
+  private syncWarning?: string;
   private listeners = new Set<(status: LocalDataStatus) => void>();
 
   constructor(
@@ -62,6 +64,10 @@ export class LocalDataManager {
       path.resolve(process.cwd(), 'data');
     this.cacheDir = path.join(this.dataDir, 'cache');
     this.configPath = path.join(this.dataDir, 'local-data-config.json');
+  }
+
+  getDataDir(): string {
+    return this.dataDir;
   }
 
   getCacheDir(): string {
@@ -134,7 +140,8 @@ export class LocalDataManager {
     ]);
     return {
       offlineMode: this.offlineMode,
-      dataDir: this.cacheDir,
+      dataDir: this.dataDir,
+      logDir: path.join(this.dataDir, 'logs'),
       championsCount: this.registry.getAll().length,
       ddragonVersion: this.registry.getVersion(),
       winRatePatch: this.registry.getWinRatePatch(),
@@ -151,6 +158,7 @@ export class LocalDataManager {
       syncTotal: this.syncTotal,
       syncFailedCount: this.syncFailedCount,
       syncError: this.syncError,
+      syncWarning: this.syncWarning,
     };
   }
 
@@ -171,6 +179,7 @@ export class LocalDataManager {
     this.syncTotal = 0;
     this.syncFailedCount = 0;
     this.syncError = undefined;
+    this.syncWarning = undefined;
     const status = await this.notify();
 
     void this.runSyncInternal(onChampionsUpdated);
@@ -178,6 +187,7 @@ export class LocalDataManager {
   }
 
   private async runSyncInternal(onChampionsUpdated?: () => void): Promise<void> {
+    const warnings: string[] = [];
     try {
       diagLogger.info('LocalData', '开始全量数据本地化同步');
       this.syncStage = 'champions';
@@ -185,14 +195,14 @@ export class LocalDataManager {
 
       await Promise.all([
         this.registry.refreshChampions().catch((err) => {
-          diagLogger.warn('LocalData', '同步 Data Dragon 英雄列表失败，保留本地列表', {
-            error: err instanceof Error ? err.message : String(err),
-          });
+          const msg = formatFetchError(err);
+          warnings.push(`英雄列表未更新（继续使用本地）`);
+          diagLogger.warn('LocalData', '同步 Data Dragon 英雄列表失败，保留本地列表', { error: msg });
         }),
         this.registry.refreshWinRates().catch((err) => {
-          diagLogger.warn('LocalData', '同步胜率榜失败，保留本地数据', {
-            error: err instanceof Error ? err.message : String(err),
-          });
+          const msg = formatFetchError(err);
+          warnings.push(`胜率榜未更新（继续使用本地）`);
+          diagLogger.warn('LocalData', '同步胜率榜失败，保留本地数据', { error: msg });
         }),
       ]);
       onChampionsUpdated?.();
@@ -206,7 +216,15 @@ export class LocalDataManager {
 
       this.syncStage = 'aramhex';
       await this.notify();
-      await this.hexDataStore.refresh();
+      try {
+        await this.hexDataStore.refresh();
+      } catch (err) {
+        const msg = formatFetchError(err);
+        warnings.push(`AramHex 数据未更新（继续使用本地缓存）`);
+        diagLogger.warn('LocalData', '同步 AramHex 海克斯与命定武器数据失败，继续同步 CCHappy', {
+          error: msg,
+        });
+      }
 
       if (this.cancelRequested) {
         this.syncStage = 'idle';
@@ -257,17 +275,19 @@ export class LocalDataManager {
 
       this.lastFullSyncAt = Date.now();
       await this.persistConfig();
+      this.syncWarning = warnings.length > 0 ? warnings.join('；') : undefined;
       this.syncStage = 'done';
       this.syncing = false;
       diagLogger.info('LocalData', '全量数据本地化同步完成', {
         total: this.syncTotal,
         failed: this.syncFailedCount,
+        warning: this.syncWarning,
       });
       await this.notify();
     } catch (err) {
       this.syncStage = 'error';
       this.syncing = false;
-      this.syncError = err instanceof Error ? err.message : String(err);
+      this.syncError = formatFetchError(err);
       diagLogger.error('LocalData', '全量数据本地化同步失败', { error: this.syncError });
       await this.notify();
     }

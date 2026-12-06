@@ -11,6 +11,7 @@ import type {
   SingleItemStat,
   SpellComboStat,
 } from '../shared/types.js';
+import { fetchAramHexJson } from './aramhexFetch.js';
 
 const HEXDATA_TTL_MS = 12 * 60 * 60 * 1000;
 const CACHE_SCHEMA_VERSION = 3;
@@ -101,20 +102,6 @@ interface CachedHexDataFile {
   heroAugmentItems?: Record<string, Record<string, HeroAugmentItemsBundleRaw>>;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 10000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} for ${url}`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export class HexDataStore {
   private readonly cacheDir: string;
   private readonly cachePath: string;
@@ -182,52 +169,58 @@ export class HexDataStore {
   }
 
   async refresh(): Promise<{ patch: string; augmentCount: number }> {
-    const base = (
-      process.env.GITHUB_RAW_BASE || 'https://raw.githubusercontent.com/czgreat/aramhex-data/main'
-    ).replace(/\/+$/, '');
-
-    const latest = await fetchJsonWithTimeout<{ path: string; patch?: string }>(
-      `${base}/latest.json`,
-      8000,
+    const { data: latest } = await fetchAramHexJson<{ path: string; patch?: string }>(
+      'latest.json',
+      10000,
     );
     if (!latest?.path) {
       throw new Error('latest.json missing path');
     }
 
-    const prefix = `${base}/${latest.path.replace(/^\/+/, '')}`;
+    const prefix = latest.path.replace(/^\/+/, '');
     const [
-      augments,
-      heroAugments,
-      coreBuilds,
-      itemMetadata,
-      heroSpells,
-      heroItems,
-      heroAugmentItems,
+      augmentsRes,
+      heroAugmentsRes,
+      coreBuildsRes,
+      itemMetadataRes,
+      heroSpellsRes,
+      heroItemsRes,
+      heroAugmentItemsRes,
     ] = await Promise.all([
-      fetchJsonWithTimeout<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 10000),
-      fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentRaw>>>(
+      fetchAramHexJson<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 12000),
+      fetchAramHexJson<Record<string, Record<string, HeroAugmentRaw>>>(
         `${prefix}/hero_augments.json`,
-        15000,
+        18000,
       ),
-      fetchJsonWithTimeout<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 10000).catch(
-        () => ({}),
+      fetchAramHexJson<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 12000).catch(
+        () => ({ data: {} as Record<string, CoreBuildRaw[]>, baseUsed: '' }),
       ),
-      fetchJsonWithTimeout<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 10000).catch(
-        () => ({}),
+      fetchAramHexJson<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 12000).catch(
+        () => ({ data: {} as Record<string, ItemMetaRaw>, baseUsed: '' }),
       ),
-      fetchJsonWithTimeout<Record<string, Record<string, HeroSpellRaw>>>(
+      fetchAramHexJson<Record<string, Record<string, HeroSpellRaw>>>(
         `${prefix}/hero_spells.json`,
-        12000,
-      ).catch(() => ({})),
-      fetchJsonWithTimeout<Record<string, Record<string, HeroItemRaw>>>(
+        14000,
+      ).catch(() => ({ data: {} as Record<string, Record<string, HeroSpellRaw>>, baseUsed: '' })),
+      fetchAramHexJson<Record<string, Record<string, HeroItemRaw>>>(
         `${prefix}/hero_items.json`,
-        15000,
-      ).catch(() => ({})),
-      fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentItemsBundleRaw>>>(
+        18000,
+      ).catch(() => ({ data: {} as Record<string, Record<string, HeroItemRaw>>, baseUsed: '' })),
+      fetchAramHexJson<Record<string, Record<string, HeroAugmentItemsBundleRaw>>>(
         `${prefix}/hero_augment_items.json`,
-        12000,
-      ).catch(() => ({})),
+        14000,
+      ).catch(() => ({
+        data: {} as Record<string, Record<string, HeroAugmentItemsBundleRaw>>,
+        baseUsed: '',
+      })),
     ]);
+    const augments = augmentsRes.data;
+    const heroAugments = heroAugmentsRes.data;
+    const coreBuilds = coreBuildsRes.data;
+    const itemMetadata = itemMetadataRes.data;
+    const heroSpells = heroSpellsRes.data;
+    const heroItems = heroItemsRes.data;
+    const heroAugmentItems = heroAugmentItemsRes.data;
 
     const patchMatch = latest.path.match(/patches\/([^/]+)/);
     const patch = latest.patch || patchMatch?.[1] || latest.path;

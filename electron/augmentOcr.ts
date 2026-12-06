@@ -689,15 +689,18 @@ function Invoke-HexWingDualPassOcr {
 
     $prefer4 = ($bandHits4 -ge 3) -or ($outerWingCjk -and -not $centerCardCjk) -or ($ActiveCols4 -ge 3 -and $ActiveCols4 -gt $ActiveCols3)
     $prefer3 = ($bandHits3 -ge 2 -and $centerCardCjk -and -not $outerWingCjk) -or ($ActiveCols3 -ge 3 -and $ActiveCols3 -ge $ActiveCols4 -and -not $outerWingCjk)
+    $has3Evidence = ($bandHits3 -ge 2) -or ($ActiveCols3 -ge 2)
 
     if ($prefer4 -and -not $prefer3) {
-      $layoutsToRun = @(4)
+      # Even when 4-card looks plausible, if 2+ 3-card columns are active (e.g. left+right hit while center missed Pass 1),
+      # also crop 3-card slots so the center card (dxH = 0) is NEVER skipped.
+      $layoutsToRun = if ($has3Evidence) { @(4, 3) } else { @(4) }
     } elseif ($prefer3 -and -not $prefer4) {
       $layoutsToRun = @(3)
     } elseif ($ForceSlotPass -and ($ActiveCols4 -ge 2 -or $bandHits4 -ge 2 -or $outerWingCjk)) {
       $layoutsToRun = @(4, 3)
     } elseif ($ActiveCols4 -gt $ActiveCols3 -or $bandHits4 -gt $bandHits3 -or $outerWingCjk) {
-      $layoutsToRun = @(4)
+      $layoutsToRun = if ($has3Evidence) { @(4, 3) } else { @(4) }
     } else {
       $layoutsToRun = @(3)
     }
@@ -728,13 +731,14 @@ function Invoke-HexWingDualPassOcr {
           $slotRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $slotBmp
           $titleCjkMatches = 0
           foreach ($ln in $slotRes) {
-            if ($ln -and $ln.text -and ([double]$ln.fy -lt 0.62)) {
+            if ($ln -and $ln.text -and ([double]$ln.fy -lt 0.50)) {
               $compact = [regex]::Replace([string]$ln.text, '\s+', '')
               if ($compact -match '^(伤害|功能|速度|综合|复原力|防御|控制|治疗|机动)+$') { continue }
               $titleCjkMatches += ([regex]::Matches($compact, '\p{IsCJKUnifiedIdeographs}')).Count
             }
           }
-          if ($titleCjkMatches -lt 2) {
+          $isCenterMissing = ($layoutCount -eq 3 -and $slot -eq 1 -and -not $centerCardCjk)
+          if ($titleCjkMatches -lt 3 -or $isCenterMissing) {
             $invBmp = [HexWingScreenHelper]::CreateHighContrastInverted($slotBmp)
             try {
               $invRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $invBmp
@@ -743,6 +747,27 @@ function Invoke-HexWingDualPassOcr {
               }
             } finally {
               $invBmp.Dispose()
+            }
+            # Also scan a tight upper-title sub-crop (top 58% of slot) inverted to prevent lower tag/description or bright art interference.
+            $upperH = [Math]::Max(24, [int][Math]::Round($slotH * 0.58))
+            $upperBmp = [HexWingScreenHelper]::ResizeCrop($BandBmp, $cropX, $relY, $cropW, $upperH, $stw, [Math]::Max(48, [int][Math]::Round($upperH * $sScale)))
+            try {
+              $upperInv = [HexWingScreenHelper]::CreateHighContrastInverted($upperBmp)
+              try {
+                $upperRes = Invoke-WinRtOcrOnBitmap -Engine $Engine -Bitmap $upperInv
+                foreach ($uln in $upperRes) {
+                  if (-not $uln -or -not $uln.text) { continue }
+                  $slotRes = @($slotRes) + @([PSCustomObject]@{
+                    text = $uln.text
+                    fx = $uln.fx
+                    fy = [double]$uln.fy * 0.58
+                  })
+                }
+              } finally {
+                $upperInv.Dispose()
+              }
+            } finally {
+              $upperBmp.Dispose()
             }
           }
           foreach ($ln in $slotRes) {

@@ -2,6 +2,7 @@ import {
   Database,
   Download,
   FlaskConical,
+  Home,
   MonitorSmartphone,
   QrCode,
   RotateCw,
@@ -18,6 +19,7 @@ export type LayoutMode = 'auto' | 'portrait' | 'landscape';
 interface TopBarProps {
   champion: ChampionInfo | null;
   isPreviewing: boolean;
+  isOnHome: boolean;
   state: LiveState;
   update: UpdateState;
   localData: LocalDataStatus | null;
@@ -26,6 +28,7 @@ interface TopBarProps {
   wakeLockSupported: boolean;
   layoutMode: LayoutMode;
   isLandscape: boolean;
+  onGoHome: () => void;
   onCycleLayoutMode: () => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
@@ -40,6 +43,7 @@ interface TopBarProps {
 export function TopBar({
   champion,
   isPreviewing,
+  isOnHome,
   state,
   update,
   localData,
@@ -48,6 +52,7 @@ export function TopBar({
   wakeLockSupported,
   layoutMode,
   isLandscape,
+  onGoHome,
   onCycleLayoutMode,
   onToggleWakeLock,
   onOpenSearch,
@@ -127,6 +132,15 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
+        <button
+          type="button"
+          className={`home-nav-btn ${isOnHome ? 'active' : ''}`}
+          onClick={onGoHome}
+          title="返回软件首页查看个人胜率与近期战绩"
+        >
+          <Home size={14} />
+          <span>首页战绩</span>
+        </button>
         <button
           type="button"
           className={`layout-mode-btn ${layoutMode !== 'auto' ? 'active' : ''}`}

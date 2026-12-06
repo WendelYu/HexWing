@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -34,6 +34,8 @@ import {
   writeTempPowerShellScript,
   ZH_OCR_INSTALL_COMMAND,
 } from '../electron/augmentOcr.js';
+import { resolveDesktopDataDir } from '../electron/dataDir.js';
+import { buildAramHexMirrorBases } from '../server/aramhexFetch.js';
 import {
   matchAugmentChoices,
   selectBestGuideForAugments,
@@ -1372,7 +1374,7 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
   assert.equal(opts[0]?.pentakillText, '五杀 1级Q/18级E');
   assert.equal(opts[0]?.enhanceFirstSkill, 'Q');
   assert.equal(opts[0]?.enhanceSecondSkill, 'E');
-  assert.equal(opts[0]?.enhanceFromFallback, undefined);
+  assert.equal(opts[0]?.enhanceFromFallback, false);
   assert.equal(opts[0]?.startingItems?.length, 2);
   assert.equal(opts[1]?.name, '暴击出装');
   assert.equal(opts[1]?.skillText, '主W副E');
@@ -1390,7 +1392,7 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
   const ids = opts[2]!.items.map((x) => String(x.id));
   assert.equal(new Set(ids).size, 6);
 
-  // When a guide omits pentakillFirstSkill/pentakillSecondSkill, fall back to primarySkill/secondarySkill
+  // When a guide omits pentakillFirstSkill/pentakillSecondSkill, do NOT fabricate fake skill enhancements from primarySkill/secondarySkill
   const fallbackCC: CCHappyHeroData = {
     championId: 'Viktor',
     slug: 'viktor',
@@ -1412,9 +1414,9 @@ test('buildPlaystyleOptions expands CCHappy itemGroups with skill overrides and 
     ],
   };
   const fbOpts = buildPlaystyleOptions(null, fallbackCC);
-  assert.equal(fbOpts[0]?.enhanceFirstSkill, 'E');
-  assert.equal(fbOpts[0]?.enhanceSecondSkill, 'Q');
-  assert.equal(fbOpts[0]?.enhanceFromFallback, true);
+  assert.equal(fbOpts[0]?.enhanceFirstSkill, undefined);
+  assert.equal(fbOpts[0]?.enhanceSecondSkill, undefined);
+  assert.equal(fbOpts[0]?.pentakillText, undefined);
 });
 
 test('evaluateSummonerSpellReminder alerts when Snowball or recommended spells are missing in ChampSelect', () => {
@@ -1936,4 +1938,49 @@ test('LocalDataManager persists offlineMode and reports local cache status', asy
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('resolveDesktopDataDir prefers install directory when packaged and migrates legacy files', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'hexwing-datadir-'));
+  try {
+    const installDir = path.join(root, 'install');
+    const userDataDir = path.join(root, 'appdata');
+    mkdirSync(installDir, { recursive: true });
+    mkdirSync(path.join(userDataDir, 'data', 'cache'), { recursive: true });
+    writeFileSync(path.join(userDataDir, 'data', 'sites.json'), '{"ok":true}', 'utf8');
+    writeFileSync(
+      path.join(userDataDir, 'data', 'cache', 'summoner-profile.json'),
+      '{"summoner":{"displayName":"测试"}}',
+      'utf8',
+    );
+
+    const res = resolveDesktopDataDir({
+      isPackaged: true,
+      execPath: path.join(installDir, 'HexWing.exe'),
+      userDataDir,
+    });
+    assert.equal(res.usingInstallDir, true);
+    assert.equal(res.dataDir, path.join(installDir, 'data'));
+    assert.equal(res.migratedCount, 2);
+    assert.equal(readFileSync(path.join(installDir, 'data', 'sites.json'), 'utf8'), '{"ok":true}');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildAramHexMirrorBases prioritizes CDN mirrors before raw.githubusercontent.com and honors env override', () => {
+  const defaultBases = buildAramHexMirrorBases('');
+  assert.ok(defaultBases[0].includes('cdn.jsdelivr.net'));
+  assert.ok(defaultBases.some((b) => b.includes('fastly.jsdelivr.net')));
+  assert.ok(defaultBases.some((b) => b.includes('raw.githubusercontent.com')));
+
+  const customBases = buildAramHexMirrorBases('https://mirror.example.com/aramhex/');
+  assert.equal(customBases[0], 'https://mirror.example.com/aramhex');
+});
+
+test('OCR worker script preserves 3-card middle-slot scanning and tight upper-title inverted fallback', () => {
+  const script = buildAutoOcrWorkerScript();
+  assert.ok(script.includes('$has3Evidence'));
+  assert.ok(script.includes('$isCenterMissing'));
+  assert.ok(script.includes('$upperInv'));
 });

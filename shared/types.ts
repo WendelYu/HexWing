@@ -361,6 +361,7 @@ export type LocalDataSyncStage = 'idle' | 'champions' | 'aramhex' | 'cchappy' | 
 export interface LocalDataStatus {
   offlineMode: boolean;
   dataDir: string;
+  logDir?: string;
   championsCount: number;
   ddragonVersion: string;
   winRatePatch: string;
@@ -377,6 +378,7 @@ export interface LocalDataStatus {
   syncTotal: number;
   syncFailedCount: number;
   syncError?: string;
+  syncWarning?: string;
 }
 
 export interface SummonerIdentity {

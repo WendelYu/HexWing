@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChampionInfo, ChampionsPayload } from '../shared/types.js';
 import { toKebabSlug } from '../shared/urlBuilder.js';
+import { fetchAramHexJson, fetchJsonWithTimeout } from './aramhexFetch.js';
 
 const DDRAGON_TTL_MS = 24 * 60 * 60 * 1000;
 const WINRATES_TTL_MS = 12 * 60 * 60 * 1000;
@@ -66,20 +67,6 @@ function buildFallbackChampions(): ChampionInfo[] {
     zhTitle,
     iconUrl: `https://ddragon.leagueoflegends.com/cdn/${FALLBACK_VERSION}/img/champion/${alias}.png`,
   }));
-}
-
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} for ${url}`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export class ChampionRegistry {
@@ -246,18 +233,17 @@ export class ChampionRegistry {
   }
 
   async refreshWinRates(): Promise<{ patch: string; count: number }> {
-    const base = (process.env.GITHUB_RAW_BASE || 'https://raw.githubusercontent.com/czgreat/aramhex-data/main').replace(
-      /\/+$/,
-      '',
+    const { data: latest } = await fetchAramHexJson<{ path: string; patch?: string }>(
+      'latest.json',
+      8000,
     );
-    const latest = await fetchJsonWithTimeout<{ path: string; patch?: string }>(`${base}/latest.json`, 8000);
     if (!latest?.path) {
       throw new Error('latest.json missing path');
     }
 
-    const heroes = await fetchJsonWithTimeout<Record<string, WinRateEntry>>(
-      `${base}/${latest.path.replace(/^\/+/, '')}/heroes.json`,
-      10000,
+    const { data: heroes } = await fetchAramHexJson<Record<string, WinRateEntry>>(
+      `${latest.path.replace(/^\/+/, '')}/heroes.json`,
+      12000,
     );
 
     const patchMatch = latest.path.match(/patches\/([^/]+)/);

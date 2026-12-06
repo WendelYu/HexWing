@@ -12,7 +12,7 @@ import type {
 } from '../shared/types.js';
 
 const CCHAPPY_TTL_MS = 6 * 60 * 60 * 1000;
-const CCHAPPY_SCHEMA_VERSION = 2;
+const CCHAPPY_SCHEMA_VERSION = 3;
 const WRAPPER_TAGS = new Set(['ShallowReactive', 'Reactive', 'Ref', 'Set']);
 
 /**

@@ -180,7 +180,15 @@ export function LocalDataModal({
             </div>
             {status?.syncStage === 'done' && !status.syncing && (
               <div style={{ fontSize: 11, color: '#4ade80' }}>
-                ✓ 全量本地数据已就绪{status.syncFailedCount > 0 ? `（${status.syncFailedCount} 位冷门英雄无攻略已跳过）` : ''}
+                ✓ 全量本地数据已就绪
+                {status.syncFailedCount > 0
+                  ? `（${status.syncFailedCount} 位冷门英雄暂无攻略已跳过）`
+                  : ''}
+              </div>
+            )}
+            {status?.syncWarning && !status.syncing && (
+              <div style={{ fontSize: 11, color: '#fde68a' }}>
+                ⚠ 部分数据源提示：{status.syncWarning}
               </div>
             )}
             {status?.syncError && (
@@ -230,9 +238,17 @@ export function LocalDataModal({
           </div>
 
           {status?.dataDir && (
-            <div className="local-dir-line" title={status.dataDir}>
-              <HardDrive size={12} />
-              <span>{status.dataDir}</span>
+            <div className="local-dir-box">
+              <div className="local-dir-line" title={status.dataDir}>
+                <HardDrive size={12} />
+                <span>数据目录：{status.dataDir}</span>
+              </div>
+              {status.logDir && (
+                <div className="local-dir-line" title={status.logDir}>
+                  <HardDrive size={12} />
+                  <span>日志目录：{status.logDir}</span>
+                </div>
+              )}
             </div>
           )}
           {msg && <div style={{ fontSize: 11.5, color: '#fde68a' }}>{msg}</div>}

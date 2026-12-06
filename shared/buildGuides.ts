@@ -109,7 +109,6 @@ function extractSkillFromTitle(title: string): string {
 function resolveEnhancedSkills(
   guide: CCHappyGuide | undefined,
   fallbackGuide: CCHappyGuide | undefined,
-  overrideSkillText = '',
 ): {
   enhanceFirstSkill?: string;
   enhanceSecondSkill?: string;
@@ -118,42 +117,23 @@ function resolveEnhancedSkills(
 } {
   let first = guide?.pentakillFirstSkill?.trim().toUpperCase() || '';
   let second = guide?.pentakillSecondSkill?.trim().toUpperCase() || '';
-  let fromFallback = false;
 
   if (!first && !second && fallbackGuide && fallbackGuide !== guide) {
     first = fallbackGuide.pentakillFirstSkill?.trim().toUpperCase() || '';
     second = fallbackGuide.pentakillSecondSkill?.trim().toUpperCase() || '';
   }
 
-  if (!first && !second) {
-    const parsedOverride = parseSkillPair(overrideSkillText);
-    const basePrimary =
-      parsedOverride.first ||
-      guide?.primarySkill?.trim().toUpperCase() ||
-      fallbackGuide?.primarySkill?.trim().toUpperCase() ||
-      '';
-    const baseSecondary =
-      parsedOverride.second ||
-      guide?.secondarySkill?.trim().toUpperCase() ||
-      fallbackGuide?.secondarySkill?.trim().toUpperCase() ||
-      '';
-    if (basePrimary || baseSecondary) {
-      first = basePrimary;
-      second = baseSecondary;
-      fromFallback = true;
-    }
-  }
-
+  // Only show verified CCHappy Pentakill (五杀摇滚) skill enhancements — never fabricate
+  // fake 1级/18级 skill enhancements from regular primarySkill/secondarySkill leveling order.
   if (!first && !second) return {};
   const parts: string[] = [];
   if (first) parts.push(`1级${first}`);
   if (second) parts.push(`18级${second}`);
-  const prefix = fromFallback ? '强化参考' : '五杀';
   return {
     enhanceFirstSkill: first || undefined,
     enhanceSecondSkill: second || undefined,
-    enhanceFromFallback: fromFallback || undefined,
-    pentakillText: `${prefix} ${parts.join('/')}`,
+    enhanceFromFallback: false,
+    pentakillText: `五杀 ${parts.join('/')}`,
   };
 }
 
@@ -195,7 +175,7 @@ export function buildPlaystyleOptions(
           const displayName =
             guide.name === '常规出装' ? cleanTitle : `${guide.name}·${cleanTitle}`;
           const startingTip = grp.items.find((it) => it.tip && it.tip.includes('出门'))?.tip;
-          const enh = resolveEnhancedSkills(guide, defaultGuide, overrideSkill || baseSkillText);
+          const enh = resolveEnhancedSkills(guide, defaultGuide);
           options.push({
             id: `cc-${guide.id}-${grp.id}`,
             name: displayName,
@@ -229,7 +209,7 @@ export function buildPlaystyleOptions(
           ? singleGroup.optionalItems.slice(0, 4)
           : guide.optionalItems.slice(0, 4);
       const resolvedSkillText = (singleGroup ? extractSkillFromTitle(singleGroup.title) : '') || baseSkillText;
-      const enh = resolveEnhancedSkills(guide, defaultGuide, resolvedSkillText);
+      const enh = resolveEnhancedSkills(guide, defaultGuide);
 
       options.push({
         id: `cc-${guide.id}`,

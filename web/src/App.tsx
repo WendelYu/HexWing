@@ -87,6 +87,7 @@ export function App() {
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
+  const [activeView, setActiveView] = useState<'home' | 'champion'>('home');
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [dismissedOcrBanner, setDismissedOcrBanner] = useState(false);
@@ -142,14 +143,40 @@ export function App() {
   // Reset local bench/search preview whenever the live game champion changes.
   useEffect(() => {
     setPreviewChampionId(null);
+    if (state.currentChampionId) {
+      setActiveView('champion');
+    } else {
+      setActiveView('home');
+    }
   }, [state.currentChampionId]);
 
-  const effectiveChampionId = previewChampionId ?? state.currentChampionId;
-  const effectiveChampion = effectiveChampionId
-    ? championMap.get(effectiveChampionId) ?? null
+  const handleSelectPreview = (id: number | null) => {
+    setPreviewChampionId(id);
+    if (id !== null || state.currentChampionId !== null) {
+      setActiveView('champion');
+    } else {
+      setActiveView('home');
+    }
+  };
+
+  const handleGoHome = () => {
+    setPreviewChampionId(null);
+    setActiveView('home');
+  };
+
+  const liveChampion = state.currentChampionId
+    ? championMap.get(state.currentChampionId) ?? null
     : null;
+  const effectiveChampionId = previewChampionId ?? state.currentChampionId;
+  const effectiveChampion =
+    activeView === 'home'
+      ? null
+      : effectiveChampionId
+        ? championMap.get(effectiveChampionId) ?? null
+        : null;
+  const isOnHome = activeView === 'home' || !effectiveChampion;
   const isPreviewing =
-    previewChampionId !== null && previewChampionId !== state.currentChampionId;
+    !isOnHome && previewChampionId !== null && previewChampionId !== state.currentChampionId;
 
   const resolvedUrl = useMemo(() => {
     if (!effectiveChampion || !activeSite) return null;
@@ -240,6 +267,7 @@ export function App() {
       />
       <SiteViewer
         champion={effectiveChampion}
+        liveChampion={liveChampion}
         site={activeSite}
         allEnabledSites={enabledSites}
         resolvedUrl={resolvedUrl}
@@ -254,7 +282,8 @@ export function App() {
         localData={localData}
         iframeReloadNonce={iframeReloadNonce}
         onSelectSite={selectSite}
-        onSelectPreview={setPreviewChampionId}
+        onSelectPreview={handleSelectPreview}
+        onReturnToLive={() => setActiveView('champion')}
         onRequestHeroModules={(id) => {
           void fetchHeroModules(id);
         }}
@@ -277,6 +306,7 @@ export function App() {
       <TopBar
         champion={effectiveChampion}
         isPreviewing={isPreviewing}
+        isOnHome={isOnHome}
         state={state}
         update={update}
         localData={localData}
@@ -285,6 +315,7 @@ export function App() {
         wakeLockSupported={wakeLockSupported}
         layoutMode={layoutMode}
         isLandscape={isLandscape}
+        onGoHome={handleGoHome}
         onCycleLayoutMode={cycleLayoutMode}
         onToggleWakeLock={() => void toggleWakeLock()}
         onOpenSearch={() => setModal('search')}
@@ -338,21 +369,25 @@ export function App() {
         </div>
       )}
 
-      <SiteTabs
-        sites={enabledSites}
-        activeSite={activeSite}
-        resolvedUrl={resolvedUrl}
-        onSelectSite={selectSite}
-        onReloadIframe={() => setIframeReloadNonce((n) => n + 1)}
-      />
+      {!isOnHome && (
+        <SiteTabs
+          sites={enabledSites}
+          activeSite={activeSite}
+          resolvedUrl={resolvedUrl}
+          onSelectSite={selectSite}
+          onReloadIframe={() => setIframeReloadNonce((n) => n + 1)}
+        />
+      )}
 
-      <BenchStrip
-        currentChampionId={state.currentChampionId}
-        benchChampionIds={state.benchChampionIds}
-        previewChampionId={previewChampionId}
-        championMap={championMap}
-        onSelectPreview={setPreviewChampionId}
-      />
+      {!isOnHome && (
+        <BenchStrip
+          currentChampionId={state.currentChampionId}
+          benchChampionIds={state.benchChampionIds}
+          previewChampionId={previewChampionId}
+          championMap={championMap}
+          onSelectPreview={handleSelectPreview}
+        />
+      )}
 
       <main className="viewer-area">
         {showDeviceSimFrame ? (
@@ -412,7 +447,7 @@ export function App() {
         <ChampionPickerModal
           champions={champions}
           onClose={() => setModal(null)}
-          onPreviewLocal={(id) => setPreviewChampionId(id)}
+          onPreviewLocal={(id) => handleSelectPreview(id)}
           onSyncAllSimulated={(id) =>
             void setSimulation({
               enabled: true,

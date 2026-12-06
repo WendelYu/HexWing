@@ -656,15 +656,8 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
   const startingInherited = g.startingItems.length === 0 && displayStarting.length > 0;
   const displaySpells =
     g.summonerSpells.length > 0 ? g.summonerSpells : (defaultGuide?.summonerSpells ?? []);
-  const enhance1 =
-    g.pentakillFirstSkill || defaultGuide?.pentakillFirstSkill || g.primarySkill || defaultGuide?.primarySkill;
-  const enhance2 =
-    g.pentakillSecondSkill || defaultGuide?.pentakillSecondSkill || g.secondarySkill || defaultGuide?.secondarySkill;
-  const enhanceIsFallback =
-    !g.pentakillFirstSkill &&
-    !g.pentakillSecondSkill &&
-    !defaultGuide?.pentakillFirstSkill &&
-    !defaultGuide?.pentakillSecondSkill;
+  const enhance1 = g.pentakillFirstSkill || defaultGuide?.pentakillFirstSkill || '';
+  const enhance2 = g.pentakillSecondSkill || defaultGuide?.pentakillSecondSkill || '';
 
   return (
     <div className="cw-scroll-list">
@@ -685,9 +678,7 @@ function CCHappyBuildWidget({ cchappy }: { cchappy: HeroModulesPayload['cchappy'
 
       {(enhance1 || enhance2) && (
         <div className="cw-enhance-banner">
-          <span className="cw-enhance-title">
-            ⚡ 强化技能推荐（{enhanceIsFallback ? '主副加点参考' : '五杀摇滚'}）
-          </span>
+          <span className="cw-enhance-title">⚡ 五杀摇滚强化技能推荐</span>
           <div className="cw-enhance-keys">
             {enhance1 && (
               <span className="cw-enhance-key">

@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   Database,
   Flame,
   FlaskConical,
@@ -9,7 +10,7 @@ import {
   Trophy,
   WifiOff,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   ChampionInfo,
   LiveState,
@@ -17,13 +18,17 @@ import type {
   SummonerProfilePayload,
 } from '../../../shared/types';
 
+type MatchFilter = 'all' | 'hextech' | 'aram' | 'other';
+
 interface HomeDashboardProps {
   state: LiveState;
+  liveChampion: ChampionInfo | null;
   summonerProfile: SummonerProfilePayload | null;
   localData: LocalDataStatus | null;
   championMap: Map<number, ChampionInfo>;
   ddragonVersion: string;
   onSelectPreview: (id: number) => void;
+  onReturnToLive: () => void;
   onRefreshSummoner: () => Promise<void>;
   onStartRandomSim: () => void;
   onOpenSearch: () => void;
@@ -49,17 +54,20 @@ function formatRelativeTime(ts: number): string {
 
 export function HomeDashboard({
   state,
+  liveChampion,
   summonerProfile,
   localData,
   championMap,
   ddragonVersion,
   onSelectPreview,
+  onReturnToLive,
   onRefreshSummoner,
   onStartRandomSim,
   onOpenSearch,
   onOpenLocalData,
 }: HomeDashboardProps) {
   const [refreshing, setRefreshing] = useState(false);
+  const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
 
   const summoner = summonerProfile?.summoner ?? null;
   const overall = summonerProfile?.overall;
@@ -67,6 +75,31 @@ export function HomeDashboard({
   const topChamps = summonerProfile?.topChampions ?? [];
   const matches = summonerProfile?.recentMatches ?? [];
   const version = ddragonVersion || '16.23.1';
+
+  const filterCounts = useMemo(() => {
+    let hextech = 0;
+    let aramCount = 0;
+    let other = 0;
+    for (const m of matches) {
+      if (m.isHextechAram) hextech += 1;
+      if (m.isAram) aramCount += 1;
+      else other += 1;
+    }
+    return { all: matches.length, hextech, aram: aramCount, other };
+  }, [matches]);
+
+  const filteredMatches = useMemo(() => {
+    if (matchFilter === 'all') return matches;
+    if (matchFilter === 'hextech') return matches.filter((m) => m.isHextechAram);
+    if (matchFilter === 'aram') return matches.filter((m) => m.isAram);
+    return matches.filter((m) => !m.isAram);
+  }, [matches, matchFilter]);
+
+  const filteredWinRate = useMemo(() => {
+    if (filteredMatches.length === 0) return null;
+    const w = filteredMatches.filter((m) => m.win).length;
+    return { wins: w, losses: filteredMatches.length - w, pct: (w / filteredMatches.length) * 100 };
+  }, [filteredMatches]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -78,12 +111,31 @@ export function HomeDashboard({
   };
 
   const primaryStats = aram && aram.games > 0 ? aram : overall;
+  const primaryWrPct = Math.round(((primaryStats?.winRate ?? 0) * 100) * 10) / 10;
   const cachedHeroes = localData?.cchappyCachedCount ?? 0;
   const totalHeroes = localData?.cchappyTotalCount || localData?.championsCount || 173;
+  const recentForm = matches.slice(0, 10);
 
   return (
     <div className="home-dash-wrap">
       <div className="home-dash-inner">
+        {liveChampion && (
+          <button type="button" className="home-live-banner" onClick={onReturnToLive}>
+            <div className="home-live-left">
+              <img src={liveChampion.iconUrl} alt={liveChampion.zhName} />
+              <div>
+                <div className="home-live-title">
+                  当前{state.phase === 'ChampSelect' ? '选人中' : state.phase === 'Simulated' ? '模拟测试中' : '对局进行中'}：{liveChampion.zhName}
+                </div>
+                <div className="home-live-sub">点击立即回到英雄大数据与出装攻略界面</div>
+              </div>
+            </div>
+            <span className="home-live-cta">
+              回到攻略 <ArrowRight size={14} />
+            </span>
+          </button>
+        )}
+
         {/* Top Hero Summoner Card */}
         <section className="home-card home-summoner-card">
           <div className="home-summoner-head">
@@ -114,7 +166,7 @@ export function HomeDashboard({
                 </div>
                 <p className="home-summoner-sub">
                   {summoner
-                    ? `最近 ${overall?.games ?? 0} 场对局战绩${aram && aram.games > 0 ? ` · 含 ${aram.games} 场大乱斗` : ''}`
+                    ? `最近 ${overall?.games ?? 0} 场有效对局${aram && aram.games > 0 ? ` · 含 ${aram.games} 场大乱斗` : ''}`
                     : '启动英雄联盟客户端后将自动同步你的大乱斗胜率、常用英雄与近期战绩，离线时也保留本地记录'}
                 </p>
               </div>
@@ -146,14 +198,18 @@ export function HomeDashboard({
                   {aram && aram.games > 0 ? '海克斯 / 大乱斗胜率' : '近期总胜率'}
                 </span>
                 <div className="home-kpi-val-row">
-                  <span
-                    className={`home-kpi-big ${(primaryStats?.winRate ?? 0) >= 0.5 ? 'pos' : 'neg'}`}
-                  >
-                    {((primaryStats?.winRate ?? 0) * 100).toFixed(1)}%
+                  <span className={`home-kpi-big ${primaryWrPct >= 50 ? 'pos' : 'neg'}`}>
+                    {primaryWrPct.toFixed(1)}%
                   </span>
                   <span className="home-kpi-wl">
                     {primaryStats?.wins ?? 0}胜 {primaryStats?.losses ?? 0}负
                   </span>
+                </div>
+                <div className="home-wr-bar">
+                  <div
+                    className={`home-wr-fill ${primaryWrPct >= 50 ? 'pos' : 'neg'}`}
+                    style={{ width: `${Math.min(100, Math.max(4, primaryWrPct))}%` }}
+                  />
                 </div>
                 {aram && (aram.hextechGames ?? 0) > 0 && (
                   <span className="home-kpi-sub">含海克斯大乱斗 {aram.hextechGames} 场</span>
@@ -173,7 +229,13 @@ export function HomeDashboard({
                     {overall.wins}胜 {overall.losses}负
                   </span>
                 </div>
-                <span className="home-kpi-sub">已排除重开对局</span>
+                <div className="home-wr-bar">
+                  <div
+                    className={`home-wr-fill ${overall.winRate >= 0.5 ? 'pos' : 'neg'}`}
+                    style={{ width: `${Math.min(100, Math.max(4, overall.winRate * 100))}%` }}
+                  />
+                </div>
+                <span className="home-kpi-sub">已自动排除重开对局</span>
               </div>
 
               <div className="home-kpi-box">
@@ -184,13 +246,13 @@ export function HomeDashboard({
                     {overall.avgKills}/{overall.avgDeaths}/{overall.avgAssists}
                   </span>
                 </div>
-                <span className="home-kpi-sub">击杀 / 死亡 / 助攻</span>
+                <span className="home-kpi-sub">平均击杀 / 死亡 / 助攻</span>
               </div>
 
               <div className="home-kpi-box">
                 <span className="home-kpi-label">
                   <Flame size={12} />
-                  近期状态
+                  近期走势（近{recentForm.length}场）
                 </span>
                 <div className="home-kpi-val-row">
                   <span
@@ -207,20 +269,30 @@ export function HomeDashboard({
                       : '--'}
                   </span>
                 </div>
-                <span className="home-kpi-sub">
-                  {overall.streakType === 'win' ? '手感火热' : '稳住节奏'}
-                </span>
+                {recentForm.length > 0 && (
+                  <div className="home-form-dots" title="从左到右为最近到更早对局">
+                    {recentForm.map((m) => (
+                      <span
+                        key={m.gameId}
+                        className={`home-form-dot ${m.win ? 'win' : 'loss'}`}
+                      >
+                        {m.win ? 'W' : 'L'}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {topChamps.length > 0 && (
             <div className="home-top-champs">
-              <div className="home-sec-title">近期常用英雄（点击直接查攻略）</div>
+              <div className="home-sec-title">近期常用英雄（点击直接查大数据攻略）</div>
               <div className="home-champ-strip">
                 {topChamps.map((tc) => {
                   const ch = championMap.get(tc.championId);
                   if (!ch) return null;
+                  const kda = ((tc.avgKills + tc.avgAssists) / Math.max(1, tc.avgDeaths)).toFixed(1);
                   return (
                     <button
                       key={tc.championId}
@@ -235,7 +307,7 @@ export function HomeDashboard({
                           <b className={tc.winRate >= 0.5 ? 'pos' : 'neg'}>
                             {(tc.winRate * 100).toFixed(0)}%
                           </b>{' '}
-                          ({tc.wins}胜{tc.games - tc.wins}负)
+                          · {tc.wins}胜{tc.games - tc.wins}负 · KDA {kda}
                         </span>
                       </div>
                     </button>
@@ -250,10 +322,57 @@ export function HomeDashboard({
         {matches.length > 0 && (
           <section className="home-card">
             <div className="home-sec-head">
-              <span className="home-sec-title">近期对局战绩（共 {matches.length} 场 · 点击英雄查大数据）</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="home-sec-title">近期对局战绩</span>
+                {filteredWinRate && (
+                  <span className="home-filter-summary">
+                    {filteredWinRate.wins}胜 {filteredWinRate.losses}负 ·{' '}
+                    <b className={filteredWinRate.pct >= 50 ? 'pos' : 'neg'}>
+                      {filteredWinRate.pct.toFixed(0)}%
+                    </b>
+                  </span>
+                )}
+              </div>
+              <div className="home-filter-tabs">
+                <button
+                  type="button"
+                  className={`mini-btn ${matchFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setMatchFilter('all')}
+                >
+                  全部 ({filterCounts.all})
+                </button>
+                {filterCounts.hextech > 0 && (
+                  <button
+                    type="button"
+                    className={`mini-btn ${matchFilter === 'hextech' ? 'active' : ''}`}
+                    onClick={() => setMatchFilter('hextech')}
+                  >
+                    海克斯 ({filterCounts.hextech})
+                  </button>
+                )}
+                {filterCounts.aram > 0 && (
+                  <button
+                    type="button"
+                    className={`mini-btn ${matchFilter === 'aram' ? 'active' : ''}`}
+                    onClick={() => setMatchFilter('aram')}
+                  >
+                    大乱斗 ({filterCounts.aram})
+                  </button>
+                )}
+                {filterCounts.other > 0 && (
+                  <button
+                    type="button"
+                    className={`mini-btn ${matchFilter === 'other' ? 'active' : ''}`}
+                    onClick={() => setMatchFilter('other')}
+                  >
+                    其他 ({filterCounts.other})
+                  </button>
+                )}
+              </div>
             </div>
+
             <div className="home-match-list">
-              {matches.map((m) => {
+              {filteredMatches.map((m) => {
                 const ch = championMap.get(m.championId);
                 return (
                   <button

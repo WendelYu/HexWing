@@ -17,6 +17,7 @@ import { HomeDashboard } from './HomeDashboard';
 
 interface SiteViewerProps {
   champion: ChampionInfo | null;
+  liveChampion: ChampionInfo | null;
   site: SiteConfig | null;
   allEnabledSites: SiteConfig[];
   resolvedUrl: string | null;
@@ -32,6 +33,7 @@ interface SiteViewerProps {
   iframeReloadNonce: number;
   onSelectSite: (id: string) => void;
   onSelectPreview: (id: number | null) => void;
+  onReturnToLive: () => void;
   onRequestHeroModules: (championId: number) => void;
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
   onSaveLayouts: (next: CanvasLayouts) => Promise<void>;
@@ -51,6 +53,7 @@ const RARITY_CN: Record<AugmentRarity, string> = {
 
 export function SiteViewer({
   champion,
+  liveChampion,
   site,
   allEnabledSites,
   resolvedUrl,
@@ -66,6 +69,7 @@ export function SiteViewer({
   iframeReloadNonce,
   onSelectSite,
   onSelectPreview,
+  onReturnToLive,
   onRequestHeroModules,
   onSetRarity,
   onSaveLayouts,
@@ -92,11 +96,13 @@ export function SiteViewer({
     return (
       <HomeDashboard
         state={state}
+        liveChampion={liveChampion}
         summonerProfile={summonerProfile}
         localData={localData}
         championMap={championMap}
         ddragonVersion={ddragonVersion}
         onSelectPreview={(id) => onSelectPreview(id)}
+        onReturnToLive={onReturnToLive}
         onRefreshSummoner={onRefreshSummoner}
         onStartRandomSim={onStartRandomSim}
         onOpenSearch={onOpenSearch}

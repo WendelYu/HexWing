@@ -18,6 +18,7 @@ import { diagLogger } from '../server/logger.js';
 import type { HotkeyConfig } from '../shared/types.js';
 import { WindowsOcrService } from './augmentOcr.js';
 import { ClientWindowTracker } from './clientWindow.js';
+import { resolveDesktopDataDir } from './dataDir.js';
 import { GameOverlayManager, loadOverlayPosition } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
 
@@ -304,7 +305,13 @@ async function exportDiagnosticLogWithDialog(): Promise<void> {
 }
 
 async function bootApp(): Promise<void> {
-  const dataDir = path.join(app.getPath('userData'), 'data');
+  const dataDirInfo = resolveDesktopDataDir({
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    userDataDir: app.getPath('userData'),
+    envOverride: process.env.HEXWING_DATA_DIR,
+  });
+  const dataDir = dataDirInfo.dataDir;
   const webDistDir = path.join(app.getAppPath(), 'dist', 'web');
 
   ocrService = new WindowsOcrService({
@@ -350,6 +357,10 @@ async function bootApp(): Promise<void> {
     runtimeMeta: {
       isPackaged: app.isPackaged,
       electronVersion: process.versions.electron,
+      dataDir,
+      usingInstallDir: dataDirInfo.usingInstallDir,
+      migratedLegacyFiles: dataDirInfo.migratedCount,
+      dataDirFallbackReason: dataDirInfo.fallbackReason,
       display: {
         bounds: primaryDisplay.bounds,
         size: primaryDisplay.size,
