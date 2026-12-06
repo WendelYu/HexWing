@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   AugmentRarity,
@@ -153,6 +153,7 @@ export class CCHappyStore {
   private readonly cacheDir: string;
   private readonly memory = new Map<string, CachedCCHappyFile>();
   private readonly inFlight = new Map<string, Promise<CCHappyHeroData | null>>();
+  private offlineMode = false;
 
   constructor(dataDir?: string) {
     const resolvedDir =
@@ -163,10 +164,27 @@ export class CCHappyStore {
     this.cacheDir = path.join(resolvedDir, 'cache', 'cchappy');
   }
 
+  setOfflineMode(enabled: boolean): void {
+    this.offlineMode = Boolean(enabled);
+  }
+
+  getCacheDir(): string {
+    return this.cacheDir;
+  }
+
+  async getCachedCount(): Promise<number> {
+    try {
+      const files = await readdir(this.cacheDir);
+      return files.filter((f) => f.endsWith('.json')).length;
+    } catch {
+      return 0;
+    }
+  }
+
   async getHeroData(champion: ChampionInfo): Promise<CCHappyHeroData | null> {
     const slug = champion.slug;
     const mem = this.memory.get(slug);
-    if (mem && Date.now() - mem.fetchedAt < CCHAPPY_TTL_MS) {
+    if (mem && (this.offlineMode || Date.now() - mem.fetchedAt < CCHAPPY_TTL_MS)) {
       return mem.data;
     }
 
@@ -178,8 +196,9 @@ export class CCHappyStore {
         if (parsed?.data) {
           this.memory.set(slug, parsed);
           if (
-            parsed.schemaVersion === CCHAPPY_SCHEMA_VERSION &&
-            Date.now() - (parsed.fetchedAt || 0) < CCHAPPY_TTL_MS
+            this.offlineMode ||
+            (parsed.schemaVersion === CCHAPPY_SCHEMA_VERSION &&
+              Date.now() - (parsed.fetchedAt || 0) < CCHAPPY_TTL_MS)
           ) {
             return parsed.data;
           }
@@ -190,8 +209,14 @@ export class CCHappyStore {
       }
     }
 
+    if (this.offlineMode) {
+      return staleData;
+    }
+
     const existing = this.inFlight.get(slug);
-    if (existing) return existing;
+    if (existing) {
+      return staleData ?? existing;
+    }
 
     const promise = this.fetchAndCache(champion)
       .then((fresh) => fresh ?? staleData)
@@ -200,7 +225,21 @@ export class CCHappyStore {
         this.inFlight.delete(slug);
       });
     this.inFlight.set(slug, promise);
+
+    // Local-first stale-while-revalidate: serve disk cache immediately and refresh silently.
+    if (staleData) {
+      return staleData;
+    }
     return promise;
+  }
+
+  async syncHero(champion: ChampionInfo): Promise<boolean> {
+    try {
+      const res = await this.fetchAndCache(champion);
+      return Boolean(res);
+    } catch {
+      return false;
+    }
   }
 
   private async fetchAndCache(champion: ChampionInfo): Promise<CCHappyHeroData | null> {

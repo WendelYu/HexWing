@@ -2,6 +2,7 @@ import type {
   AugmentCardCount,
   AugmentRarity,
   AugmentStage,
+  ChampSelectTeamSlot,
   DetectedAugmentChoice,
   HotkeyConfig,
   LiveState,
@@ -89,6 +90,7 @@ export class LiveStateManager {
   private ocrStatus: OcrEnvStatus;
   private hotkeys: HotkeyConfig;
   private overlayVisible: boolean;
+  private champSelectOverlayEnabled = true;
   private overlayPosition: OverlayPositionConfig;
 
   private listeners = new Set<(state: LiveState) => void>();
@@ -152,11 +154,20 @@ export class LiveStateManager {
       hotkeys: { ...this.hotkeys },
       connectionHint: this.lcu.hint,
       equippedSpellIds: [] as number[],
+      myTeamSlots: [] as ChampSelectTeamSlot[],
       overlayVisible: this.overlayVisible,
+      champSelectOverlayEnabled: this.champSelectOverlayEnabled,
       overlayPosition: { ...this.overlayPosition },
     };
 
     if (this.simulation.enabled) {
+      const simTeamSlots: ChampSelectTeamSlot[] = [];
+      if (this.simulation.championId) {
+        simTeamSlots.push({ cellId: 0, championId: this.simulation.championId, isLocal: true });
+      }
+      this.simulation.allyChampionIds.slice(0, 4).forEach((id, idx) => {
+        if (id > 0) simTeamSlots.push({ cellId: idx + 1, championId: id, isLocal: false });
+      });
       return {
         ...base,
         phase: 'Simulated',
@@ -166,6 +177,7 @@ export class LiveStateManager {
           this.simulation.phase === 'InGame' ? [] : [...this.simulation.benchChampionIds],
         allyChampionIds: [...this.simulation.allyChampionIds],
         enemyChampionIds: [...this.simulation.enemyChampionIds],
+        myTeamSlots: this.simulation.phase === 'InGame' ? [] : simTeamSlots,
         equippedSpellIds: [...(this.simulation.equippedSpellIds ?? [])],
         activeRarity: this.activeRarity,
         raritySource: this.raritySource,
@@ -216,6 +228,7 @@ export class LiveStateManager {
         currentChampionId: this.lcu.currentChampionId,
         benchChampionIds: [...this.lcu.benchChampionIds],
         allyChampionIds: [...this.lcu.allyChampionIds],
+        myTeamSlots: [...(this.lcu.myTeamSlots ?? [])],
         enemyChampionIds: [],
         equippedSpellIds: [...(this.lcu.equippedSpellIds ?? [])],
         activeRarity: this.activeRarity,
@@ -504,6 +517,12 @@ export class LiveStateManager {
 
   setOverlayVisible(visible: boolean): LiveState {
     this.overlayVisible = visible;
+    this.recomputeAndNotify();
+    return this.currentState;
+  }
+
+  setChampSelectOverlayEnabled(enabled: boolean): LiveState {
+    this.champSelectOverlayEnabled = Boolean(enabled);
     this.recomputeAndNotify();
     return this.currentState;
   }

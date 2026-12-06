@@ -1,4 +1,79 @@
-import type { CCHappyGuide, CCHappyHeroData, HeroHexDetail } from './types.js';
+import type {
+  CCHappyGuide,
+  CCHappyHeroData,
+  DetectedAugmentChoice,
+  FatedWeaponItemStat,
+  HeroHexDetail,
+} from './types.js';
+
+export const FATED_WEAPON_AUGMENT_ID = '3081';
+
+export interface FatedWeaponState {
+  active: boolean;
+  source: 'offered' | 'picked' | 'none';
+}
+
+export function isFatedWeaponName(name?: string | null): boolean {
+  if (!name) return false;
+  const clean = name.replace(/\s+/g, '');
+  return clean.includes('命运之武器') || clean.includes('命定武器');
+}
+
+export function isFatedWeaponActive(
+  detectedChoices: ReadonlyArray<Pick<DetectedAugmentChoice, 'augmentId' | 'name'>> | undefined,
+  pickedAugmentIds: ReadonlyArray<string> | undefined,
+): FatedWeaponState {
+  if (
+    Array.isArray(pickedAugmentIds) &&
+    pickedAugmentIds.some((id) => String(id) === FATED_WEAPON_AUGMENT_ID)
+  ) {
+    return { active: true, source: 'picked' };
+  }
+  if (
+    Array.isArray(detectedChoices) &&
+    detectedChoices.some(
+      (c) => String(c.augmentId) === FATED_WEAPON_AUGMENT_ID || isFatedWeaponName(c.name),
+    )
+  ) {
+    return { active: true, source: 'offered' };
+  }
+  return { active: false, source: 'none' };
+}
+
+export function selectFatedWeaponRecommendations(
+  items: ReadonlyArray<FatedWeaponItemStat> | undefined,
+  limit = 4,
+): FatedWeaponItemStat[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const sorted = [...items].sort((a, b) => {
+    if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+    return b.games - a.games;
+  });
+
+  const distinctStyles = Array.from(new Set(sorted.map((it) => it.style).filter(Boolean)));
+  if (distinctStyles.length > 1) {
+    const out: FatedWeaponItemStat[] = [];
+    const seenIds = new Set<string>();
+    for (const style of distinctStyles) {
+      const best = sorted.find((it) => it.style === style && !seenIds.has(it.id));
+      if (best) {
+        out.push(best);
+        seenIds.add(best.id);
+      }
+      if (out.length >= limit) break;
+    }
+    for (const it of sorted) {
+      if (out.length >= limit) break;
+      if (seenIds.has(it.id)) continue;
+      out.push(it);
+      seenIds.add(it.id);
+    }
+    return out;
+  }
+
+  return sorted.slice(0, Math.max(1, limit));
+}
 
 export interface PlaystyleOption {
   id: string;

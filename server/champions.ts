@@ -93,6 +93,7 @@ export class ChampionRegistry {
   private readonly cacheDir: string;
   private readonly championsCachePath: string;
   private readonly winRatesCachePath: string;
+  private offlineMode = false;
 
   constructor(options?: ChampionInfo[] | { dataDir?: string; initialChampions?: ChampionInfo[] }) {
     const resolvedOptions = Array.isArray(options) ? { initialChampions: options } : options ?? {};
@@ -124,6 +125,15 @@ export class ChampionRegistry {
       this.byId.set(champ.id, champ);
     }
     this.hasWinRateData = Object.keys(this.winRateEntries).length > 0;
+  }
+
+  setOfflineMode(enabled: boolean): void {
+    this.offlineMode = Boolean(enabled);
+  }
+
+  async refreshChampions(): Promise<{ version: string; count: number }> {
+    await this.fetchDDragonChampions();
+    return { version: this.version, count: this.champions.length };
   }
 
   async init(): Promise<void> {
@@ -158,7 +168,7 @@ export class ChampionRegistry {
 
     this.rebuildIndex();
 
-    if (!loadedFreshChampions) {
+    if (!loadedFreshChampions && !this.offlineMode) {
       if (cachedChampions) {
         void this.fetchDDragonChampions().catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
@@ -174,7 +184,7 @@ export class ChampionRegistry {
       }
     }
 
-    if (!loadedFreshWinRates) {
+    if (!loadedFreshWinRates && !this.offlineMode) {
       if (this.hasWinRateData) {
         void this.refreshWinRates().catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);

@@ -1,4 +1,4 @@
-import { ExternalLink, FlaskConical, Search, Settings2, Sparkles } from 'lucide-react';
+import { ExternalLink, Settings2, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   AugmentRarity,
@@ -6,11 +6,14 @@ import type {
   ChampionInfo,
   HeroModulesPayload,
   LiveState,
+  LocalDataStatus,
   RaritySource,
   SiteConfig,
+  SummonerProfilePayload,
 } from '../../../shared/types';
 import { buildSiteUrl } from '../../../shared/urlBuilder';
 import { CustomCanvasView } from './CustomCanvasView';
+import { HomeDashboard } from './HomeDashboard';
 
 interface SiteViewerProps {
   champion: ChampionInfo | null;
@@ -22,6 +25,10 @@ interface SiteViewerProps {
   layouts: CanvasLayouts;
   isLandscape: boolean;
   benchChampions: ChampionInfo[];
+  championMap: Map<number, ChampionInfo>;
+  ddragonVersion: string;
+  summonerProfile: SummonerProfilePayload | null;
+  localData: LocalDataStatus | null;
   iframeReloadNonce: number;
   onSelectSite: (id: string) => void;
   onSelectPreview: (id: number | null) => void;
@@ -29,9 +36,11 @@ interface SiteViewerProps {
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
   onSaveLayouts: (next: CanvasLayouts) => Promise<void>;
   onResetLayouts: () => Promise<void>;
+  onRefreshSummoner: () => Promise<void>;
   onStartRandomSim: () => void;
   onOpenSearch: () => void;
   onOpenSites: () => void;
+  onOpenLocalData: () => void;
 }
 
 const RARITY_CN: Record<AugmentRarity, string> = {
@@ -50,6 +59,10 @@ export function SiteViewer({
   layouts,
   isLandscape,
   benchChampions,
+  championMap,
+  ddragonVersion,
+  summonerProfile,
+  localData,
   iframeReloadNonce,
   onSelectSite,
   onSelectPreview,
@@ -57,9 +70,11 @@ export function SiteViewer({
   onSetRarity,
   onSaveLayouts,
   onResetLayouts,
+  onRefreshSummoner,
   onStartRandomSim,
   onOpenSearch,
   onOpenSites,
+  onOpenLocalData,
 }: SiteViewerProps) {
   const [loadingFrame, setLoadingFrame] = useState(false);
 
@@ -75,64 +90,18 @@ export function SiteViewer({
 
   if (!champion) {
     return (
-      <div className="center-card-wrap">
-        <div className="panel-card">
-          <div>
-            <h2 style={{ margin: '0 0 6px', fontSize: 18, color: '#f0e6d2' }}>
-              等待识别当前英雄
-            </h2>
-            <p style={{ margin: 0, fontSize: 13, color: '#94a3b8', lineHeight: 1.6 }}>
-              当你进入海克斯大乱斗选人阶段或游戏对局时，手机会自动跳转到对应英雄的大数据页面；弹出银/金/棱彩海克斯三选一时可自动切换到对应那一栏。
-            </p>
-          </div>
-
-          <div className="diag-list">
-            <div className="diag-item">
-              <span>客户端选人监听 (LCU API)</span>
-              <span style={{ color: state.lcuConnected ? '#34d399' : '#94a3b8', fontWeight: 700 }}>
-                {state.lcuConnected ? '已连接' : '未检测到'}
-              </span>
-            </div>
-            <div className="diag-item">
-              <span>对局内识别 (Live Client 2999)</span>
-              <span
-                style={{
-                  color: state.liveClientConnected ? '#34d399' : '#94a3b8',
-                  fontWeight: 700,
-                }}
-              >
-                {state.liveClientConnected ? '对局中' : '待机'}
-              </span>
-            </div>
-            <div className="diag-item">
-              <span>海克斯品质自动识别</span>
-              <span
-                style={{
-                  color: state.rarityAutoDetectEnabled ? '#0ac8b9' : '#94a3b8',
-                  fontWeight: 700,
-                }}
-              >
-                {state.rarityAutoDetectEnabled ? '已开启 (桌面端)' : '仅快捷键/手动'}
-              </span>
-            </div>
-          </div>
-
-          <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
-            游戏内快捷键：Alt+1 棱彩 · Alt+2 金色 · Alt+3 银色。顶部可切换「模拟竖屏 / 模拟横屏」提前自定义手机排版。
-          </p>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" className="primary-btn" style={{ flex: 1 }} onClick={onStartRandomSim}>
-              <FlaskConical size={16} />
-              开启模拟选人测试
-            </button>
-            <button type="button" className="secondary-btn" onClick={onOpenSearch}>
-              <Search size={15} />
-              手动查英雄
-            </button>
-          </div>
-        </div>
-      </div>
+      <HomeDashboard
+        state={state}
+        summonerProfile={summonerProfile}
+        localData={localData}
+        championMap={championMap}
+        ddragonVersion={ddragonVersion}
+        onSelectPreview={(id) => onSelectPreview(id)}
+        onRefreshSummoner={onRefreshSummoner}
+        onStartRandomSim={onStartRandomSim}
+        onOpenSearch={onOpenSearch}
+        onOpenLocalData={onOpenLocalData}
+      />
     );
   }
 

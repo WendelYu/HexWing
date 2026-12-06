@@ -1,0 +1,359 @@
+import {
+  Database,
+  Flame,
+  FlaskConical,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Swords,
+  Trophy,
+  WifiOff,
+} from 'lucide-react';
+import { useState } from 'react';
+import type {
+  ChampionInfo,
+  LiveState,
+  LocalDataStatus,
+  SummonerProfilePayload,
+} from '../../../shared/types';
+
+interface HomeDashboardProps {
+  state: LiveState;
+  summonerProfile: SummonerProfilePayload | null;
+  localData: LocalDataStatus | null;
+  championMap: Map<number, ChampionInfo>;
+  ddragonVersion: string;
+  onSelectPreview: (id: number) => void;
+  onRefreshSummoner: () => Promise<void>;
+  onStartRandomSim: () => void;
+  onOpenSearch: () => void;
+  onOpenLocalData: () => void;
+}
+
+function formatDuration(sec: number): string {
+  if (!sec || sec <= 0) return '--';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatRelativeTime(ts: number): string {
+  if (!ts) return '';
+  const diffMin = Math.max(1, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 60) return `${diffMin}分钟前`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}小时前`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}天前`;
+}
+
+export function HomeDashboard({
+  state,
+  summonerProfile,
+  localData,
+  championMap,
+  ddragonVersion,
+  onSelectPreview,
+  onRefreshSummoner,
+  onStartRandomSim,
+  onOpenSearch,
+  onOpenLocalData,
+}: HomeDashboardProps) {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const summoner = summonerProfile?.summoner ?? null;
+  const overall = summonerProfile?.overall;
+  const aram = summonerProfile?.aram;
+  const topChamps = summonerProfile?.topChampions ?? [];
+  const matches = summonerProfile?.recentMatches ?? [];
+  const version = ddragonVersion || '16.23.1';
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefreshSummoner();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const primaryStats = aram && aram.games > 0 ? aram : overall;
+  const cachedHeroes = localData?.cchappyCachedCount ?? 0;
+  const totalHeroes = localData?.cchappyTotalCount || localData?.championsCount || 173;
+
+  return (
+    <div className="home-dash-wrap">
+      <div className="home-dash-inner">
+        {/* Top Hero Summoner Card */}
+        <section className="home-card home-summoner-card">
+          <div className="home-summoner-head">
+            <div className="home-summoner-id">
+              {summoner ? (
+                <img
+                  className="home-avatar"
+                  src={summoner.profileIconUrl}
+                  alt={summoner.displayName}
+                />
+              ) : (
+                <div className="home-avatar placeholder">
+                  <Swords size={22} color="#c8aa6e" />
+                </div>
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div className="home-summoner-name-row">
+                  <h2>{summoner ? summoner.displayName : '等待英雄联盟客户端登录'}</h2>
+                  {summoner && summoner.summonerLevel > 0 && (
+                    <span className="home-lv-pill">Lv.{summoner.summonerLevel}</span>
+                  )}
+                  {summonerProfile?.source === 'lcu' && (
+                    <span className="home-src-pill live">客户端实时</span>
+                  )}
+                  {summonerProfile?.source === 'cache' && (
+                    <span className="home-src-pill cache">本地缓存战绩</span>
+                  )}
+                </div>
+                <p className="home-summoner-sub">
+                  {summoner
+                    ? `最近 ${overall?.games ?? 0} 场对局战绩${aram && aram.games > 0 ? ` · 含 ${aram.games} 场大乱斗` : ''}`
+                    : '启动英雄联盟客户端后将自动同步你的大乱斗胜率、常用英雄与近期战绩，离线时也保留本地记录'}
+                </p>
+              </div>
+            </div>
+
+            <div className="home-head-actions">
+              <button
+                type="button"
+                className="mini-btn active"
+                disabled={refreshing || !state.lcuConnected}
+                onClick={() => void handleRefresh()}
+                title={state.lcuConnected ? '立即从客户端刷新最新战绩' : '需先启动英雄联盟客户端'}
+              >
+                <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
+                {refreshing ? '同步中' : '刷新战绩'}
+              </button>
+              <button type="button" className="mini-btn" onClick={onOpenLocalData}>
+                {localData?.offlineMode ? <WifiOff size={12} /> : <Database size={12} />}
+                本地数据 ({cachedHeroes}/{totalHeroes})
+              </button>
+            </div>
+          </div>
+
+          {summoner && overall && overall.games > 0 && (
+            <div className="home-kpi-grid">
+              <div className="home-kpi-box accent">
+                <span className="home-kpi-label">
+                  <Sparkles size={12} />
+                  {aram && aram.games > 0 ? '海克斯 / 大乱斗胜率' : '近期总胜率'}
+                </span>
+                <div className="home-kpi-val-row">
+                  <span
+                    className={`home-kpi-big ${(primaryStats?.winRate ?? 0) >= 0.5 ? 'pos' : 'neg'}`}
+                  >
+                    {((primaryStats?.winRate ?? 0) * 100).toFixed(1)}%
+                  </span>
+                  <span className="home-kpi-wl">
+                    {primaryStats?.wins ?? 0}胜 {primaryStats?.losses ?? 0}负
+                  </span>
+                </div>
+                {aram && (aram.hextechGames ?? 0) > 0 && (
+                  <span className="home-kpi-sub">含海克斯大乱斗 {aram.hextechGames} 场</span>
+                )}
+              </div>
+
+              <div className="home-kpi-box">
+                <span className="home-kpi-label">
+                  <Trophy size={12} />
+                  近 {overall.games} 场总胜率
+                </span>
+                <div className="home-kpi-val-row">
+                  <span className={`home-kpi-big ${overall.winRate >= 0.5 ? 'pos' : 'neg'}`}>
+                    {(overall.winRate * 100).toFixed(1)}%
+                  </span>
+                  <span className="home-kpi-wl">
+                    {overall.wins}胜 {overall.losses}负
+                  </span>
+                </div>
+                <span className="home-kpi-sub">已排除重开对局</span>
+              </div>
+
+              <div className="home-kpi-box">
+                <span className="home-kpi-label">场均 KDA</span>
+                <div className="home-kpi-val-row">
+                  <span className="home-kpi-big neutral">{overall.kdaRatio.toFixed(2)}</span>
+                  <span className="home-kpi-wl">
+                    {overall.avgKills}/{overall.avgDeaths}/{overall.avgAssists}
+                  </span>
+                </div>
+                <span className="home-kpi-sub">击杀 / 死亡 / 助攻</span>
+              </div>
+
+              <div className="home-kpi-box">
+                <span className="home-kpi-label">
+                  <Flame size={12} />
+                  近期状态
+                </span>
+                <div className="home-kpi-val-row">
+                  <span
+                    className={`home-kpi-big ${
+                      overall.streakType === 'win'
+                        ? 'pos'
+                        : overall.streakType === 'loss'
+                          ? 'neg'
+                          : 'neutral'
+                    }`}
+                  >
+                    {overall.streakCount > 0
+                      ? `${overall.streakCount}${overall.streakType === 'win' ? '连胜' : '连败'}`
+                      : '--'}
+                  </span>
+                </div>
+                <span className="home-kpi-sub">
+                  {overall.streakType === 'win' ? '手感火热' : '稳住节奏'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {topChamps.length > 0 && (
+            <div className="home-top-champs">
+              <div className="home-sec-title">近期常用英雄（点击直接查攻略）</div>
+              <div className="home-champ-strip">
+                {topChamps.map((tc) => {
+                  const ch = championMap.get(tc.championId);
+                  if (!ch) return null;
+                  return (
+                    <button
+                      key={tc.championId}
+                      type="button"
+                      className="home-champ-chip"
+                      onClick={() => onSelectPreview(tc.championId)}
+                    >
+                      <img src={ch.iconUrl} alt={ch.zhName} />
+                      <div className="home-champ-meta">
+                        <span className="home-champ-name">{ch.zhName}</span>
+                        <span className="home-champ-stat">
+                          <b className={tc.winRate >= 0.5 ? 'pos' : 'neg'}>
+                            {(tc.winRate * 100).toFixed(0)}%
+                          </b>{' '}
+                          ({tc.wins}胜{tc.games - tc.wins}负)
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Recent Matches List */}
+        {matches.length > 0 && (
+          <section className="home-card">
+            <div className="home-sec-head">
+              <span className="home-sec-title">近期对局战绩（共 {matches.length} 场 · 点击英雄查大数据）</span>
+            </div>
+            <div className="home-match-list">
+              {matches.map((m) => {
+                const ch = championMap.get(m.championId);
+                return (
+                  <button
+                    key={m.gameId}
+                    type="button"
+                    className={`home-match-row ${m.win ? 'win' : 'loss'}`}
+                    onClick={() => onSelectPreview(m.championId)}
+                  >
+                    <div className="home-match-left">
+                      <span className={`home-match-badge ${m.win ? 'win' : 'loss'}`}>
+                        {m.win ? '胜' : '负'}
+                      </span>
+                      {ch ? (
+                        <img className="home-match-icon" src={ch.iconUrl} alt={ch.zhName} />
+                      ) : (
+                        <div className="home-match-icon" />
+                      )}
+                      <div className="home-match-hero">
+                        <div className="home-match-name-line">
+                          <span className="home-match-hero-name">
+                            {ch?.zhName ?? `英雄 #${m.championId}`}
+                          </span>
+                          <span
+                            className={`home-mode-tag ${m.isHextechAram ? 'hex' : m.isAram ? 'aram' : ''}`}
+                          >
+                            {m.queueLabel}
+                          </span>
+                        </div>
+                        <span className="home-match-time">
+                          {formatDuration(m.gameDuration)}
+                          {m.gameCreation ? ` · ${formatRelativeTime(m.gameCreation)}` : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="home-match-kda">
+                      <strong>
+                        {m.kills} / <span className="d">{m.deaths}</span> / {m.assists}
+                      </strong>
+                      <span>
+                        KDA {((m.kills + m.assists) / Math.max(1, m.deaths)).toFixed(1)}
+                      </span>
+                    </div>
+
+                    <div className="home-match-items">
+                      {m.items.slice(0, 6).map((itemId, idx) => (
+                        <img
+                          key={`${m.gameId}-${itemId}-${idx}`}
+                          src={`https://ddragon.leagueoflegends.com/cdn/${version}/img/item/${itemId}.png`}
+                          alt=""
+                          loading="lazy"
+                        />
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Diagnostics & Quick Actions */}
+        <section className="home-card home-footer-card">
+          <div className="home-diag-row">
+            <div className="home-diag-pill">
+              <span>客户端选人监听 (LCU)</span>
+              <b style={{ color: state.lcuConnected ? '#34d399' : '#94a3b8' }}>
+                {state.lcuConnected ? '已连接' : '未检测到'}
+              </b>
+            </div>
+            <div className="home-diag-pill">
+              <span>对局内识别 (2999)</span>
+              <b style={{ color: state.liveClientConnected ? '#34d399' : '#94a3b8' }}>
+                {state.liveClientConnected ? '对局中' : '待机'}
+              </b>
+            </div>
+            <div className="home-diag-pill">
+              <span>本地数据模式</span>
+              <b style={{ color: localData?.offlineMode ? '#4ade80' : '#0ac8b9' }}>
+                {localData?.offlineMode ? '纯离线' : `已缓存 ${cachedHeroes}/${totalHeroes}`}
+              </b>
+            </div>
+          </div>
+
+          <div className="home-quick-actions">
+            <button type="button" className="primary-btn" style={{ flex: 1 }} onClick={onStartRandomSim}>
+              <FlaskConical size={15} />
+              开启模拟选人测试
+            </button>
+            <button type="button" className="secondary-btn" onClick={onOpenSearch}>
+              <Search size={15} />
+              手动查英雄
+            </button>
+            <button type="button" className="secondary-btn" onClick={onOpenLocalData}>
+              <Database size={15} />
+              数据本地化管理
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

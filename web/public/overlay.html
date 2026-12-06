@@ -365,6 +365,77 @@
       color: #fbbf24;
       margin: 0 1px;
     }
+    .fated-bar {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(250, 204, 21, 0.72);
+      background: linear-gradient(180deg, rgba(50, 36, 8, 0.94), rgba(22, 16, 8, 0.94));
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .fated-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #fde047;
+    }
+    .fated-tag {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: rgba(250, 204, 21, 0.2);
+      color: #fef08a;
+    }
+    .fated-items {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow: hidden;
+    }
+    .fated-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(250, 204, 21, 0.34);
+    }
+    .fated-item img {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      border: 1px solid rgba(250, 204, 21, 0.55);
+    }
+    .fated-item-meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      line-height: 1.15;
+    }
+    .fated-item-name {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fated-item-wr {
+      font-size: 9px;
+      font-weight: 800;
+      color: #4ade80;
+    }
     .hud-scan-btn {
       display: inline-flex;
       align-items: center;
@@ -1357,6 +1428,35 @@
         }
 
         var choices = state.detectedChoices || [];
+        var pickedIdsList = state.pickedAugmentIds || [];
+        var fatedPicked = pickedIdsList.some(function (id) { return String(id) === '3081'; });
+        var fatedOffered = choices.some(function (c) {
+          var nm = String(c.name || '').replace(/\s+/g, '');
+          return String(c.augmentId) === '3081' || nm.indexOf('命运之武器') >= 0 || nm.indexOf('命定武器') >= 0;
+        });
+        var fatedList = (mod && mod.aramhex && mod.aramhex.fatedWeaponItems) ? mod.aramhex.fatedWeaponItems : [];
+        if ((fatedPicked || fatedOffered) && fatedList.length > 0) {
+          var shownFated = fatedList.slice(0, 3);
+          html += '<div class="fated-bar">'
+            + '<div class="fated-head">'
+            + '<span>⚔ 命定武器适配最佳出装</span>'
+            + '<span class="fated-tag">' + (fatedPicked ? '已选命运之武器' : '出现命运之武器') + '</span>'
+            + '</div><div class="fated-items">';
+          for (var fi = 0; fi < shownFated.length; fi++) {
+            var fit = shownFated[fi];
+            var fWr = (fit.winRate * 100).toFixed(1) + '%';
+            var fDelta = (fit.delta >= 0 ? '+' : '') + (fit.delta * 100).toFixed(1) + '%';
+            var fStyle = fit.style && fit.style !== '通用' ? ('[' + fit.style + '] ') : '';
+            html += '<div class="fated-item" title="' + esc(fStyle + fit.name + ' 胜率 ' + fWr + ' (' + fDelta + ')') + '">'
+              + '<img src="' + esc(fit.iconUrl) + '" />'
+              + '<div class="fated-item-meta">'
+              + '<span class="fated-item-name">' + esc(fStyle + fit.name) + '</span>'
+              + '<span class="fated-item-wr">' + esc(fWr) + ' ' + esc(fDelta) + '</span>'
+              + '</div></div>';
+          }
+          html += '</div></div>';
+        }
+
         var stageMap = state.stageRarities || {};
         var curStage = state.currentStage || 1;
         var activeRar = state.activeRarity || stageMap[curStage] || (choices[0] && choices[0].rarity) || 'prismatic';

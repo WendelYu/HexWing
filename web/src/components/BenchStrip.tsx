@@ -94,6 +94,7 @@ export function BenchStrip({
               <span className="bench-card-name">{champ.zhName}</span>
               <span className={`bench-wr ${wrClass}`}>
                 {wr !== undefined ? `${(wr * 100).toFixed(1)}%` : isCurrent ? '当前' : '备选'}
+                {typeof champ.rank === 'number' && champ.rank > 0 ? ` #${champ.rank}` : ''}
               </span>
             </button>
           );

@@ -24,6 +24,7 @@ import type {
   StageRarityMap,
 } from '../../../shared/types';
 import { getVisibleAugmentStages } from '../../../shared/augmentStages';
+import { isFatedWeaponActive, selectFatedWeaponRecommendations } from '../../../shared/buildGuides';
 
 export interface WidgetCatalogEntry {
   type: CanvasWidgetType;
@@ -225,8 +226,42 @@ export function CanvasWidgetBody({
       if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
       return b.winRate - a.winRate;
     });
+    const fatedState = isFatedWeaponActive(state.detectedChoices, state.pickedAugmentIds);
+    const fatedRecs = selectFatedWeaponRecommendations(aram.fatedWeaponItems, 4);
     return (
       <div className="cw-scroll-list">
+        {fatedRecs.length > 0 && (
+          <div className={`fated-weapon-bar compact ${fatedState.active ? 'active-glow' : ''}`} style={{ marginBottom: 6 }}>
+            <div className="fated-weapon-head">
+              <span className="fated-weapon-title">⚔ 命定武器（命运之武器）适配最佳出装</span>
+              {fatedState.active && (
+                <span className="fated-weapon-pill">
+                  {fatedState.source === 'picked' ? '已选生效' : '当前出现'}
+                </span>
+              )}
+            </div>
+            <div className="fated-weapon-list">
+              {fatedRecs.map((it) => (
+                <div key={`cw-fw-${it.style}-${it.id}`} className="fated-weapon-chip">
+                  <img src={it.iconUrl} alt={it.name} />
+                  <div className="fated-weapon-meta">
+                    <span className="fated-weapon-name">
+                      {it.style !== '通用' && <em className="fated-style-tag">{it.style}</em>}
+                      {it.name}
+                    </span>
+                    <span className="fated-weapon-wr">
+                      {(it.winRate * 100).toFixed(1)}%{' '}
+                      <small className={it.delta >= 0 ? 'pos' : 'neg'}>
+                        {it.delta >= 0 ? '+' : ''}
+                        {(it.delta * 100).toFixed(1)}%
+                      </small>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {aram.spells.length > 0 && (
           <div className="spells-strip" style={{ marginBottom: 6 }}>
             <div className="spells-strip-left">

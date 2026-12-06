@@ -105,6 +105,12 @@ export interface OcrEnvStatus {
   workerError?: string;
 }
 
+export interface ChampSelectTeamSlot {
+  cellId: number;
+  championId: number;
+  isLocal: boolean;
+}
+
 export interface LiveState {
   phase: GamePhase;
   source: 'none' | 'lcu' | 'liveclient' | 'simulator';
@@ -117,6 +123,7 @@ export interface LiveState {
   benchChampionIds: number[];
   allyChampionIds: number[];
   enemyChampionIds: number[];
+  myTeamSlots?: ChampSelectTeamSlot[];
   queueId: number | null;
   activeRarity: AugmentRarity | null;
   raritySource: RaritySource;
@@ -137,6 +144,7 @@ export interface LiveState {
   connectionHint?: string;
   equippedSpellIds: number[];
   overlayVisible: boolean;
+  champSelectOverlayEnabled?: boolean;
   overlayPosition: OverlayPositionConfig;
   updatedAt: number;
 }
@@ -191,6 +199,18 @@ export interface SingleItemStat {
   lowSample: boolean;
 }
 
+export interface FatedWeaponItemStat {
+  id: string;
+  name: string;
+  iconUrl: string;
+  style: string;
+  winRate: number;
+  controlWinRate: number;
+  delta: number;
+  games: number;
+  lowSample: boolean;
+}
+
 export interface HeroHexDetail {
   championId: number;
   patch: string;
@@ -205,6 +225,7 @@ export interface HeroHexDetail {
   coreBuilds: CoreBuildStat[];
   spells: SpellComboStat[];
   topItems: SingleItemStat[];
+  fatedWeaponItems?: FatedWeaponItemStat[];
 }
 
 export interface NetworkInfo {
@@ -335,12 +356,100 @@ export interface CanvasLayouts {
   landscape: CanvasWidgetConfig[];
 }
 
+export type LocalDataSyncStage = 'idle' | 'champions' | 'aramhex' | 'cchappy' | 'done' | 'error';
+
+export interface LocalDataStatus {
+  offlineMode: boolean;
+  dataDir: string;
+  championsCount: number;
+  ddragonVersion: string;
+  winRatePatch: string;
+  aramhexPatch: string;
+  aramhexAugmentCount: number;
+  fatedWeaponHeroCount: number;
+  cchappyCachedCount: number;
+  cchappyTotalCount: number;
+  totalSizeBytes: number;
+  lastFullSyncAt: number | null;
+  syncing: boolean;
+  syncStage: LocalDataSyncStage;
+  syncDone: number;
+  syncTotal: number;
+  syncFailedCount: number;
+  syncError?: string;
+}
+
+export interface SummonerIdentity {
+  puuid?: string;
+  summonerId?: number;
+  gameName: string;
+  tagLine?: string;
+  displayName: string;
+  summonerLevel: number;
+  profileIconId: number;
+  profileIconUrl: string;
+}
+
+export interface SummonerAggregateStats {
+  games: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+  kdaRatio: number;
+  streakType: 'win' | 'loss' | 'none';
+  streakCount: number;
+  hextechGames?: number;
+}
+
+export interface SummonerTopChampion {
+  championId: number;
+  games: number;
+  wins: number;
+  winRate: number;
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+}
+
+export interface SummonerRecentMatch {
+  gameId: number;
+  queueId: number;
+  queueLabel: string;
+  isAram: boolean;
+  isHextechAram: boolean;
+  championId: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  gameDuration: number;
+  gameCreation: number;
+  items: number[];
+  damageDealt?: number;
+}
+
+export interface SummonerProfilePayload {
+  summoner: SummonerIdentity | null;
+  overall: SummonerAggregateStats;
+  aram: SummonerAggregateStats;
+  topChampions: SummonerTopChampion[];
+  recentMatches: SummonerRecentMatch[];
+  source: 'lcu' | 'cache' | 'none';
+  updatedAt: number | null;
+  error?: string;
+}
+
 export type WsServerMessage =
   | { type: 'state'; state: LiveState }
   | { type: 'sites'; sites: SiteConfig[] }
   | { type: 'layouts'; layouts: CanvasLayouts }
   | { type: 'champions_updated'; version: string; count: number; hasWinRates: boolean }
   | { type: 'update'; update: UpdateState }
+  | { type: 'local_data'; status: LocalDataStatus }
+  | { type: 'summoner'; profile: SummonerProfilePayload }
   | { type: 'pong'; ts: number };
 
 export interface ChampionsPayload {

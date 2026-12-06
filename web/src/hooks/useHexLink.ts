@@ -9,10 +9,12 @@ import type {
   HeroModulesPayload,
   HotkeyConfig,
   LiveState,
+  LocalDataStatus,
   NetworkInfo,
   OverlayPositionConfig,
   RaritySource,
   SiteConfig,
+  SummonerProfilePayload,
   UpdateState,
   WsServerMessage,
 } from '../../../shared/types';
@@ -103,6 +105,8 @@ export function useHexLink() {
   const [winRatePatch, setWinRatePatch] = useState<string | undefined>(undefined);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [update, setUpdate] = useState<UpdateState>(INITIAL_UPDATE);
+  const [localData, setLocalData] = useState<LocalDataStatus | null>(null);
+  const [summonerProfile, setSummonerProfile] = useState<SummonerProfilePayload | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [hexDetails, setHexDetails] = useState<Record<number, HeroHexDetail | null>>({});
   const [heroModules, setHeroModules] = useState<Record<number, HeroModulesPayload>>({});
@@ -121,14 +125,17 @@ export function useHexLink() {
 
   const fetchInitialData = useCallback(async () => {
     try {
-      const [stateRes, champsRes, sitesRes, netRes, updateRes, layoutsRes] = await Promise.all([
-        fetch('/api/state'),
-        fetch('/api/champions'),
-        fetch('/api/sites'),
-        fetch('/api/network'),
-        fetch('/api/update'),
-        fetch('/api/layouts'),
-      ]);
+      const [stateRes, champsRes, sitesRes, netRes, updateRes, layoutsRes, localRes, summonerRes] =
+        await Promise.all([
+          fetch('/api/state'),
+          fetch('/api/champions'),
+          fetch('/api/sites'),
+          fetch('/api/network'),
+          fetch('/api/update'),
+          fetch('/api/layouts'),
+          fetch('/api/local-data/status'),
+          fetch('/api/summoner'),
+        ]);
 
       if (stateRes.ok) {
         setState((await stateRes.json()) as LiveState);
@@ -154,6 +161,14 @@ export function useHexLink() {
       if (layoutsRes.ok) {
         const data = (await layoutsRes.json()) as { layouts?: CanvasLayouts };
         if (data.layouts) setLayouts(data.layouts);
+      }
+      if (localRes.ok) {
+        const data = (await localRes.json()) as { status?: LocalDataStatus };
+        if (data.status) setLocalData(data.status);
+      }
+      if (summonerRes.ok) {
+        const data = (await summonerRes.json()) as { profile?: SummonerProfilePayload };
+        if (data.profile) setSummonerProfile(data.profile);
       }
     } catch {
       // Transient network hiccup on reconnect.
@@ -184,6 +199,10 @@ export function useHexLink() {
           setLayouts(msg.layouts);
         } else if (msg.type === 'update') {
           setUpdate(msg.update);
+        } else if (msg.type === 'local_data') {
+          setLocalData(msg.status);
+        } else if (msg.type === 'summoner') {
+          setSummonerProfile(msg.profile);
         } else if (msg.type === 'champions_updated') {
           void fetch('/api/champions')
             .then((r) => r.json())
@@ -543,6 +562,49 @@ export function useHexLink() {
     if (data.state) setState(data.state);
   }, []);
 
+  const setOfflineMode = useCallback(async (offlineMode: boolean) => {
+    const res = await fetch('/api/local-data/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offlineMode }),
+    });
+    const data = (await res.json()) as { status?: LocalDataStatus };
+    if (data.status) setLocalData(data.status);
+  }, []);
+
+  const startLocalDataSync = useCallback(async () => {
+    const res = await fetch('/api/local-data/sync', { method: 'POST' });
+    const data = (await res.json()) as { status?: LocalDataStatus };
+    if (data.status) setLocalData(data.status);
+  }, []);
+
+  const cancelLocalDataSync = useCallback(async () => {
+    const res = await fetch('/api/local-data/cancel', { method: 'POST' });
+    const data = (await res.json()) as { status?: LocalDataStatus };
+    if (data.status) setLocalData(data.status);
+  }, []);
+
+  const openLocalCacheDir = useCallback(async () => {
+    const res = await fetch('/api/local-data/open-dir', { method: 'POST' });
+    return (await res.json()) as { ok: boolean; cacheDir?: string; error?: string };
+  }, []);
+
+  const refreshSummonerProfile = useCallback(async () => {
+    const res = await fetch('/api/summoner/refresh', { method: 'POST' });
+    const data = (await res.json()) as { profile?: SummonerProfilePayload };
+    if (data.profile) setSummonerProfile(data.profile);
+  }, []);
+
+  const setChampSelectOverlayEnabled = useCallback(async (enabled: boolean) => {
+    const res = await fetch('/api/champselect-overlay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    const data = (await res.json()) as { state?: LiveState };
+    if (data.state) setState(data.state);
+  }, []);
+
   return {
     state,
     sites,
@@ -555,6 +617,8 @@ export function useHexLink() {
     winRatePatch,
     network,
     update,
+    localData,
+    summonerProfile,
     wsConnected,
     hexDetails,
     heroModules,
@@ -583,6 +647,7 @@ export function useHexLink() {
     pickAugment,
     toggleOverlay,
     setOverlayPosition,
+    setChampSelectOverlayEnabled,
     setBuildGuide,
     setAutoOcrEnabled,
     checkOcrEnv,
@@ -590,5 +655,10 @@ export function useHexLink() {
     saveHotkeys,
     resetHotkeys,
     refreshConnection,
+    setOfflineMode,
+    startLocalDataSync,
+    cancelLocalDataSync,
+    openLocalCacheDir,
+    refreshSummonerProfile,
   };
 }

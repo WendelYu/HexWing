@@ -12,6 +12,7 @@ import type {
 import {
   buildRarityTopAugments,
   computeCardBadgeStripLayout,
+  computeChampSelectOverlayLayout,
   evaluateRerollAdvice,
   findRankInRarity,
   getVisibleAugmentStages,
@@ -20,7 +21,9 @@ import {
 import {
   buildPlaystyleOptions,
   cyclePlaystyleIndex,
+  isFatedWeaponActive,
   resolveActivePlaystyleIndex,
+  selectFatedWeaponRecommendations,
 } from '../shared/buildGuides.js';
 import { evaluateSummonerSpellReminder } from '../shared/summonerSpells.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
@@ -36,13 +39,15 @@ import {
   selectBestGuideForAugments,
   similarityScore,
 } from '../server/augmentMatcher.js';
-import { decodeNuxtPayload } from '../server/cchappy.js';
+import { CCHappyStore, decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
-import { computeAugmentTier } from '../server/hexData.js';
+import { computeAugmentTier, HexDataStore } from '../server/hexData.js';
 import { HotkeyStore, validateHotkeyAccelerator } from '../server/hotkeys.js';
 import { LayoutStore } from '../server/layouts.js';
+import { LocalDataManager } from '../server/localData.js';
 import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
+import { buildSummonerProfile } from '../server/summonerStats.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
 import { compareSemver } from '../server/updater.js';
@@ -1809,4 +1814,126 @@ test('matchAugmentChoices recovers dense 2-char augment 豪猪 via description s
     { allAugments: globalMeta, windowRect: { x: 0, y: 0, w: 2560, h: 1600 } },
   );
   assert.equal(standalone.choices.length, 0);
+});
+
+test('fated weapon detection and style-aware optimal item selection', () => {
+  assert.deepEqual(isFatedWeaponActive([], []), { active: false, source: 'none' });
+  assert.deepEqual(
+    isFatedWeaponActive([{ augmentId: '3081', name: '命运之武器' }], []),
+    { active: true, source: 'offered' },
+  );
+  assert.deepEqual(
+    isFatedWeaponActive([{ augmentId: '9999', name: '命定武器' }], []),
+    { active: true, source: 'offered' },
+  );
+  assert.deepEqual(isFatedWeaponActive([], ['3081']), { active: true, source: 'picked' });
+
+  const splitRecs = selectFatedWeaponRecommendations(
+    [
+      { id: '3302', name: '界弓', iconUrl: '', style: 'AP', winRate: 0.606, controlWinRate: 0.54, delta: 0.066, games: 2605, lowSample: false },
+      { id: '3115', name: '纳什之牙', iconUrl: '', style: 'AP', winRate: 0.59, controlWinRate: 0.54, delta: 0.05, games: 5000, lowSample: false },
+      { id: '6672', name: '海妖杀手', iconUrl: '', style: 'AD', winRate: 0.585, controlWinRate: 0.52, delta: 0.065, games: 1900, lowSample: false },
+      { id: '3074', name: '贪欲九头蛇', iconUrl: '', style: '坦克', winRate: 0.55, controlWinRate: 0.51, delta: 0.04, games: 900, lowSample: false },
+    ],
+    3,
+  );
+  assert.equal(splitRecs.length, 3);
+  assert.deepEqual(
+    splitRecs.map((x) => x.style),
+    ['AP', 'AD', '坦克'],
+  );
+});
+
+test('computeChampSelectOverlayLayout aligns up to 5 team slots and 10 centered bench slots', () => {
+  const layout = computeChampSelectOverlayLayout(5, 6);
+  assert.equal(layout.teamSlots.length, 5);
+  assert.equal(layout.benchSlots.length, 6);
+  assert.ok(layout.teamSlots[0].topPct < layout.teamSlots[4].topPct);
+  const firstBench = layout.benchSlots[0];
+  const lastBench = layout.benchSlots[5];
+  const centerMid = (firstBench.leftPct + lastBench.leftPct + lastBench.widthPct) / 2;
+  assert.ok(Math.abs(centerMid - 50) < 0.2);
+
+  const clamped = computeChampSelectOverlayLayout(9, 15);
+  assert.equal(clamped.teamSlots.length, 5);
+  assert.equal(clamped.benchSlots.length, 10);
+});
+
+test('buildSummonerProfile summarizes overall, ARAM/Hextech ARAM win rate, streaks, and skips remakes', () => {
+  const profile = buildSummonerProfile(
+    {
+      puuid: 'p-1',
+      gameName: '海克斯选手',
+      tagLine: '8888',
+      summonerLevel: 320,
+      profileIconId: 588,
+    },
+    [
+      {
+        gameId: 101,
+        queueId: 2400,
+        gameDuration: 920,
+        gameCreation: 3000,
+        participants: [{ championId: 517, stats: { win: true, kills: 12, deaths: 4, assists: 16, item0: 4645, item1: 4646 } }],
+      },
+      {
+        gameId: 102,
+        queueId: 2400,
+        gameDuration: 840,
+        gameCreation: 2000,
+        participants: [{ championId: 517, stats: { win: true, kills: 8, deaths: 6, assists: 14, item0: 3146 } }],
+      },
+      {
+        gameId: 103,
+        queueId: 420,
+        gameDuration: 1800,
+        gameCreation: 1000,
+        participants: [{ championId: 11, stats: { win: false, kills: 5, deaths: 5, assists: 3 } }],
+      },
+      {
+        gameId: 104,
+        queueId: 2400,
+        gameDuration: 120,
+        gameCreation: 4000,
+        participants: [{ championId: 901, stats: { win: false, kills: 0, deaths: 0, assists: 0 } }],
+      },
+    ],
+    '16.23.1',
+  );
+
+  assert.equal(profile.summoner?.displayName, '海克斯选手#8888');
+  assert.equal(profile.overall.games, 3);
+  assert.equal(profile.overall.wins, 2);
+  assert.equal(profile.overall.losses, 1);
+  assert.equal(profile.overall.streakType, 'win');
+  assert.equal(profile.overall.streakCount, 2);
+  assert.equal(profile.aram.games, 2);
+  assert.equal(profile.aram.wins, 2);
+  assert.equal(profile.aram.hextechGames, 2);
+  assert.equal(profile.topChampions[0]?.championId, 517);
+  assert.equal(profile.topChampions[0]?.games, 2);
+});
+
+test('LocalDataManager persists offlineMode and reports local cache status', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-localdata-'));
+  try {
+    const reg = new ChampionRegistry({ dataDir: tmpDir });
+    const hex = new HexDataStore(tmpDir);
+    const cc = new CCHappyStore(tmpDir);
+    const mgr = new LocalDataManager(reg, hex, cc, tmpDir);
+    await mgr.init();
+    assert.equal(mgr.isOfflineMode(), false);
+
+    const updated = await mgr.setOfflineMode(true);
+    assert.equal(updated.offlineMode, true);
+
+    const mgr2 = new LocalDataManager(reg, hex, cc, tmpDir);
+    await mgr2.init();
+    assert.equal(mgr2.isOfflineMode(), true);
+    const status = await mgr2.getStatus();
+    assert.equal(status.offlineMode, true);
+    assert.ok(status.championsCount > 0);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

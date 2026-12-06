@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
+import type { ChampSelectTeamSlot } from '../../shared/types.js';
 import { diagLogger } from '../logger.js';
+import type { RawLcuMatch, RawLcuSummoner } from '../summonerStats.js';
 import { localHttpsGetJson } from './localHttps.js';
 
 const execFileAsync = promisify(execFile);
@@ -21,6 +23,7 @@ export interface LcuSnapshot {
   currentChampionId: number | null;
   benchChampionIds: number[];
   allyChampionIds: number[];
+  myTeamSlots?: ChampSelectTeamSlot[];
   equippedSpellIds?: number[];
   hint?: string;
 }
@@ -126,6 +129,7 @@ export class LcuWatcher extends EventEmitter {
     currentChampionId: null,
     benchChampionIds: [],
     allyChampionIds: [],
+    myTeamSlots: [],
     equippedSpellIds: [],
   };
 
@@ -604,6 +608,18 @@ export class LcuWatcher extends EventEmitter {
       .map((p) => (p.championId && p.championId > 0 ? p.championId : p.championPickIntent ?? 0))
       .filter((id) => Number.isFinite(id) && id > 0);
 
+    const myTeamSlots: ChampSelectTeamSlot[] = myTeam
+      .map((p, idx) => {
+        const resolvedChamp =
+          p.championId && p.championId > 0 ? p.championId : (p.championPickIntent ?? 0);
+        return {
+          cellId: typeof p.cellId === 'number' ? p.cellId : idx,
+          championId: Number.isFinite(resolvedChamp) && resolvedChamp > 0 ? resolvedChamp : 0,
+          isLocal: p.cellId === localCell,
+        };
+      })
+      .filter((slot) => slot.championId > 0);
+
     const equippedSpellIds = [me?.spell1Id, me?.spell2Id]
       .filter((id): id is number => typeof id === 'number' && Number.isFinite(id) && id > 0 && id < 1000);
 
@@ -614,8 +630,64 @@ export class LcuWatcher extends EventEmitter {
       currentChampionId,
       benchChampionIds,
       allyChampionIds,
+      myTeamSlots,
       equippedSpellIds,
       hint: undefined,
     });
+  }
+
+  async fetchSummonerAndMatches(): Promise<{
+    summoner: RawLcuSummoner;
+    matches: RawLcuMatch[];
+  } | null> {
+    const creds = this.credentials;
+    if (!creds) return null;
+    const headers = this.authHeader(creds);
+    try {
+      const summoner = await localHttpsGetJson<RawLcuSummoner>(
+        `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
+        headers,
+        3000,
+      );
+      if (!summoner) return null;
+
+      let matches: RawLcuMatch[] = [];
+      const extractGames = (payload: unknown): RawLcuMatch[] => {
+        if (!payload) return [];
+        if (Array.isArray(payload)) return payload as RawLcuMatch[];
+        const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
+        if (Array.isArray(obj.games)) return obj.games;
+        if (obj.games && Array.isArray(obj.games.games)) return obj.games.games;
+        return [];
+      };
+
+      try {
+        const res = await localHttpsGetJson<unknown>(
+          `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19`,
+          headers,
+          4500,
+        );
+        matches = extractGames(res);
+      } catch {
+        // Fallback to puuid endpoint below.
+      }
+
+      if (matches.length === 0 && summoner.puuid) {
+        try {
+          const res = await localHttpsGetJson<unknown>(
+            `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches?begIndex=0&endIndex=19`,
+            headers,
+            4500,
+          );
+          matches = extractGames(res);
+        } catch {
+          // Ignore if match history service is temporarily unavailable.
+        }
+      }
+
+      return { summoner, matches };
+    } catch {
+      return null;
+    }
   }
 }

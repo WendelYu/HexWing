@@ -7,7 +7,9 @@ import {
 } from '../../../shared/augmentStages';
 import {
   buildPlaystyleOptions,
+  isFatedWeaponActive,
   resolveActivePlaystyleIndex,
+  selectFatedWeaponRecommendations,
 } from '../../../shared/buildGuides';
 import { evaluateSummonerSpellReminder } from '../../../shared/summonerSpells';
 import type {
@@ -107,6 +109,16 @@ export function PinnedBuildBar({
         aramhex,
       }),
     [state.phase, state.equippedSpellIds, cchappy, aramhex],
+  );
+
+  const fatedWeaponState = useMemo(
+    () => isFatedWeaponActive(state.detectedChoices, state.pickedAugmentIds),
+    [state.detectedChoices, state.pickedAugmentIds],
+  );
+
+  const fatedWeaponRecs = useMemo(
+    () => selectFatedWeaponRecommendations(aramhex?.fatedWeaponItems, 4),
+    [aramhex?.fatedWeaponItems],
   );
 
   if (!champion) return null;
@@ -313,6 +325,41 @@ export function PinnedBuildBar({
                 sp.iconUrl ? <img key={sp.id} src={sp.iconUrl} alt={sp.name} title={sp.name} /> : null,
               )}
             </span>
+          </div>
+        </div>
+      )}
+
+      {fatedWeaponState.active && fatedWeaponRecs.length > 0 && (
+        <div className="fated-weapon-bar">
+          <div className="fated-weapon-head">
+            <span className="fated-weapon-title">⚔ 命定武器适配最佳出装</span>
+            <span className="fated-weapon-pill">
+              {fatedWeaponState.source === 'picked' ? '已选命运之武器' : '出现命运之武器'}
+            </span>
+          </div>
+          <div className="fated-weapon-list">
+            {fatedWeaponRecs.map((it) => (
+              <div
+                key={`fw-${it.style}-${it.id}`}
+                className="fated-weapon-chip"
+                title={`${it.style !== '通用' ? `[${it.style}] ` : ''}${it.name} · 胜率 ${(it.winRate * 100).toFixed(1)}% (${it.delta >= 0 ? '+' : ''}${(it.delta * 100).toFixed(1)}%)`}
+              >
+                <img src={it.iconUrl} alt={it.name} />
+                <div className="fated-weapon-meta">
+                  <span className="fated-weapon-name">
+                    {it.style !== '通用' && <em className="fated-style-tag">{it.style}</em>}
+                    {it.name}
+                  </span>
+                  <span className="fated-weapon-wr">
+                    {(it.winRate * 100).toFixed(1)}%{' '}
+                    <small className={it.delta >= 0 ? 'pos' : 'neg'}>
+                      {it.delta >= 0 ? '+' : ''}
+                      {(it.delta * 100).toFixed(1)}%
+                    </small>
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

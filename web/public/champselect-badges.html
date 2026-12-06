@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>HexWing ChampSelect Badges</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+      user-select: none;
+      font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #f8fafc;
+    }
+    #layer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .cs-badge {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: rgba(8, 12, 22, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
+      white-space: nowrap;
+      line-height: 1.25;
+      transform: translateX(-50%);
+    }
+    .cs-badge.bench {
+      flex-direction: column;
+      gap: 0;
+      padding: 2px 4px;
+      border-radius: 6px;
+      min-width: 44px;
+    }
+    .cs-badge.team {
+      transform: none;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .cs-badge.tier-top {
+      border-color: rgba(250, 204, 21, 0.82);
+      background: linear-gradient(180deg, rgba(46, 34, 8, 0.92), rgba(18, 14, 6, 0.92));
+      box-shadow: 0 0 8px rgba(250, 204, 21, 0.28), 0 3px 8px rgba(0, 0, 0, 0.6);
+    }
+    .cs-badge.tier-good {
+      border-color: rgba(45, 212, 191, 0.68);
+      background: rgba(8, 28, 30, 0.9);
+    }
+    .cs-badge.tier-low {
+      border-color: rgba(248, 113, 113, 0.52);
+      background: rgba(34, 14, 18, 0.88);
+    }
+    .cs-badge.is-local {
+      box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.85), 0 4px 12px rgba(0, 0, 0, 0.65);
+    }
+    .cs-wr {
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: -0.2px;
+      color: #f8fafc;
+    }
+    .cs-badge.bench .cs-wr {
+      font-size: 10.5px;
+    }
+    .cs-badge.tier-top .cs-wr { color: #fde047; }
+    .cs-badge.tier-good .cs-wr { color: #5eead4; }
+    .cs-badge.tier-low .cs-wr { color: #fca5a5; }
+    .cs-rank {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #cbd5e1;
+      opacity: 0.95;
+    }
+    .cs-badge.tier-top .cs-rank { color: #fef08a; }
+    .cs-local-dot {
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #facc15;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="layer"></div>
+  <script>
+    (function () {
+      var layer = document.getElementById('layer');
+      var state = null;
+      var championsMap = {};
+
+      function esc(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function tierClass(champ) {
+        if (!champ) return '';
+        var wr = champ.winRate;
+        var rank = champ.rank;
+        if ((typeof rank === 'number' && rank > 0 && rank <= 20) || (typeof wr === 'number' && wr >= 0.53)) {
+          return 'tier-top';
+        }
+        if (typeof wr === 'number' && wr >= 0.5) {
+          return 'tier-good';
+        }
+        if (typeof wr === 'number' && wr < 0.48) {
+          return 'tier-low';
+        }
+        return '';
+      }
+
+      function computeLayout(teamCount, benchCount) {
+        var safeTeam = Math.max(0, Math.min(5, Math.floor(teamCount || 0)));
+        var safeBench = Math.max(0, Math.min(10, Math.floor(benchCount || 0)));
+        var teamSlots = [];
+        for (var i = 0; i < safeTeam; i++) {
+          teamSlots.push({
+            index: i,
+            leftPct: 1.8,
+            topPct: Number((18.2 + i * 11.15).toFixed(2)),
+            widthPct: 7.4
+          });
+        }
+        var benchSlots = [];
+        if (safeBench > 0) {
+          var slotWidthPct = 4.25;
+          var stepPct = 4.65;
+          var totalSpan = (safeBench - 1) * stepPct + slotWidthPct;
+          var startLeft = 50 - totalSpan / 2;
+          for (var j = 0; j < safeBench; j++) {
+            benchSlots.push({
+              index: j,
+              leftPct: Number((startLeft + j * stepPct + slotWidthPct / 2).toFixed(2)),
+              topPct: 6.4,
+              widthPct: slotWidthPct
+            });
+          }
+        }
+        return { teamSlots: teamSlots, benchSlots: benchSlots };
+      }
+
+      function render() {
+        if (!state || state.phase !== 'ChampSelect' || state.champSelectOverlayEnabled === false) {
+          layer.innerHTML = '';
+          return;
+        }
+        var teamSlots = Array.isArray(state.myTeamSlots) && state.myTeamSlots.length > 0
+          ? state.myTeamSlots
+          : (state.currentChampionId ? [{ cellId: 0, championId: state.currentChampionId, isLocal: true }] : []);
+        var benchIds = Array.isArray(state.benchChampionIds) ? state.benchChampionIds : [];
+
+        var layout = computeLayout(teamSlots.length, benchIds.length);
+        var html = '';
+
+        for (var i = 0; i < layout.teamSlots.length; i++) {
+          var slot = teamSlots[i];
+          var anchor = layout.teamSlots[i];
+          if (!slot || !slot.championId) continue;
+          var ch = championsMap[slot.championId];
+          if (!ch || typeof ch.winRate !== 'number') continue;
+          var wrText = (ch.winRate * 100).toFixed(1) + '%';
+          var rankText = typeof ch.rank === 'number' && ch.rank > 0 ? ('#' + ch.rank) : '';
+          var cls = 'cs-badge team ' + tierClass(ch) + (slot.isLocal ? ' is-local' : '');
+          html += '<div class="' + cls + '" style="left:' + anchor.leftPct + '%;top:' + anchor.topPct + '%;">'
+            + (slot.isLocal ? '<span class="cs-local-dot"></span>' : '')
+            + '<span class="cs-wr">' + esc(wrText) + '</span>'
+            + (rankText ? '<span class="cs-rank">' + esc(rankText) + '</span>' : '')
+            + '</div>';
+        }
+
+        for (var j = 0; j < layout.benchSlots.length; j++) {
+          var bId = benchIds[j];
+          var bAnchor = layout.benchSlots[j];
+          var bCh = championsMap[bId];
+          if (!bCh || typeof bCh.winRate !== 'number') continue;
+          var bWr = (bCh.winRate * 100).toFixed(1) + '%';
+          var bRank = typeof bCh.rank === 'number' && bCh.rank > 0 ? ('#' + bCh.rank) : '';
+          var bCls = 'cs-badge bench ' + tierClass(bCh);
+          html += '<div class="' + bCls + '" style="left:' + bAnchor.leftPct + '%;top:' + bAnchor.topPct + '%;">'
+            + '<span class="cs-wr">' + esc(bWr) + '</span>'
+            + (bRank ? '<span class="cs-rank">' + esc(bRank) + '</span>' : '')
+            + '</div>';
+        }
+
+        layer.innerHTML = html;
+      }
+
+      function fetchChampions() {
+        fetch('/api/champions')
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            var list = data.champions || [];
+            championsMap = {};
+            for (var i = 0; i < list.length; i++) {
+              championsMap[list[i].id] = list[i];
+            }
+            render();
+          })
+          .catch(function () {});
+      }
+
+      fetchChampions();
+
+      function connect() {
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var ws = new WebSocket(proto + '//' + location.host + '/ws');
+        ws.onmessage = function (ev) {
+          try {
+            var msg = JSON.parse(ev.data);
+            if (msg.type === 'state') {
+              state = msg.state;
+              render();
+            } else if (msg.type === 'champions_updated') {
+              fetchChampions();
+            }
+          } catch (e) {}
+        };
+        ws.onclose = function () {
+          setTimeout(connect, 2000);
+        };
+      }
+      connect();
+    })();
+  </script>
+</body>
+</html>

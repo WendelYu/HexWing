@@ -5,6 +5,7 @@ import type {
   AugmentTier,
   ChampionInfo,
   CoreBuildStat,
+  FatedWeaponItemStat,
   HeroAugmentStat,
   HeroHexDetail,
   SingleItemStat,
@@ -12,7 +13,7 @@ import type {
 } from '../shared/types.js';
 
 const HEXDATA_TTL_MS = 12 * 60 * 60 * 1000;
-const CACHE_SCHEMA_VERSION = 2;
+const CACHE_SCHEMA_VERSION = 3;
 
 const SPELL_MAP: Record<string, { key: string; name: string }> = {
   '1': { key: 'SummonerBoost', name: '净化' },
@@ -72,6 +73,21 @@ interface HeroItemRaw {
   low_sample?: boolean;
 }
 
+interface HeroAugmentItemEntryRaw {
+  item: string;
+  name?: string;
+  style?: string;
+  games: number;
+  wins: number;
+  low_sample?: boolean;
+  control?: { games: number; wins: number };
+}
+
+interface HeroAugmentItemsBundleRaw {
+  baseline?: { games: number; wins: number };
+  items?: HeroAugmentItemEntryRaw[];
+}
+
 interface CachedHexDataFile {
   schemaVersion: number;
   patch: string;
@@ -82,6 +98,7 @@ interface CachedHexDataFile {
   itemMetadata: Record<string, ItemMetaRaw>;
   heroSpells: Record<string, Record<string, HeroSpellRaw>>;
   heroItems: Record<string, Record<string, HeroItemRaw>>;
+  heroAugmentItems?: Record<string, Record<string, HeroAugmentItemsBundleRaw>>;
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 10000): Promise<T> {
@@ -108,6 +125,8 @@ export class HexDataStore {
   private itemMetadata: Record<string, ItemMetaRaw> = {};
   private heroSpells: Record<string, Record<string, HeroSpellRaw>> = {};
   private heroItems: Record<string, Record<string, HeroItemRaw>> = {};
+  private heroAugmentItems: Record<string, Record<string, HeroAugmentItemsBundleRaw>> = {};
+  private offlineMode = false;
 
   constructor(dataDir?: string) {
     const resolvedDir =
@@ -117,6 +136,10 @@ export class HexDataStore {
       path.resolve(process.cwd(), 'data');
     this.cacheDir = path.join(resolvedDir, 'cache');
     this.cachePath = path.join(this.cacheDir, 'hexdata.json');
+  }
+
+  setOfflineMode(enabled: boolean): void {
+    this.offlineMode = Boolean(enabled);
   }
 
   async init(): Promise<void> {
@@ -133,6 +156,7 @@ export class HexDataStore {
         this.itemMetadata = parsed.itemMetadata || {};
         this.heroSpells = parsed.heroSpells || {};
         this.heroItems = parsed.heroItems || {};
+        this.heroAugmentItems = parsed.heroAugmentItems || {};
         loadedFresh =
           parsed.schemaVersion === CACHE_SCHEMA_VERSION &&
           Date.now() - (parsed.fetchedAt || 0) < HEXDATA_TTL_MS;
@@ -141,7 +165,7 @@ export class HexDataStore {
       // Cache miss on first run.
     }
 
-    if (!loadedFresh) {
+    if (!loadedFresh && !this.offlineMode) {
       const hasCached = Object.keys(this.augments).length > 0;
       if (hasCached) {
         void this.refresh().catch((err) => {
@@ -171,28 +195,39 @@ export class HexDataStore {
     }
 
     const prefix = `${base}/${latest.path.replace(/^\/+/, '')}`;
-    const [augments, heroAugments, coreBuilds, itemMetadata, heroSpells, heroItems] =
-      await Promise.all([
-        fetchJsonWithTimeout<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 10000),
-        fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentRaw>>>(
-          `${prefix}/hero_augments.json`,
-          15000,
-        ),
-        fetchJsonWithTimeout<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 10000).catch(
-          () => ({}),
-        ),
-        fetchJsonWithTimeout<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 10000).catch(
-          () => ({}),
-        ),
-        fetchJsonWithTimeout<Record<string, Record<string, HeroSpellRaw>>>(
-          `${prefix}/hero_spells.json`,
-          12000,
-        ).catch(() => ({})),
-        fetchJsonWithTimeout<Record<string, Record<string, HeroItemRaw>>>(
-          `${prefix}/hero_items.json`,
-          15000,
-        ).catch(() => ({})),
-      ]);
+    const [
+      augments,
+      heroAugments,
+      coreBuilds,
+      itemMetadata,
+      heroSpells,
+      heroItems,
+      heroAugmentItems,
+    ] = await Promise.all([
+      fetchJsonWithTimeout<Record<string, AugmentMetaRaw>>(`${prefix}/augments.json`, 10000),
+      fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentRaw>>>(
+        `${prefix}/hero_augments.json`,
+        15000,
+      ),
+      fetchJsonWithTimeout<Record<string, CoreBuildRaw[]>>(`${prefix}/core_builds.json`, 10000).catch(
+        () => ({}),
+      ),
+      fetchJsonWithTimeout<Record<string, ItemMetaRaw>>(`${prefix}/item_metadata.json`, 10000).catch(
+        () => ({}),
+      ),
+      fetchJsonWithTimeout<Record<string, Record<string, HeroSpellRaw>>>(
+        `${prefix}/hero_spells.json`,
+        12000,
+      ).catch(() => ({})),
+      fetchJsonWithTimeout<Record<string, Record<string, HeroItemRaw>>>(
+        `${prefix}/hero_items.json`,
+        15000,
+      ).catch(() => ({})),
+      fetchJsonWithTimeout<Record<string, Record<string, HeroAugmentItemsBundleRaw>>>(
+        `${prefix}/hero_augment_items.json`,
+        12000,
+      ).catch(() => ({})),
+    ]);
 
     const patchMatch = latest.path.match(/patches\/([^/]+)/);
     const patch = latest.patch || patchMatch?.[1] || latest.path;
@@ -204,6 +239,7 @@ export class HexDataStore {
     this.itemMetadata = itemMetadata;
     this.heroSpells = heroSpells;
     this.heroItems = heroItems;
+    this.heroAugmentItems = heroAugmentItems;
 
     await mkdir(this.cacheDir, { recursive: true });
     await writeFile(
@@ -219,6 +255,7 @@ export class HexDataStore {
           itemMetadata,
           heroSpells,
           heroItems,
+          heroAugmentItems,
         } satisfies CachedHexDataFile,
         null,
         2,
@@ -233,6 +270,16 @@ export class HexDataStore {
 
   getPatch(): string {
     return this.patch;
+  }
+
+  getAugmentCount(): number {
+    return Object.keys(this.augments).length;
+  }
+
+  getFatedWeaponHeroCount(): number {
+    return Object.values(this.heroAugmentItems).filter(
+      (entry) => Array.isArray(entry?.['3081']?.items) && entry['3081'].items.length > 0,
+    ).length;
   }
 
   getAllAugmentMeta(): Array<{ id: string; name: string; rarity: AugmentRarity }> {
@@ -370,6 +417,39 @@ export class HexDataStore {
       })
       .slice(0, 12);
 
+    const rawFated = this.heroAugmentItems[heroId]?.['3081'];
+    const fatedBaselineWr =
+      rawFated?.baseline && rawFated.baseline.games > 0
+        ? rawFated.baseline.wins / rawFated.baseline.games
+        : baseWr;
+    const fatedWeaponItems: FatedWeaponItemStat[] = (rawFated?.items ?? [])
+      .map((entry) => {
+        const itemId = String(entry.item);
+        const meta = this.itemMetadata[itemId];
+        const winRate = entry.games > 0 ? entry.wins / entry.games : 0;
+        const controlWinRate =
+          entry.control && entry.control.games > 0
+            ? entry.control.wins / entry.control.games
+            : fatedBaselineWr;
+        return {
+          id: itemId,
+          name: entry.name || meta?.name || `装备 ${itemId}`,
+          iconUrl: resolveItemIcon(itemId, meta?.icon),
+          style: entry.style && entry.style !== '不拆' ? entry.style : '通用',
+          winRate,
+          controlWinRate,
+          delta: winRate - controlWinRate,
+          games: entry.games,
+          lowSample: Boolean(entry.low_sample),
+        };
+      })
+      .filter((it) => it.games > 0)
+      .sort((a, b) => {
+        if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+        if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+        return b.games - a.games;
+      });
+
     return {
       championId: champion.id,
       patch: this.patch,
@@ -380,6 +460,7 @@ export class HexDataStore {
       coreBuilds,
       spells,
       topItems,
+      fatedWeaponItems: fatedWeaponItems.length > 0 ? fatedWeaponItems : undefined,
     };
   }
 }

@@ -1,4 +1,5 @@
 import {
+  Database,
   Download,
   FlaskConical,
   MonitorSmartphone,
@@ -10,7 +11,7 @@ import {
   Smartphone,
   Sun,
 } from 'lucide-react';
-import type { ChampionInfo, LiveState, UpdateState } from '../../../shared/types';
+import type { ChampionInfo, LiveState, LocalDataStatus, UpdateState } from '../../../shared/types';
 
 export type LayoutMode = 'auto' | 'portrait' | 'landscape';
 
@@ -19,6 +20,7 @@ interface TopBarProps {
   isPreviewing: boolean;
   state: LiveState;
   update: UpdateState;
+  localData: LocalDataStatus | null;
   wsConnected: boolean;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
@@ -29,6 +31,7 @@ interface TopBarProps {
   onOpenSearch: () => void;
   onOpenOcrSetup: () => void;
   onOpenSimulator: () => void;
+  onOpenLocalData: () => void;
   onOpenSites: () => void;
   onOpenUpdate: () => void;
   onOpenQr: () => void;
@@ -39,6 +42,7 @@ export function TopBar({
   isPreviewing,
   state,
   update,
+  localData,
   wsConnected,
   wakeLockActive,
   wakeLockSupported,
@@ -49,6 +53,7 @@ export function TopBar({
   onOpenSearch,
   onOpenOcrSetup,
   onOpenSimulator,
+  onOpenLocalData,
   onOpenSites,
   onOpenUpdate,
   onOpenQr,
@@ -166,6 +171,21 @@ export function TopBar({
           title="模拟选人测试"
         >
           <FlaskConical size={17} />
+        </button>
+        <button
+          type="button"
+          className={`icon-btn icon-btn-badge ${localData?.offlineMode || localData?.syncing ? 'active' : ''}`}
+          onClick={onOpenLocalData}
+          title={
+            localData?.offlineMode
+              ? '数据本地化中心（当前：纯离线模式）'
+              : '数据本地化与全英雄离线缓存管理'
+          }
+        >
+          <Database size={17} />
+          {localData?.offlineMode && (
+            <span className="update-badge-dot" style={{ background: '#4ade80' }} />
+          )}
         </button>
         <button type="button" className="icon-btn" onClick={onOpenSites} title="管理大数据网站">
           <Settings2 size={17} />

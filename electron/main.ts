@@ -17,6 +17,7 @@ import { type HexWingServerHandle, startHexWingServer } from '../server/index.js
 import { diagLogger } from '../server/logger.js';
 import type { HotkeyConfig } from '../shared/types.js';
 import { WindowsOcrService } from './augmentOcr.js';
+import { ClientWindowTracker } from './clientWindow.js';
 import { GameOverlayManager, loadOverlayPosition } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
 
@@ -28,6 +29,7 @@ let tray: Tray | null = null;
 let serverHandle: HexWingServerHandle | null = null;
 let updater: ElectronAppUpdater | null = null;
 let overlayManager: GameOverlayManager | null = null;
+let clientWindowTracker: ClientWindowTracker | null = null;
 let ocrService: WindowsOcrService | null = null;
 let ocrStartupCheckTimer: NodeJS.Timeout | null = null;
 let unsubscribeState: (() => void) | null = null;
@@ -132,6 +134,18 @@ function refreshTrayMenu(primaryLanUrl: string): void {
       click: (item) => {
         overlayManager?.setVisible(item.checked);
         serverHandle?.setOverlayVisible(item.checked);
+      },
+    },
+    {
+      label: '选人界面英雄头像悬浮胜率与排名',
+      type: 'checkbox',
+      checked: overlayManager?.isChampSelectOverlayEnabled() ?? true,
+      click: (item) => {
+        overlayManager?.setChampSelectOverlayEnabled(item.checked);
+        serverHandle?.setChampSelectOverlayEnabled(item.checked);
+        const st = serverHandle?.getState();
+        clientWindowTracker?.syncActive(Boolean(item.checked && st?.phase === 'ChampSelect'));
+        refreshTrayMenu(primaryLanUrl);
       },
     },
     {
@@ -308,6 +322,7 @@ async function bootApp(): Promise<void> {
     isQuitting = true;
     updater?.dispose();
     ocrService?.dispose();
+    clientWindowTracker?.dispose();
     overlayManager?.dispose();
     unsubscribeState?.();
     if (serverHandle) {
@@ -361,10 +376,20 @@ async function bootApp(): Promise<void> {
       overlayManager?.setVisible(visible);
       if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
     },
+    onToggleChampSelectOverlay: (enabled) => {
+      overlayManager?.setChampSelectOverlayEnabled(enabled);
+      const st = serverHandle?.getState();
+      clientWindowTracker?.syncActive(Boolean(enabled && st?.phase === 'ChampSelect'));
+      if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
+    },
     onOverlayPositionChanged: (pos) => {
       const saved = overlayManager ? overlayManager.setPosition(pos) : pos;
       if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
       return saved;
+    },
+    onOpenCacheDir: async (cacheDir) => {
+      const errMsg = await shell.openPath(cacheDir);
+      return !errMsg;
     },
   });
 
@@ -373,9 +398,19 @@ async function bootApp(): Promise<void> {
     if (serverHandle) refreshTrayMenu(serverHandle.primaryLanUrl);
   });
   overlayManager.init();
+  clientWindowTracker = new ClientWindowTracker((rect) => {
+    overlayManager?.setClientWindowRect(rect);
+  });
   overlayManager.updateState(serverHandle.getState());
   unsubscribeState = serverHandle.subscribeState((nextState) => {
     overlayManager?.updateState(nextState);
+    clientWindowTracker?.syncActive(
+      Boolean(
+        nextState.phase === 'ChampSelect' &&
+          nextState.champSelectOverlayEnabled !== false &&
+          (overlayManager?.isChampSelectOverlayEnabled() ?? true),
+      ),
+    );
     ocrService?.syncState(
       nextState.phase,
       nextState.autoOcrEnabled,
@@ -458,6 +493,7 @@ app.on('will-quit', () => {
   }
   unsubscribeState?.();
   ocrService?.dispose();
+  clientWindowTracker?.dispose();
   overlayManager?.dispose();
 });
 
@@ -466,6 +502,7 @@ app.on('before-quit', (event) => {
     event.preventDefault();
     updater?.dispose();
     ocrService?.dispose();
+    clientWindowTracker?.dispose();
     overlayManager?.dispose();
     unsubscribeState?.();
     const handle = serverHandle;

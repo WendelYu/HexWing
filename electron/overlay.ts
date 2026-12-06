@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from 'electron';
 import { computeCardBadgeStripLayout } from '../shared/augmentStages.js';
+import { isFatedWeaponActive } from '../shared/buildGuides.js';
 import type { LiveState, OverlayPositionConfig } from '../shared/types.js';
+import type { ClientWindowRect } from './clientWindow.js';
 
 const OVERLAY_WIDTH = 324;
 
@@ -49,12 +51,16 @@ export function saveOverlayPosition(dataDir: string | undefined, pos: OverlayPos
 export class GameOverlayManager {
   private win: BrowserWindow | null = null;
   private badgeWin: BrowserWindow | null = null;
+  private champSelectWin: BrowserWindow | null = null;
   private visible = true;
+  private champSelectOverlayEnabled = true;
+  private clientRect: ClientWindowRect | null = null;
   private lastState: LiveState | null = null;
   private lastHasChoices = false;
   private top20Expanded = false;
   private lastBoundsKey = '';
   private lastBadgeBoundsKey = '';
+  private lastChampSelectBoundsKey = '';
   private position: OverlayPositionConfig;
   private dragOrigin: Rectangle | null = null;
 
@@ -193,6 +199,30 @@ export class GameOverlayManager {
     this.badgeWin.on('closed', () => {
       this.badgeWin = null;
     });
+
+    this.champSelectWin = new BrowserWindow({
+      title: 'HexWing ChampSelect Badges',
+      width: 1280,
+      height: 720,
+      x: 100,
+      y: 100,
+      transparent: true,
+      frame: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      focusable: false,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#00000000',
+    });
+    this.champSelectWin.setIgnoreMouseEvents(true);
+    this.champSelectWin.setAlwaysOnTop(true, 'screen-saver');
+    void this.champSelectWin.loadURL(`${this.localUrl}/champselect-badges.html`);
+
+    this.champSelectWin.on('closed', () => {
+      this.champSelectWin = null;
+    });
   }
 
   setVisible(visible: boolean): void {
@@ -204,6 +234,20 @@ export class GameOverlayManager {
     return this.visible;
   }
 
+  setChampSelectOverlayEnabled(enabled: boolean): void {
+    this.champSelectOverlayEnabled = Boolean(enabled);
+    this.syncVisibilityAndBounds();
+  }
+
+  isChampSelectOverlayEnabled(): boolean {
+    return this.champSelectOverlayEnabled;
+  }
+
+  setClientWindowRect(rect: ClientWindowRect | null): void {
+    this.clientRect = rect;
+    this.syncChampSelectOverlay();
+  }
+
   updateState(state: LiveState): void {
     this.lastState = state;
     this.syncVisibilityAndBounds();
@@ -213,6 +257,7 @@ export class GameOverlayManager {
     hasChoices: boolean,
     top20Expanded: boolean,
     hasSpellReminder = false,
+    hasFatedWeapon = false,
   ): Rectangle {
     const wa =
       this.position.mode === 'custom' &&
@@ -231,6 +276,9 @@ export class GameOverlayManager {
     }
     if (hasSpellReminder) {
       height = Math.min(height + 34, maxH);
+    }
+    if (hasFatedWeapon) {
+      height = Math.min(height + 54, maxH);
     }
 
     let rawX: number;
@@ -310,6 +358,7 @@ export class GameOverlayManager {
       if (this.badgeWin && !this.badgeWin.isDestroyed() && this.badgeWin.isVisible()) {
         this.badgeWin.hide();
       }
+      this.syncChampSelectOverlay();
       return;
     }
 
@@ -317,13 +366,22 @@ export class GameOverlayManager {
     const hasSpellReminder =
       (state!.phase === 'ChampSelect' || state!.phase === 'Simulated') &&
       (state!.equippedSpellIds?.length ?? 0) > 0;
+    const hasFatedWeapon = isFatedWeaponActive(
+      state!.detectedChoices,
+      state!.pickedAugmentIds,
+    ).active;
     if (hasChoices !== this.lastHasChoices) {
       this.lastHasChoices = hasChoices;
       this.top20Expanded = false;
     }
 
     if (!this.dragOrigin) {
-      const nextBounds = this.computeBounds(hasChoices, this.top20Expanded, hasSpellReminder);
+      const nextBounds = this.computeBounds(
+        hasChoices,
+        this.top20Expanded,
+        hasSpellReminder,
+        hasFatedWeapon,
+      );
       const boundsKey = `${nextBounds.x},${nextBounds.y},${nextBounds.width}x${nextBounds.height}`;
       if (boundsKey !== this.lastBoundsKey) {
         this.lastBoundsKey = boundsKey;
@@ -354,6 +412,57 @@ export class GameOverlayManager {
         }
       }
     }
+
+    this.syncChampSelectOverlay();
+  }
+
+  private syncChampSelectOverlay(): void {
+    if (!this.champSelectWin || this.champSelectWin.isDestroyed()) return;
+    const state = this.lastState;
+    const rect = this.clientRect;
+    const shouldShow =
+      this.visible &&
+      this.champSelectOverlayEnabled &&
+      Boolean(state) &&
+      state!.phase === 'ChampSelect' &&
+      state!.champSelectOverlayEnabled !== false &&
+      Boolean(rect?.visible) &&
+      Boolean(rect?.foreground) &&
+      (rect?.w ?? 0) >= 640 &&
+      (rect?.h ?? 0) >= 360;
+
+    if (!shouldShow || !rect) {
+      if (this.champSelectWin.isVisible()) {
+        this.champSelectWin.hide();
+      }
+      return;
+    }
+
+    const physRect: Rectangle = { x: rect.x, y: rect.y, width: rect.w, height: rect.h };
+    let dipRect: Rectangle = physRect;
+    if (process.platform === 'win32') {
+      try {
+        dipRect = screen.screenToDipRect(this.champSelectWin, physRect);
+      } catch {
+        const sf = screen.getPrimaryDisplay().scaleFactor || 1;
+        dipRect = {
+          x: Math.round(physRect.x / sf),
+          y: Math.round(physRect.y / sf),
+          width: Math.round(physRect.width / sf),
+          height: Math.round(physRect.height / sf),
+        };
+      }
+    }
+
+    const key = `${dipRect.x},${dipRect.y},${dipRect.width}x${dipRect.height}`;
+    if (key !== this.lastChampSelectBoundsKey) {
+      this.lastChampSelectBoundsKey = key;
+      this.champSelectWin.setBounds(dipRect);
+    }
+    if (!this.champSelectWin.isVisible()) {
+      this.champSelectWin.showInactive();
+      this.champSelectWin.setAlwaysOnTop(true, 'screen-saver');
+    }
   }
 
   dispose(): void {
@@ -370,6 +479,10 @@ export class GameOverlayManager {
     if (this.badgeWin) {
       this.badgeWin.destroy();
       this.badgeWin = null;
+    }
+    if (this.champSelectWin) {
+      this.champSelectWin.destroy();
+      this.champSelectWin = null;
     }
   }
 }

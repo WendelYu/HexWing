@@ -28,12 +28,14 @@ import { CCHappyStore } from './cchappy.js';
 import { HexDataStore } from './hexData.js';
 import { HotkeyStore } from './hotkeys.js';
 import { LayoutStore } from './layouts.js';
+import { LocalDataManager } from './localData.js';
 import { diagLogger } from './logger.js';
 import { LiveClientWatcher } from './lol/liveClient.js';
 import { LcuWatcher } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
+import { SummonerStatsStore } from './summonerStats.js';
 import { FallbackGithubUpdater, type UpdateBridge } from './updater.js';
 
 export interface OcrScanInput {
@@ -73,7 +75,9 @@ export interface StartHexWingOptions {
   onTriggerOcrScan?: () => Promise<OcrScanInput>;
   onHotkeysChanged?: (hotkeys: HotkeyConfig) => string[];
   onToggleOverlay?: (visible: boolean) => void;
+  onToggleChampSelectOverlay?: (enabled: boolean) => void;
   onOverlayPositionChanged?: (pos: OverlayPositionConfig) => OverlayPositionConfig | void;
+  onOpenCacheDir?: (cacheDir: string) => Promise<boolean> | boolean;
 }
 
 export type StartHexLinkOptions = StartHexWingOptions;
@@ -89,6 +93,7 @@ export interface HexWingServerHandle {
   setAutoOcrEnabled: (enabled: boolean) => void;
   setOcrStatus: (patch: Partial<OcrEnvStatus>) => void;
   setOverlayVisible: (visible: boolean) => void;
+  setChampSelectOverlayEnabled: (enabled: boolean) => void;
   setOverlayPosition: (pos: OverlayPositionConfig) => void;
   handleAutoOcrResult: (result: OcrScanInput) => Promise<boolean>;
   handleAutoOcrClosed: () => void;
@@ -168,12 +173,17 @@ export async function startHexWingServer(
   const registry = new ChampionRegistry({ dataDir: options.dataDir });
   const hexDataStore = new HexDataStore(options.dataDir);
   const cchappyStore = new CCHappyStore(options.dataDir);
+  const localDataManager = new LocalDataManager(registry, hexDataStore, cchappyStore, options.dataDir);
+  const summonerStatsStore = new SummonerStatsStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
   const layoutStore = new LayoutStore(options.dataDir);
   const hotkeyStore = new HotkeyStore(options.dataDir);
+  // Load offlineMode config before initializing data stores so offlineMode skips startup remote fetches.
+  await localDataManager.init();
   await Promise.all([
     registry.init(),
     hexDataStore.init(),
+    summonerStatsStore.init(),
     siteStore.init(),
     layoutStore.init(),
     hotkeyStore.init(),
@@ -212,11 +222,25 @@ export async function startHexWingServer(
     broadcast({ type: 'update', update });
   });
 
+  const unsubscribeLocalData = localDataManager.subscribe((status) => {
+    broadcast({ type: 'local_data', status });
+  });
+
+  const unsubscribeSummoner = summonerStatsStore.subscribe((profile) => {
+    broadcast({ type: 'summoner', profile });
+  });
+
   wss.on('connection', (socket) => {
     socket.send(JSON.stringify({ type: 'state', state: stateManager.getState() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'sites', sites: siteStore.getAll() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'layouts', layouts: layoutStore.getAll() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'update', update: updater.getState() } satisfies WsServerMessage));
+    socket.send(JSON.stringify({ type: 'summoner', profile: summonerStatsStore.getProfile() } satisfies WsServerMessage));
+    void localDataManager.getStatus().then((status) => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'local_data', status } satisfies WsServerMessage));
+      }
+    });
 
     socket.on('message', (raw) => {
       try {
@@ -804,6 +828,81 @@ export async function startHexWingServer(
     res.json({ ok: true, state: stateManager.getState() });
   });
 
+  app.get('/api/local-data/status', async (_req, res) => {
+    const status = await localDataManager.getStatus();
+    res.json({ status });
+  });
+
+  app.post('/api/local-data/mode', async (req, res) => {
+    const body = (req.body ?? {}) as { offlineMode?: boolean };
+    const status = await localDataManager.setOfflineMode(Boolean(body.offlineMode));
+    res.json({ status });
+  });
+
+  app.post('/api/local-data/sync', async (_req, res) => {
+    const status = await localDataManager.startFullSync(() => {
+      broadcast({
+        type: 'champions_updated',
+        version: registry.getVersion(),
+        count: registry.getAll().length,
+        hasWinRates: registry.hasWinRates(),
+      });
+    });
+    res.json({ status });
+  });
+
+  app.post('/api/local-data/cancel', async (_req, res) => {
+    localDataManager.cancelSync();
+    const status = await localDataManager.getStatus();
+    res.json({ status });
+  });
+
+  app.post('/api/local-data/open-dir', async (_req, res) => {
+    const cacheDir = localDataManager.getCacheDir();
+    if (!options.onOpenCacheDir) {
+      res.json({ ok: false, cacheDir, error: '仅桌面版支持直接打开本地文件夹' });
+      return;
+    }
+    const ok = await options.onOpenCacheDir(cacheDir);
+    res.json({ ok: Boolean(ok), cacheDir });
+  });
+
+  app.post('/api/champselect-overlay', (req, res) => {
+    const body = (req.body ?? {}) as { enabled?: boolean };
+    const enabled = Boolean(body.enabled);
+    const state = stateManager.setChampSelectOverlayEnabled(enabled);
+    options.onToggleChampSelectOverlay?.(enabled);
+    res.json({ state });
+  });
+
+  let summonerRefreshTimer: NodeJS.Timeout | null = null;
+  let summonerFetching = false;
+  const refreshSummonerStats = async (): Promise<void> => {
+    if (!lcuWatcher || summonerFetching) return;
+    summonerFetching = true;
+    try {
+      const fetched = await lcuWatcher.fetchSummonerAndMatches();
+      if (fetched) {
+        await summonerStatsStore.updateFromLcu(
+          fetched.summoner,
+          fetched.matches,
+          registry.getVersion(),
+        );
+      }
+    } finally {
+      summonerFetching = false;
+    }
+  };
+
+  app.get('/api/summoner', (_req, res) => {
+    res.json({ profile: summonerStatsStore.getProfile() });
+  });
+
+  app.post('/api/summoner/refresh', async (_req, res) => {
+    await refreshSummonerStats();
+    res.json({ profile: summonerStatsStore.getProfile() });
+  });
+
   app.get('/api/network', async (_req, res) => {
     const info = await getNetworkInfo(boundPort);
     res.json(info);
@@ -905,10 +1004,29 @@ export async function startHexWingServer(
   let lcuWatcher: LcuWatcher | null = null;
   let liveClientWatcher: LiveClientWatcher | null = null;
 
+  let lastLcuConnected = false;
+  let lastLcuPhase: string | null = null;
+
   if (!disableWatchers) {
     lcuWatcher = new LcuWatcher();
     liveClientWatcher = new LiveClientWatcher(registry);
-    lcuWatcher.on('update', (snap) => stateManager.updateLcu(snap));
+    lcuWatcher.on('update', (snap) => {
+      stateManager.updateLcu(snap);
+      const justConnected = snap.connected && !lastLcuConnected;
+      const justFinishedGame =
+        snap.connected &&
+        (lastLcuPhase === 'InProgress' || lastLcuPhase === 'WaitingForStats') &&
+        snap.gameflowPhase !== 'InProgress';
+      lastLcuConnected = snap.connected;
+      lastLcuPhase = snap.gameflowPhase;
+      if (justConnected || justFinishedGame) {
+        if (summonerRefreshTimer) clearTimeout(summonerRefreshTimer);
+        summonerRefreshTimer = setTimeout(() => {
+          summonerRefreshTimer = null;
+          void refreshSummonerStats();
+        }, justFinishedGame ? 3200 : 1200);
+      }
+    });
     liveClientWatcher.on('update', (snap) => {
       lcuWatcher?.setPaused(snap.connected && snap.currentChampionId !== null);
       stateManager.updateLiveClient(snap);
@@ -943,8 +1061,14 @@ export async function startHexWingServer(
   }
 
   const close = async (): Promise<void> => {
+    if (summonerRefreshTimer) {
+      clearTimeout(summonerRefreshTimer);
+      summonerRefreshTimer = null;
+    }
     unsubscribeState();
     unsubscribeUpdater();
+    unsubscribeLocalData();
+    unsubscribeSummoner();
     lcuWatcher?.stop();
     liveClientWatcher?.stop();
     for (const client of wss.clients) {
@@ -974,6 +1098,9 @@ export async function startHexWingServer(
     },
     setOverlayVisible: (visible) => {
       stateManager.setOverlayVisible(visible);
+    },
+    setChampSelectOverlayEnabled: (enabled) => {
+      stateManager.setChampSelectOverlayEnabled(enabled);
     },
     setOverlayPosition: (pos) => {
       stateManager.setOverlayPosition(pos);

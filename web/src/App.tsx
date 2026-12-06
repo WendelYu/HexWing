@@ -4,6 +4,7 @@ import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
+import { LocalDataModal } from './components/LocalDataModal';
 import { OcrSetupModal } from './components/OcrSetupModal';
 import { PinnedBuildBar } from './components/PinnedBuildBar';
 import { QrModal } from './components/QrModal';
@@ -15,7 +16,7 @@ import { type LayoutMode, TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
-type ModalType = 'search' | 'ocr' | 'simulator' | 'sites' | 'update' | 'qr' | null;
+type ModalType = 'search' | 'ocr' | 'simulator' | 'localData' | 'sites' | 'update' | 'qr' | null;
 
 const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
 
@@ -37,10 +38,13 @@ export function App() {
     activeSite,
     champions,
     championMap,
+    championVersion,
     hasWinRates,
     winRatePatch,
     network,
     update,
+    localData,
+    summonerProfile,
     wsConnected,
     heroModules,
     layouts,
@@ -67,6 +71,7 @@ export function App() {
     pickAugment,
     toggleOverlay,
     setOverlayPosition,
+    setChampSelectOverlayEnabled,
     setBuildGuide,
     setAutoOcrEnabled,
     checkOcrEnv,
@@ -74,6 +79,11 @@ export function App() {
     saveHotkeys,
     resetHotkeys,
     refreshConnection,
+    setOfflineMode,
+    startLocalDataSync,
+    cancelLocalDataSync,
+    openLocalCacheDir,
+    refreshSummonerProfile,
   } = useHexLink();
 
   const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
@@ -238,6 +248,10 @@ export function App() {
         layouts={layouts}
         isLandscape={isLandscape}
         benchChampions={benchChampions}
+        championMap={championMap}
+        ddragonVersion={championVersion}
+        summonerProfile={summonerProfile}
+        localData={localData}
         iframeReloadNonce={iframeReloadNonce}
         onSelectSite={selectSite}
         onSelectPreview={setPreviewChampionId}
@@ -249,9 +263,11 @@ export function App() {
         }}
         onSaveLayouts={saveLayouts}
         onResetLayouts={resetLayouts}
+        onRefreshSummoner={refreshSummonerProfile}
         onStartRandomSim={() => void triggerRandomSimulation()}
         onOpenSearch={() => setModal('search')}
         onOpenSites={() => setModal('sites')}
+        onOpenLocalData={() => setModal('localData')}
       />
     </div>
   );
@@ -263,6 +279,7 @@ export function App() {
         isPreviewing={isPreviewing}
         state={state}
         update={update}
+        localData={localData}
         wsConnected={wsConnected}
         wakeLockActive={wakeLockActive}
         wakeLockSupported={wakeLockSupported}
@@ -273,6 +290,7 @@ export function App() {
         onOpenSearch={() => setModal('search')}
         onOpenOcrSetup={() => setModal('ocr')}
         onOpenSimulator={() => setModal('simulator')}
+        onOpenLocalData={() => setModal('localData')}
         onOpenSites={() => setModal('sites')}
         onOpenUpdate={() => setModal('update')}
         onOpenQr={() => setModal('qr')}
@@ -436,6 +454,19 @@ export function App() {
           onToggleOverlay={toggleOverlay}
           onToggleAutoOcr={setAutoOcrEnabled}
           onOpenOcrSetup={() => setModal('ocr')}
+        />
+      )}
+
+      {modal === 'localData' && (
+        <LocalDataModal
+          status={localData}
+          state={state}
+          onClose={() => setModal(null)}
+          onSetOfflineMode={setOfflineMode}
+          onStartSync={startLocalDataSync}
+          onCancelSync={cancelLocalDataSync}
+          onOpenCacheDir={openLocalCacheDir}
+          onToggleChampSelectOverlay={setChampSelectOverlayEnabled}
         />
       )}
 

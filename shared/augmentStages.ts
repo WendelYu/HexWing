@@ -220,3 +220,57 @@ export function computeCardBadgeStripLayout(
   const slotWidthPct = Number(((cardWidthPx / width) * 100).toFixed(2));
   return { x, y, width, height, cardWidthPx, slotWidthPct };
 }
+
+export interface ChampSelectBadgeAnchor {
+  index: number;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+}
+
+export interface ChampSelectOverlayLayout {
+  teamSlots: ChampSelectBadgeAnchor[];
+  benchSlots: ChampSelectBadgeAnchor[];
+}
+
+/**
+ * Computes percentage-based portrait badge anchors inside the League of Legends
+ * ARAM ChampSelect client window (16:9 UI layout across 1024x576 / 1280x720 / 1600x900).
+ * - Left column: up to 5 player/ally portraits stacked vertically.
+ * - Top bar: up to 10 bench champion portraits centered horizontally.
+ */
+export function computeChampSelectOverlayLayout(
+  teamCount: number,
+  benchCount: number,
+): ChampSelectOverlayLayout {
+  const safeTeam = Math.max(0, Math.min(5, Math.floor(teamCount)));
+  const safeBench = Math.max(0, Math.min(10, Math.floor(benchCount)));
+
+  const teamSlots: ChampSelectBadgeAnchor[] = [];
+  for (let i = 0; i < safeTeam; i++) {
+    teamSlots.push({
+      index: i,
+      leftPct: 1.8,
+      topPct: Number((18.2 + i * 11.15).toFixed(2)),
+      widthPct: 7.4,
+    });
+  }
+
+  const benchSlots: ChampSelectBadgeAnchor[] = [];
+  if (safeBench > 0) {
+    const slotWidthPct = 4.25;
+    const stepPct = 4.65;
+    const totalSpan = (safeBench - 1) * stepPct + slotWidthPct;
+    const startLeft = 50 - totalSpan / 2;
+    for (let i = 0; i < safeBench; i++) {
+      benchSlots.push({
+        index: i,
+        leftPct: Number((startLeft + i * stepPct).toFixed(2)),
+        topPct: 6.4,
+        widthPct: slotWidthPct,
+      });
+    }
+  }
+
+  return { teamSlots, benchSlots };
+}
