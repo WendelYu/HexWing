@@ -446,8 +446,30 @@ export interface MatchPerformanceAverages {
   avgGoldShare: number;
   avgCsShare: number;
   avgDamageConversion: number;
+  /** Hexdata normalized damage conversion = avgDamageShare / avgGoldShare (typically ~0.70 - 1.45) */
+  avgDamageConversionRatio?: number;
   avgDurationSec: number;
   avgPerformanceScore: number;
+  avgPerformanceScoreDecimal?: number;
+  /** Recent half vs earlier half score delta (e.g. +2.1 or -1.4) */
+  scoreDelta?: number;
+}
+
+export interface HextechPersona {
+  code: string;
+  title: string;
+  motto: string;
+  tags: string[];
+}
+
+export interface HighlightMatchBrief {
+  gameId: number;
+  championId: number;
+  scoreDecimal: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  win: boolean;
 }
 
 export interface LobbyMmrStats {
@@ -516,16 +538,23 @@ export interface SummonerRecentMatch {
   gameDuration: number;
   gameCreation: number;
   items: number[];
-  augments?: Array<{ id: string; name: string; rarity?: AugmentRarity }>;
+  augments?: Array<{ id: string; name: string; rarity?: AugmentRarity; iconUrl?: string }>;
   damageDealt?: number;
   damageTaken?: number;
   goldEarned?: number;
   killParticipation?: number;
   damageShare?: number;
+  damageTakenShare?: number;
+  goldShare?: number;
   damageConversion?: number;
+  damageConversionRatio?: number;
   performanceScore100?: number;
+  performanceScoreDecimal?: number;
   blueAvgMmr?: number;
   redAvgMmr?: number;
+  blueKnownCount?: number;
+  redKnownCount?: number;
+  lobbyAvgExcludeSelf?: number;
   myTeamAvgMmr?: number;
   enemyTeamAvgMmr?: number;
   mmrDiff?: number;
@@ -559,10 +588,12 @@ export interface MatchDetailParticipant {
   cs: number;
   csShare?: number;
   damageConversion: number;
+  damageConversionRatio?: number;
   items: number[];
-  augments: Array<{ id: string; name: string; rarity?: AugmentRarity }>;
+  augments: Array<{ id: string; name: string; rarity?: AugmentRarity; iconUrl?: string }>;
   score: number;
   performanceScore100: number;
+  performanceScoreDecimal?: number;
   estimatedMmr?: number;
   rankTierCn?: string;
   rankInMatch: number;
@@ -597,6 +628,8 @@ export interface MatchDetailPayload {
   maxDamage: number;
   maxDamageTaken: number;
   maxGold: number;
+  lobbyAvgExcludeSelf?: number;
+  lobbyKnownExcludeSelf?: number;
   teams: MatchDetailTeam[];
   localParticipantId?: number;
   source: 'lcu' | 'cache';
@@ -609,6 +642,8 @@ export interface SummonerProfilePayload {
   ranked?: RankedQueueSummary[];
   mmrEstimate?: HiddenMmrEstimate;
   performanceAverages?: MatchPerformanceAverages;
+  persona?: HextechPersona;
+  highlightMatch?: HighlightMatchBrief;
   sideSplit?: SideSplitStats;
   topChampions: SummonerTopChampion[];
   recentMatches: SummonerRecentMatch[];
@@ -616,6 +651,55 @@ export interface SummonerProfilePayload {
   updatedAt: number | null;
   isSelf?: boolean;
   error?: string;
+}
+
+export type LiveBattleTagTone = 'ace' | 'hot' | 'tank' | 'weak' | 'self';
+
+export interface LiveBattlePlayer {
+  slotIndex: number;
+  teamId: 100 | 200;
+  isSelf: boolean;
+  puuid?: string;
+  summonerId?: number;
+  summonerName: string;
+  championId: number;
+  spell1Id?: number;
+  spell2Id?: number;
+  estimatedMmr: number;
+  tierCn: string;
+  recentWinRate?: number;
+  recentGames?: number;
+  avgScoreDecimal?: number;
+  kdaRatio?: number;
+  streakText?: string;
+  tagLabel?: string;
+  tagTone?: LiveBattleTagTone;
+  liveLevel?: number;
+  liveKills?: number;
+  liveDeaths?: number;
+  liveAssists?: number;
+}
+
+export interface LiveBattleTeam {
+  teamId: 100 | 200;
+  isAllyTeam: boolean;
+  label: string;
+  avgMmr: number;
+  knownCount: number;
+  winProbPct: number;
+  players: LiveBattlePlayer[];
+}
+
+export interface LiveBattlePayload {
+  mode: 'live' | 'recent' | 'empty';
+  phaseLabel: string;
+  gameId?: number;
+  queueLabel?: string;
+  timestamp: number;
+  allyTeam: LiveBattleTeam | null;
+  enemyTeam: LiveBattleTeam | null;
+  mmrDiff?: number;
+  headline?: string;
 }
 
 export type WsServerMessage =
@@ -626,6 +710,7 @@ export type WsServerMessage =
   | { type: 'update'; update: UpdateState }
   | { type: 'local_data'; status: LocalDataStatus }
   | { type: 'summoner'; profile: SummonerProfilePayload }
+  | { type: 'live_battle'; battle: LiveBattlePayload }
   | { type: 'pong'; ts: number };
 
 export interface ChampionsPayload {

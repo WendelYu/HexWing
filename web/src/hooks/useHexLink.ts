@@ -11,6 +11,7 @@ import type {
   LiveState,
   LocalDataStatus,
   NetworkInfo,
+  LiveBattlePayload,
   OverlayPositionConfig,
   RaritySource,
   SiteConfig,
@@ -106,6 +107,7 @@ export function useHexLink() {
   const [update, setUpdate] = useState<UpdateState>(INITIAL_UPDATE);
   const [localData, setLocalData] = useState<LocalDataStatus | null>(null);
   const [summonerProfile, setSummonerProfile] = useState<SummonerProfilePayload | null>(null);
+  const [liveBattle, setLiveBattle] = useState<LiveBattlePayload | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [hexDetails, setHexDetails] = useState<Record<number, HeroHexDetail | null>>({});
   const [heroModules, setHeroModules] = useState<Record<number, HeroModulesPayload>>({});
@@ -124,7 +126,7 @@ export function useHexLink() {
 
   const fetchInitialData = useCallback(async () => {
     try {
-      const [stateRes, champsRes, sitesRes, netRes, updateRes, layoutsRes, localRes, summonerRes] =
+      const [stateRes, champsRes, sitesRes, netRes, updateRes, layoutsRes, localRes, summonerRes, battleRes] =
         await Promise.all([
           fetch('/api/state'),
           fetch('/api/champions'),
@@ -134,6 +136,7 @@ export function useHexLink() {
           fetch('/api/layouts'),
           fetch('/api/local-data/status'),
           fetch('/api/summoner'),
+          fetch('/api/live-battle'),
         ]);
 
       if (stateRes.ok) {
@@ -169,6 +172,10 @@ export function useHexLink() {
         const data = (await summonerRes.json()) as { profile?: SummonerProfilePayload };
         if (data.profile) setSummonerProfile(data.profile);
       }
+      if (battleRes.ok) {
+        const data = (await battleRes.json()) as { battle?: LiveBattlePayload };
+        if (data.battle) setLiveBattle(data.battle);
+      }
     } catch {
       // Transient network hiccup on reconnect.
     }
@@ -202,6 +209,8 @@ export function useHexLink() {
           setLocalData(msg.status);
         } else if (msg.type === 'summoner') {
           setSummonerProfile(msg.profile);
+        } else if (msg.type === 'live_battle') {
+          setLiveBattle(msg.battle);
         } else if (msg.type === 'champions_updated') {
           void fetch('/api/champions')
             .then((r) => r.json())
@@ -580,6 +589,7 @@ export function useHexLink() {
     update,
     localData,
     summonerProfile,
+    liveBattle,
     wsConnected,
     hexDetails,
     heroModules,

@@ -3,19 +3,27 @@ import {
   Crown,
   Gauge,
   QrCode,
+  Radar,
   ScanSearch,
   Search,
   Sun,
   Swords,
 } from 'lucide-react';
-import type { ChampionInfo, LiveState, LocalDataStatus, UpdateState } from '../../../shared/types';
+import type {
+  ChampionInfo,
+  LiveBattlePayload,
+  LiveState,
+  LocalDataStatus,
+  UpdateState,
+} from '../../../shared/types';
 
-export type AppNavView = 'home' | 'tiers' | 'champion' | 'downloads';
+export type AppNavView = 'home' | 'battle' | 'tiers' | 'champion' | 'downloads';
 
 interface TopBarProps {
   activeView: AppNavView;
   champion: ChampionInfo | null;
   liveChampion: ChampionInfo | null;
+  liveBattle: LiveBattlePayload | null;
   state: LiveState;
   update: UpdateState;
   localData: LocalDataStatus | null;
@@ -34,6 +42,7 @@ export function TopBar({
   activeView,
   champion,
   liveChampion,
+  liveBattle,
   state,
   update,
   localData,
@@ -108,7 +117,20 @@ export function TopBar({
           onClick={() => onSelectView('home')}
         >
           <Gauge size={14} />
-          <span>战绩与隐藏分</span>
+          <span>海斗查分</span>
+        </button>
+
+        <button
+          type="button"
+          className={`topbar-nav-tab ${activeView === 'battle' ? 'active' : ''} ${
+            liveBattle?.mode === 'live' ? 'has-live' : ''
+          }`}
+          onClick={() => onSelectView('battle')}
+          title="查看本局双方 10 名玩家的实时海斗隐藏分、头号威胁与突破口"
+        >
+          <Radar size={14} />
+          <span>对战十人分</span>
+          {liveBattle?.mode === 'live' && <span className="topbar-tab-dot" style={{ background: '#34d399' }} />}
         </button>
 
         <button

@@ -574,6 +574,16 @@ async function bootApp(): Promise<void> {
       const errMsg = await shell.openPath(cacheDir);
       return !errMsg;
     },
+    onCopyImageDataUrl: (dataUrl) => {
+      try {
+        const img = nativeImage.createFromDataURL(dataUrl);
+        if (img.isEmpty()) return false;
+        clipboard.writeImage(img);
+        return true;
+      } catch {
+        return false;
+      }
+    },
   });
 
   overlayManager = new GameOverlayManager(serverHandle.localUrl, dataDir, (pos) => {

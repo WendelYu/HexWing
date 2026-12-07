@@ -16,6 +16,17 @@ export interface LcuCredentials {
   token: string;
 }
 
+export interface LcuRosterMember {
+  teamId: 100 | 200;
+  isLocal: boolean;
+  puuid?: string;
+  summonerId?: number;
+  summonerName?: string;
+  championId: number;
+  spell1Id?: number;
+  spell2Id?: number;
+}
+
 export interface LcuSnapshot {
   connected: boolean;
   gameflowPhase: string | null;
@@ -24,6 +35,7 @@ export interface LcuSnapshot {
   benchChampionIds: number[];
   allyChampionIds: number[];
   myTeamSlots?: ChampSelectTeamSlot[];
+  rosterMembers?: LcuRosterMember[];
   equippedSpellIds?: number[];
   hint?: string;
 }
@@ -54,6 +66,11 @@ interface ChampSelectSession {
   benchChampions?: Array<{ championId?: number }>;
   myTeam?: Array<{
     cellId?: number;
+    puuid?: string;
+    summonerId?: number;
+    gameName?: string;
+    tagLine?: string;
+    summonerName?: string;
     championId?: number;
     championPickIntent?: number;
     spell1Id?: number;
@@ -61,16 +78,32 @@ interface ChampSelectSession {
   }>;
 }
 
+interface GameflowTeamEntry {
+  puuid?: string;
+  summonerId?: number;
+  summonerName?: string;
+  gameName?: string;
+  tagLine?: string;
+  riotId?: string;
+  championId?: number;
+  spell1Id?: number;
+  spell2Id?: number;
+}
+
 interface GameflowSession {
   gameData?: {
     queue?: {
       id?: number;
     };
+    teamOne?: GameflowTeamEntry[];
+    teamTwo?: GameflowTeamEntry[];
     playerChampionSelections?: Array<{
       puuid?: string;
       summonerId?: number;
       summonerInternalName?: string;
       championId?: number;
+      spell1Id?: number;
+      spell2Id?: number;
     }>;
   };
 }
@@ -561,6 +594,7 @@ export class LcuWatcher extends EventEmitter {
         this.applyChampSelectSession(session, queueId);
       } else if (phase === 'InProgress' || phase === 'GameStart' || phase === 'Reconnect') {
         const champId = await this.resolveInGameChampionFromLcu(creds, flowSession);
+        const rosterMembers = await this.extractGameflowRoster(creds, flowSession);
         this.emitSnapshot({
           connected: true,
           gameflowPhase: phase,
@@ -568,6 +602,7 @@ export class LcuWatcher extends EventEmitter {
           currentChampionId: champId,
           benchChampionIds: [],
           allyChampionIds: this.lastSnapshot.allyChampionIds,
+          rosterMembers,
           equippedSpellIds: [],
           hint: undefined,
         });
@@ -621,6 +656,28 @@ export class LcuWatcher extends EventEmitter {
       })
       .filter((slot) => slot.championId > 0);
 
+    const rosterMembers: LcuRosterMember[] = [...myTeam]
+      .sort((a, b) => (a.cellId ?? 0) - (b.cellId ?? 0))
+      .map((p) => {
+        const resolvedChamp =
+          p.championId && p.championId > 0 ? p.championId : (p.championPickIntent ?? 0);
+        const gName = p.gameName?.trim();
+        const tLine = p.tagLine?.trim();
+        const summonerName =
+          (gName ? (tLine ? `${gName}#${tLine}` : gName) : p.summonerName?.trim()) || undefined;
+        return {
+          teamId: 100 as const,
+          isLocal: p.cellId === localCell,
+          puuid: p.puuid || undefined,
+          summonerId: p.summonerId || undefined,
+          summonerName,
+          championId: Number.isFinite(resolvedChamp) && resolvedChamp > 0 ? resolvedChamp : 0,
+          spell1Id: p.spell1Id,
+          spell2Id: p.spell2Id,
+        };
+      })
+      .filter((m) => m.championId > 0 || Boolean(m.puuid));
+
     const equippedSpellIds = [me?.spell1Id, me?.spell2Id]
       .filter((id): id is number => typeof id === 'number' && Number.isFinite(id) && id > 0 && id < 1000);
 
@@ -632,9 +689,74 @@ export class LcuWatcher extends EventEmitter {
       benchChampionIds,
       allyChampionIds,
       myTeamSlots,
+      rosterMembers,
       equippedSpellIds,
       hint: undefined,
     });
+  }
+
+  private async extractGameflowRoster(
+    creds: LcuCredentials,
+    flowSession: GameflowSession | null,
+  ): Promise<LcuRosterMember[]> {
+    const t1 = Array.isArray(flowSession?.gameData?.teamOne) ? flowSession!.gameData!.teamOne! : [];
+    const t2 = Array.isArray(flowSession?.gameData?.teamTwo) ? flowSession!.gameData!.teamTwo! : [];
+    if (t1.length === 0 && t2.length === 0) return [];
+
+    let myPuuid = '';
+    let mySummonerId = 0;
+    try {
+      const me = await localHttpsGetJson<CurrentSummoner>(
+        `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
+        this.authHeader(creds),
+        1800,
+      );
+      myPuuid = me?.puuid || '';
+      mySummonerId = me?.summonerId || 0;
+    } catch {
+      // Optional
+    }
+
+    const selByPuuid = new Map<string, { championId: number; spell1Id?: number; spell2Id?: number }>();
+    for (const sel of flowSession?.gameData?.playerChampionSelections ?? []) {
+      if (sel.puuid && sel.championId) {
+        selByPuuid.set(sel.puuid, {
+          championId: sel.championId,
+          spell1Id: sel.spell1Id,
+          spell2Id: sel.spell2Id,
+        });
+      }
+    }
+
+    const mapSide = (entries: GameflowTeamEntry[], teamId: 100 | 200): LcuRosterMember[] =>
+      entries
+        .map((e) => {
+          const sel = e.puuid ? selByPuuid.get(e.puuid) : undefined;
+          const championId = Number(e.championId || sel?.championId || 0);
+          const gName = e.gameName?.trim();
+          const tLine = e.tagLine?.trim();
+          const summonerName =
+            e.riotId?.trim() ||
+            (gName ? (tLine ? `${gName}#${tLine}` : gName) : e.summonerName?.trim()) ||
+            undefined;
+          const isLocal = Boolean(
+            (myPuuid && e.puuid && e.puuid === myPuuid) ||
+              (mySummonerId && e.summonerId && e.summonerId === mySummonerId),
+          );
+          return {
+            teamId,
+            isLocal,
+            puuid: e.puuid || undefined,
+            summonerId: e.summonerId || undefined,
+            summonerName,
+            championId,
+            spell1Id: e.spell1Id ?? sel?.spell1Id,
+            spell2Id: e.spell2Id ?? sel?.spell2Id,
+          };
+        })
+        .filter((m) => m.championId > 0 || Boolean(m.puuid) || Boolean(m.summonerName));
+
+    return [...mapSide(t1, 100), ...mapSide(t2, 200)];
   }
 
   async fetchSummonerAndMatches(): Promise<{
@@ -701,6 +823,37 @@ export class LcuWatcher extends EventEmitter {
   }
 
   private rankedByPuuidCache = new Map<string, { fetchedAt: number; data: RawLcuRankedStats | null }>();
+  private matchesBriefCache = new Map<string, { fetchedAt: number; data: RawLcuMatch[] }>();
+
+  async fetchRecentMatchesBriefByPuuid(puuid: string): Promise<RawLcuMatch[]> {
+    const creds = this.credentials;
+    if (!creds || !puuid) return [];
+    const cached = this.matchesBriefCache.get(puuid);
+    if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
+      return cached.data;
+    }
+    const headers = this.authHeader(creds);
+    try {
+      const payload = await localHttpsGetJson<unknown>(
+        `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(puuid)}/matches?begIndex=0&endIndex=14`,
+        headers,
+        3500,
+      );
+      let games: RawLcuMatch[] = [];
+      if (Array.isArray(payload)) {
+        games = payload as RawLcuMatch[];
+      } else if (payload && typeof payload === 'object') {
+        const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
+        if (Array.isArray(obj.games)) games = obj.games;
+        else if (obj.games && Array.isArray(obj.games.games)) games = obj.games.games;
+      }
+      this.matchesBriefCache.set(puuid, { fetchedAt: Date.now(), data: games });
+      return games;
+    } catch {
+      this.matchesBriefCache.set(puuid, { fetchedAt: Date.now(), data: [] });
+      return [];
+    }
+  }
 
   async fetchRankedStatsByPuuid(puuid: string): Promise<RawLcuRankedStats | null> {
     const creds = this.credentials;

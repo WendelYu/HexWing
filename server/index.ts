@@ -15,6 +15,9 @@ import type {
   AugmentStage,
   GamePhase,
   HotkeyConfig,
+  LiveBattlePayload,
+  LiveBattlePlayer,
+  LiveBattleTeam,
   LiveState,
   OcrEnvStatus,
   OverlayPositionConfig,
@@ -30,16 +33,18 @@ import { HotkeyStore } from './hotkeys.js';
 import { LayoutStore } from './layouts.js';
 import { LocalDataManager } from './localData.js';
 import { diagLogger } from './logger.js';
-import { LiveClientWatcher } from './lol/liveClient.js';
-import { LcuWatcher } from './lol/lcu.js';
+import { LiveClientWatcher, type LiveClientSnapshot } from './lol/liveClient.js';
+import { LcuWatcher, type LcuRosterMember, type LcuSnapshot } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
 import {
   buildMatchDetail,
+  buildRecentLiveBattleFromDetail,
   buildSummonerProfile,
   enrichProfileWithMatchDetails,
-  estimatePlayerMmrFromRanked,
+  estimatePlayerMmrFromHistoryAndRank,
+  mapMmrToTier,
   parseRankedStats,
   type RawLcuMatch,
   type RawLcuSummoner,
@@ -87,6 +92,7 @@ export interface StartHexWingOptions {
   onToggleChampSelectOverlay?: (enabled: boolean) => void;
   onOverlayPositionChanged?: (pos: OverlayPositionConfig) => OverlayPositionConfig | void;
   onOpenCacheDir?: (cacheDir: string) => Promise<boolean> | boolean;
+  onCopyImageDataUrl?: (dataUrl: string) => boolean;
 }
 
 export type StartHexLinkOptions = StartHexWingOptions;
@@ -209,7 +215,7 @@ export async function startHexWingServer(
   );
 
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '16mb' }));
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -238,7 +244,51 @@ export async function startHexWingServer(
 
   const unsubscribeSummoner = summonerStatsStore.subscribe((profile) => {
     broadcast({ type: 'summoner', profile });
+    void refreshRecentBattleFallback();
   });
+
+  // In-memory LRU image cache for CORS-clean Stats Card canvas rendering
+  const imgProxyCache = new Map<string, { contentType: string; buf: Buffer }>();
+
+  interface ScoutEntry {
+    fetchedAt: number;
+    puuid?: string;
+    summonerName?: string;
+    mmr: number;
+    tierCn: string;
+    winRate?: number;
+    games?: number;
+    kdaRatio?: number;
+    avgScoreDecimal?: number;
+    streakText?: string;
+  }
+  const playerScoutCache = new Map<string, ScoutEntry>();
+  let latestRecentBattle: LiveBattlePayload = {
+    mode: 'empty',
+    phaseLabel: '等待进入对局或同步战绩',
+    timestamp: Date.now(),
+    allyTeam: null,
+    enemyTeam: null,
+  };
+  let activeLiveBattle: LiveBattlePayload | null = null;
+  let lastLcuSnap: LcuSnapshot | null = null;
+  let lastLiveSnap: LiveClientSnapshot | null = null;
+  let scoutingInFlight = false;
+
+  const getCurrentLiveBattle = (): LiveBattlePayload => activeLiveBattle ?? latestRecentBattle;
+
+  const refreshRecentBattleFallback = async (): Promise<void> => {
+    const prof = summonerStatsStore.getProfile();
+    const firstMatch = prof.recentMatches[0];
+    if (!firstMatch) return;
+    const det = await summonerStatsStore.getCachedMatchDetail(firstMatch.gameId);
+    if (!det) return;
+    latestRecentBattle = buildRecentLiveBattleFromDetail(det, prof);
+    if (!activeLiveBattle) {
+      broadcast({ type: 'live_battle', battle: latestRecentBattle });
+    }
+  };
+  void refreshRecentBattleFallback();
 
   wss.on('connection', (socket) => {
     socket.send(JSON.stringify({ type: 'state', state: stateManager.getState() } satisfies WsServerMessage));
@@ -246,6 +296,7 @@ export async function startHexWingServer(
     socket.send(JSON.stringify({ type: 'layouts', layouts: layoutStore.getAll() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'update', update: updater.getState() } satisfies WsServerMessage));
     socket.send(JSON.stringify({ type: 'summoner', profile: summonerStatsStore.getProfile() } satisfies WsServerMessage));
+    socket.send(JSON.stringify({ type: 'live_battle', battle: getCurrentLiveBattle() } satisfies WsServerMessage));
     void localDataManager.getStatus().then((status) => {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'local_data', status } satisfies WsServerMessage));
@@ -902,15 +953,35 @@ export async function startHexWingServer(
           }
         }
       }
+      const selfHintMmr = summonerStatsStore.getProfile().mmrEstimate?.mmr ?? 1650;
       const puuids = Array.from(puuidSet).slice(0, 28);
       let pCursor = 0;
       const rankWorker = async () => {
         while (pCursor < puuids.length) {
           const puuid = puuids[pCursor++];
-          const rRaw = await lcuWatcher!.fetchRankedStatsByPuuid(puuid);
+          const cachedScout = playerScoutCache.get(puuid);
+          if (cachedScout && Date.now() - cachedScout.fetchedAt < 30 * 60 * 1000) {
+            puuidMmrMap.set(puuid, { mmr: cachedScout.mmr, tierCn: cachedScout.tierCn });
+            continue;
+          }
+          const [rRaw, briefMatches] = await Promise.all([
+            lcuWatcher!.fetchRankedStatsByPuuid(puuid),
+            lcuWatcher!.fetchRecentMatchesBriefByPuuid(puuid),
+          ]);
           const parsed = parseRankedStats(rRaw);
-          const est = estimatePlayerMmrFromRanked(parsed);
-          if (est) puuidMmrMap.set(puuid, est);
+          const est = estimatePlayerMmrFromHistoryAndRank(parsed, briefMatches, puuid, selfHintMmr);
+          playerScoutCache.set(puuid, {
+            fetchedAt: Date.now(),
+            puuid,
+            mmr: est.mmr,
+            tierCn: est.tierCn,
+            winRate: est.winRate,
+            games: est.games,
+            kdaRatio: est.kdaRatio,
+            avgScoreDecimal: est.avgScoreDecimal,
+            streakText: est.streakText,
+          });
+          puuidMmrMap.set(puuid, { mmr: est.mmr, tierCn: est.tierCn });
         }
       };
       await Promise.all(Array.from({ length: Math.min(3, puuids.length) }, () => rankWorker()));
@@ -1096,6 +1167,341 @@ export async function startHexWingServer(
     res.json({ detail });
   });
 
+  // Build & broadcast real-time 10-player battle scouting board during ChampSelect / Loading / InGame
+  let lastLiveBattleSig = '';
+  const rebuildAndBroadcastLiveBattle = (): { pendingTargets: Array<{ key: string; puuid?: string; riotId?: string }> } => {
+    const st = stateManager.getState();
+    if (st.phase === 'Idle') {
+      if (activeLiveBattle !== null) {
+        activeLiveBattle = null;
+        lastLiveBattleSig = '';
+        broadcast({ type: 'live_battle', battle: latestRecentBattle });
+      }
+      return { pendingTargets: [] };
+    }
+
+    const prof = summonerStatsStore.getProfile();
+    const selfMmr = prof.mmrEstimate?.mmr ?? 1650;
+    const selfPuuid = prof.summoner?.puuid;
+    const selfName = prof.summoner?.displayName || '我';
+
+    const roster = lastLcuSnap?.rosterMembers ?? [];
+    const livePlayers = lastLiveSnap?.connected ? (lastLiveSnap.livePlayers ?? []) : [];
+
+    interface MergedSlot {
+      teamId: 100 | 200;
+      isSelf: boolean;
+      puuid?: string;
+      summonerId?: number;
+      summonerName: string;
+      riotId?: string;
+      championId: number;
+      spell1Id?: number;
+      spell2Id?: number;
+      liveLevel?: number;
+      liveKills?: number;
+      liveDeaths?: number;
+      liveAssists?: number;
+    }
+
+    const merged: MergedSlot[] = [];
+    const pendingTargets: Array<{ key: string; puuid?: string; riotId?: string }> = [];
+
+    if (livePlayers.length > 0) {
+      // Match port-2999 live players with LCU roster (by championId + team or self)
+      const rosterByChamp = new Map<number, LcuRosterMember>();
+      for (const r of roster) {
+        if (r.championId > 0) rosterByChamp.set(r.championId, r);
+      }
+      for (const lp of livePlayers) {
+        const matched = rosterByChamp.get(lp.championId);
+        merged.push({
+          teamId: lp.teamId,
+          isSelf: lp.isSelf || Boolean(matched?.isLocal),
+          puuid: matched?.puuid ?? (lp.isSelf ? selfPuuid : undefined),
+          summonerId: matched?.summonerId,
+          summonerName: lp.summonerName || matched?.summonerName || (lp.isSelf ? selfName : '召唤师'),
+          riotId: lp.riotId,
+          championId: lp.championId,
+          spell1Id: matched?.spell1Id,
+          spell2Id: matched?.spell2Id,
+          liveLevel: lp.level,
+          liveKills: lp.kills,
+          liveDeaths: lp.deaths,
+          liveAssists: lp.assists,
+        });
+      }
+    } else if (roster.length > 0) {
+      for (const r of roster) {
+        merged.push({
+          teamId: r.teamId,
+          isSelf: r.isLocal,
+          puuid: r.puuid ?? (r.isLocal ? selfPuuid : undefined),
+          summonerId: r.summonerId,
+          summonerName: r.summonerName || (r.isLocal ? selfName : '队友'),
+          riotId: r.summonerName?.includes('#') ? r.summonerName : undefined,
+          championId: r.championId,
+          spell1Id: r.spell1Id,
+          spell2Id: r.spell2Id,
+        });
+      }
+    } else if (st.currentChampionId) {
+      merged.push({
+        teamId: 100,
+        isSelf: true,
+        puuid: selfPuuid,
+        summonerName: selfName,
+        championId: st.currentChampionId,
+      });
+    }
+
+    const selfSlot = merged.find((m) => m.isSelf);
+    const allyTeamId: 100 | 200 = selfSlot?.teamId ?? 100;
+    const enemyTeamId: 100 | 200 = allyTeamId === 100 ? 200 : 100;
+
+    const buildTeam = (tid: 100 | 200, isAlly: boolean): LiveBattleTeam | null => {
+      const slots = merged.filter((m) => m.teamId === tid);
+      if (slots.length === 0) return null;
+
+      const players: LiveBattlePlayer[] = slots.map((slot, idx) => {
+        const cacheKey = slot.puuid || (slot.riotId ? `riot:${slot.riotId.toLowerCase()}` : '');
+        const scout = cacheKey ? playerScoutCache.get(cacheKey) : undefined;
+        if (!slot.isSelf && !scout && (slot.puuid || slot.riotId)) {
+          pendingTargets.push({ key: cacheKey, puuid: slot.puuid, riotId: slot.riotId });
+        }
+
+        const mmr = slot.isSelf ? selfMmr : (scout?.mmr ?? selfMmr);
+        const tierCn = slot.isSelf
+          ? (prof.mmrEstimate?.equivalentTier ?? mapMmrToTier(mmr).label)
+          : (scout?.tierCn ?? mapMmrToTier(mmr).label);
+        const wr = slot.isSelf
+          ? (prof.aram.games > 0 ? prof.aram.winRate : prof.overall.winRate)
+          : scout?.winRate;
+        const games = slot.isSelf
+          ? (prof.aram.games > 0 ? prof.aram.games : prof.overall.games)
+          : scout?.games;
+        const avgScore = slot.isSelf
+          ? (prof.performanceAverages?.avgPerformanceScoreDecimal ?? prof.mmrEstimate?.performanceScore100)
+          : scout?.avgScoreDecimal;
+        const kda = slot.isSelf ? prof.overall.kdaRatio : scout?.kdaRatio;
+        const streak = slot.isSelf
+          ? (prof.overall.streakCount >= 3
+              ? `${prof.overall.streakCount}${prof.overall.streakType === 'win' ? '连胜' : '连败'}`
+              : undefined)
+          : scout?.streakText;
+
+        return {
+          slotIndex: idx,
+          teamId: tid,
+          isSelf: slot.isSelf,
+          puuid: slot.puuid ?? scout?.puuid,
+          summonerId: slot.summonerId,
+          summonerName: scout?.summonerName || slot.summonerName,
+          championId: slot.championId,
+          spell1Id: slot.spell1Id,
+          spell2Id: slot.spell2Id,
+          estimatedMmr: mmr,
+          tierCn,
+          recentWinRate: wr,
+          recentGames: games,
+          avgScoreDecimal: avgScore,
+          kdaRatio: kda,
+          streakText: streak,
+          liveLevel: slot.liveLevel,
+          liveKills: slot.liveKills,
+          liveDeaths: slot.liveDeaths,
+          liveAssists: slot.liveAssists,
+        };
+      });
+
+      const maxMmr = Math.max(...players.map((p) => p.estimatedMmr), 0);
+      for (const p of players) {
+        if (p.isSelf) {
+          p.tagLabel = '我';
+          p.tagTone = 'self';
+        } else if (p.estimatedMmr === maxMmr && p.estimatedMmr >= selfMmr + 35) {
+          p.tagLabel = isAlly ? '己方大腿' : '头号威胁';
+          p.tagTone = 'ace';
+        } else if (p.streakText?.includes('连胜') || (p.recentWinRate !== undefined && p.recentWinRate >= 0.6)) {
+          p.tagLabel = p.streakText || '近期火热';
+          p.tagTone = 'hot';
+        } else if (p.streakText?.includes('连败') || (p.recentWinRate !== undefined && p.recentWinRate <= 0.42)) {
+          p.tagLabel = isAlly ? '需多支援' : '突破口';
+          p.tagTone = 'weak';
+        }
+      }
+
+      const avgMmr = Math.round(players.reduce((s, p) => s + p.estimatedMmr, 0) / players.length);
+      return {
+        teamId: tid,
+        isAllyTeam: isAlly,
+        label: isAlly ? '己方' : '敌方',
+        avgMmr,
+        knownCount: players.length,
+        winProbPct: 50,
+        players,
+      };
+    };
+
+    const allyTeam = buildTeam(allyTeamId, true);
+    const enemyTeam = buildTeam(enemyTeamId, false);
+    if (allyTeam && enemyTeam) {
+      const diff = allyTeam.avgMmr - enemyTeam.avgMmr;
+      const prob = Math.max(18, Math.min(82, Math.round(100 / (1 + Math.pow(10, -diff / 400)))));
+      allyTeam.winProbPct = prob;
+      enemyTeam.winProbPct = 100 - prob;
+    }
+
+    const phaseLabel =
+      st.phase === 'ChampSelect'
+        ? '选人阶段 · 实时己方海斗分'
+        : livePlayers.length > 0
+          ? '对局进行中 · 本局双方实时海斗分'
+          : '对局加载中 · 本局双方实时海斗分';
+
+    const payload: LiveBattlePayload = {
+      mode: 'live',
+      phaseLabel,
+      timestamp: Date.now(),
+      allyTeam,
+      enemyTeam,
+      mmrDiff: allyTeam && enemyTeam ? allyTeam.avgMmr - enemyTeam.avgMmr : undefined,
+    };
+
+    const sig = JSON.stringify({ ...payload, timestamp: 0 });
+    activeLiveBattle = payload;
+    if (sig !== lastLiveBattleSig) {
+      lastLiveBattleSig = sig;
+      broadcast({ type: 'live_battle', battle: payload });
+    }
+    return { pendingTargets };
+  };
+
+  const triggerLiveBattleScout = (): void => {
+    const { pendingTargets } = rebuildAndBroadcastLiveBattle();
+    if (!lcuWatcher || pendingTargets.length === 0 || scoutingInFlight) return;
+    scoutingInFlight = true;
+    const selfHintMmr = summonerStatsStore.getProfile().mmrEstimate?.mmr ?? 1650;
+
+    void (async () => {
+      try {
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < pendingTargets.length) {
+            const target = pendingTargets[cursor++];
+            if (!target.key || playerScoutCache.has(target.key)) continue;
+            let puuid = target.puuid;
+            let resolvedName: string | undefined;
+            if (!puuid && target.riotId) {
+              const sum = await lcuWatcher!.lookupSummoner(target.riotId);
+              if (sum?.puuid) {
+                puuid = sum.puuid;
+                const gn = sum.gameName?.trim();
+                const tl = sum.tagLine?.trim();
+                resolvedName = gn ? (tl ? `${gn}#${tl}` : gn) : sum.displayName;
+              }
+            } else if (puuid) {
+              const sum = await lcuWatcher!.fetchSummonerByPuuid(puuid);
+              if (sum) {
+                const gn = sum.gameName?.trim();
+                const tl = sum.tagLine?.trim();
+                resolvedName = gn ? (tl ? `${gn}#${tl}` : gn) : sum.displayName;
+              }
+            }
+            if (!puuid) {
+              playerScoutCache.set(target.key, {
+                fetchedAt: Date.now(),
+                mmr: selfHintMmr,
+                tierCn: mapMmrToTier(selfHintMmr).label,
+              });
+              continue;
+            }
+            const [rRaw, brief] = await Promise.all([
+              lcuWatcher!.fetchRankedStatsByPuuid(puuid),
+              lcuWatcher!.fetchRecentMatchesBriefByPuuid(puuid),
+            ]);
+            const parsed = parseRankedStats(rRaw);
+            const est = estimatePlayerMmrFromHistoryAndRank(parsed, brief, puuid, selfHintMmr);
+            const entry: ScoutEntry = {
+              fetchedAt: Date.now(),
+              puuid,
+              summonerName: resolvedName,
+              mmr: est.mmr,
+              tierCn: est.tierCn,
+              winRate: est.winRate,
+              games: est.games,
+              kdaRatio: est.kdaRatio,
+              avgScoreDecimal: est.avgScoreDecimal,
+              streakText: est.streakText,
+            };
+            playerScoutCache.set(target.key, entry);
+            playerScoutCache.set(puuid, entry);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, pendingTargets.length) }, () => worker()));
+      } finally {
+        scoutingInFlight = false;
+        rebuildAndBroadcastLiveBattle();
+      }
+    })();
+  };
+
+  app.get('/api/live-battle', (_req, res) => {
+    res.json({ battle: getCurrentLiveBattle() });
+  });
+
+  app.post('/api/clipboard/image', (req, res) => {
+    const body = (req.body ?? {}) as { dataUrl?: string };
+    if (!body.dataUrl || !body.dataUrl.startsWith('data:image/')) {
+      res.status(400).json({ ok: false, error: '无效的图片数据' });
+      return;
+    }
+    const ok = Boolean(options.onCopyImageDataUrl?.(body.dataUrl));
+    res.json({ ok });
+  });
+
+  app.get('/api/ddragon-img', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (
+      !rawUrl.startsWith('https://ddragon.leagueoflegends.com/') &&
+      !rawUrl.startsWith('https://raw.communitydragon.org/')
+    ) {
+      res.status(400).send('Forbidden image origin');
+      return;
+    }
+    const hit = imgProxyCache.get(rawUrl);
+    if (hit) {
+      res.setHeader('Content-Type', hit.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.send(hit.buf);
+      return;
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const up = await fetch(rawUrl, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!up.ok) {
+        res.status(502).send('Upstream image error');
+        return;
+      }
+      const contentType = up.headers.get('content-type') || 'image/png';
+      const buf = Buffer.from(await up.arrayBuffer());
+      if (imgProxyCache.size >= 160) {
+        const firstKey = imgProxyCache.keys().next().value;
+        if (firstKey) imgProxyCache.delete(firstKey);
+      }
+      imgProxyCache.set(rawUrl, { contentType, buf });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.send(buf);
+    } catch {
+      res.status(504).send('Image fetch timeout');
+    }
+  });
+
   app.get('/api/network', async (_req, res) => {
     const info = await getNetworkInfo(boundPort);
     res.json(info);
@@ -1156,7 +1562,9 @@ export async function startHexWingServer(
     lcuWatcher = new LcuWatcher();
     liveClientWatcher = new LiveClientWatcher(registry);
     lcuWatcher.on('update', (snap) => {
+      lastLcuSnap = snap;
       stateManager.updateLcu(snap);
+      triggerLiveBattleScout();
       const justConnected = snap.connected && !lastLcuConnected;
       const justFinishedGame =
         snap.connected &&
@@ -1173,8 +1581,10 @@ export async function startHexWingServer(
       }
     });
     liveClientWatcher.on('update', (snap) => {
+      lastLiveSnap = snap;
       lcuWatcher?.setPaused(snap.connected && snap.currentChampionId !== null);
       stateManager.updateLiveClient(snap);
+      triggerLiveBattleScout();
     });
     lcuWatcher.start();
     liveClientWatcher.start();

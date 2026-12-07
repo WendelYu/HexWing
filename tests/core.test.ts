@@ -55,9 +55,12 @@ import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import {
   buildMatchDetail,
+  buildRecentLiveBattleFromDetail,
   buildSummonerProfile,
+  computeHextechPersona,
   enrichProfileWithMatchDetails,
   estimateHiddenMmr,
+  estimatePlayerMmrFromHistoryAndRank,
   parseRankedStats,
 } from '../server/summonerStats.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
@@ -2411,4 +2414,218 @@ test('NSIS installer script preserves install-dir data and prevents cross-drive 
   const updaterSrc = readFileSync(path.join(process.cwd(), 'electron', 'updater.ts'), 'utf8');
   assert.ok(updaterSrc.includes('autoUpdater.quitAndInstall(true, true)'));
   assert.ok(updaterSrc.includes('autoUpdater.disableWebInstaller = true'));
+});
+
+test('buildMatchDetail backfills 5/5 Hextech MMR for unranked ARAM lobbies, computes normalized damageConversionRatio, and builds 10-player LiveBattlePayload', () => {
+  const participants = Array.from({ length: 10 }, (_, idx) => {
+    const pid = idx + 1;
+    const isBlue = pid <= 5;
+    return {
+      participantId: pid,
+      teamId: isBlue ? 100 : 200,
+      championId: 45 + idx,
+      spell1Id: 4,
+      spell2Id: 32,
+      stats: {
+        win: isBlue,
+        kills: isBlue ? 8 + idx : 5 + (idx % 4),
+        deaths: isBlue ? 6 : 9,
+        assists: isBlue ? 22 : 14,
+        champLevel: 18,
+        totalDamageDealtToChampions: isBlue ? 32000 + idx * 4500 : 26000 + (idx - 5) * 3200,
+        totalDamageTaken: 24000 + idx * 1800,
+        goldEarned: 14500 + idx * 500,
+        playerAugment1: 3081,
+      },
+    };
+  });
+
+  const participantIdentities = Array.from({ length: 10 }, (_, idx) => ({
+    participantId: idx + 1,
+    player: {
+      puuid: `player-puuid-${idx + 1}`,
+      gameName: `召唤师${idx + 1}`,
+      tagLine: `800${idx + 1}`,
+    },
+  }));
+
+  // Only 1 player out of 10 has a known Ranked anchor; the remaining 9 are unranked ARAM players!
+  const detail = buildMatchDetail(
+    {
+      gameId: 99001,
+      queueId: 2400,
+      gameMode: 'ARAM',
+      gameDuration: 1080,
+      gameCreation: 1765000000000,
+      participants,
+      participantIdentities,
+    },
+    { puuid: 'player-puuid-1' },
+    new Map([['3081', { name: '牙仙子', rarity: 'gold' }]]),
+    new Map([['player-puuid-1', { mmr: 1856, tierCn: '铂金 II' }]]),
+  );
+
+  assert.ok(detail);
+  assert.equal(detail.teams.length, 2);
+  for (const team of detail.teams) {
+    assert.equal(team.participants.length, 5);
+    assert.equal(team.rankedKnownCount, 5);
+    assert.ok((team.avgMmr ?? 0) >= 1200 && (team.avgMmr ?? 0) <= 2600);
+    for (const p of team.participants) {
+      assert.equal(typeof p.estimatedMmr, 'number');
+      assert.ok((p.estimatedMmr ?? 0) >= 900);
+      assert.ok(Boolean(p.rankTierCn));
+      assert.ok(typeof p.damageConversionRatio === 'number' && p.damageConversionRatio > 0.3 && p.damageConversionRatio < 2.5);
+      assert.ok(typeof p.performanceScoreDecimal === 'number');
+    }
+  }
+  assert.equal(detail.lobbyKnownExcludeSelf, 9);
+  assert.equal(typeof detail.lobbyAvgExcludeSelf, 'number');
+
+  const battle = buildRecentLiveBattleFromDetail(detail, 'player-puuid-1');
+  assert.equal(battle.mode, 'recent');
+  assert.ok(battle.allyTeam);
+  assert.ok(battle.enemyTeam);
+  assert.equal(battle.allyTeam.knownCount, 5);
+  assert.equal(battle.enemyTeam.knownCount, 5);
+  assert.equal(battle.allyTeam.winProbPct + battle.enemyTeam.winProbPct, 100);
+  assert.ok(battle.allyTeam.players.some((p) => p.isSelf && p.tagTone === 'self'));
+});
+
+test('estimatePlayerMmrFromHistoryAndRank and computeHextechPersona produce accurate unranked ARAM priors and 16-type combat personas', () => {
+  const strongUnrankedHistory = Array.from({ length: 12 }, (_, idx) => ({
+    gameId: 7000 + idx,
+    queueId: 2400,
+    gameMode: 'ARAM',
+    gameDuration: 960,
+    participants: [
+      {
+        participantId: 1,
+        championId: 11,
+        stats: {
+          win: idx < 9, // 75% win rate
+          kills: 15,
+          deaths: 5,
+          assists: 22,
+          totalDamageDealtToChampions: 46000,
+          goldEarned: 16500,
+        },
+      },
+    ],
+  }));
+
+  const est = estimatePlayerMmrFromHistoryAndRank([], strongUnrankedHistory, undefined, 1750);
+  assert.ok(est.mmr > 1720);
+  assert.equal(est.games, 12);
+  assert.equal(est.winRate, 0.75);
+  assert.ok((est.avgScoreDecimal ?? 0) > 68);
+
+  const frontlinePersona = computeHextechPersona(
+    {
+      sampleCount: 15,
+      avgPerformanceScore: 68,
+      avgPerformanceScoreDecimal: 68.4,
+      avgKdaRatio: 3.6,
+      avgKills: 8,
+      avgDeaths: 9.2,
+      avgAssists: 25,
+      avgDamageShare: 0.19,
+      avgDamageTakenShare: 0.25,
+      avgGoldShare: 0.205,
+      avgDamageConversion: 2.1,
+      avgDamageConversionRatio: 0.93,
+      avgKillParticipation: 0.72,
+      avgDurationSec: 980,
+    },
+    {
+      games: 15,
+      wins: 9,
+      losses: 6,
+      winRate: 0.6,
+      avgKills: 8,
+      avgDeaths: 9.2,
+      avgAssists: 25,
+      kdaRatio: 3.6,
+      streakCount: 2,
+      streakType: 'win',
+    },
+  );
+  assert.equal(frontlinePersona.code, 'FUGN');
+  assert.equal(frontlinePersona.title, '团战特效导演');
+  assert.ok(frontlinePersona.tags.length >= 3);
+
+  const sniperPersona = computeHextechPersona(
+    {
+      sampleCount: 15,
+      avgPerformanceScore: 76,
+      avgPerformanceScoreDecimal: 76.2,
+      avgKdaRatio: 5.4,
+      avgKills: 14,
+      avgDeaths: 4.5,
+      avgAssists: 16,
+      avgDamageShare: 0.28,
+      avgDamageTakenShare: 0.14,
+      avgGoldShare: 0.195,
+      avgDamageConversion: 3.1,
+      avgDamageConversionRatio: 1.44,
+      avgKillParticipation: 0.61,
+      avgDurationSec: 940,
+    },
+    {
+      games: 15,
+      wins: 11,
+      losses: 4,
+      winRate: 0.733,
+      avgKills: 14,
+      avgDeaths: 4.5,
+      avgAssists: 16,
+      kdaRatio: 5.4,
+      streakCount: 4,
+      streakType: 'win',
+    },
+  );
+  assert.equal(sniperPersona.code, 'CSEK');
+  assert.equal(sniperPersona.title, '冷血狙击猎手');
+});
+
+test('Server exposes /api/live-battle and /api/clipboard/image native poster copy bridge', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-battle-'));
+  writeFileSync(
+    path.join(tmpDir, 'local-data-config.json'),
+    JSON.stringify({ offlineMode: true, lastFullSyncAt: null }),
+  );
+
+  let copiedDataUrl = '';
+  const srv = await startHexWingServer({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: tmpDir,
+    disableWatchers: true,
+    printQr: false,
+    onCopyImageDataUrl: (url) => {
+      copiedDataUrl = url;
+      return url.startsWith('data:image/png;base64,');
+    },
+  });
+
+  try {
+    const battleRes = await fetch(`${srv.localUrl}/api/live-battle`);
+    assert.equal(battleRes.status, 200);
+    const battleJson = (await battleRes.json()) as { battle?: { mode: string } };
+    assert.ok(battleJson.battle);
+    assert.equal(battleJson.battle.mode, 'empty');
+
+    const clipRes = await fetch(`${srv.localUrl}/api/clipboard/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }),
+    });
+    assert.equal(clipRes.status, 200);
+    const clipJson = (await clipRes.json()) as { ok?: boolean };
+    assert.equal(clipJson.ok, true);
+    assert.ok(copiedDataUrl.startsWith('data:image/png;base64,'));
+  } finally {
+    await srv.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

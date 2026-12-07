@@ -6,6 +6,7 @@ import { ChampionPickerModal } from './components/ChampionPickerModal';
 import { ChampionTierHub } from './components/ChampionTierHub';
 import { DownloadCenterView } from './components/DownloadCenterView';
 import { HomeDashboard } from './components/HomeDashboard';
+import { LiveBattleView } from './components/LiveBattleView';
 import { LocalDataModal } from './components/LocalDataModal';
 import { OcrSetupModal } from './components/OcrSetupModal';
 import { PinnedBuildBar } from './components/PinnedBuildBar';
@@ -35,6 +36,7 @@ export function App() {
     update,
     localData,
     summonerProfile,
+    liveBattle,
     wsConnected,
     heroModules,
     selectSite,
@@ -69,6 +71,11 @@ export function App() {
 
   const [selectedChampionId, setSelectedChampionId] = useState<number | null>(null);
   const [activeView, setActiveView] = useState<AppNavView>('home');
+  const [pendingInspectPlayer, setPendingInspectPlayer] = useState<{
+    puuid?: string;
+    name: string;
+    nonce: number;
+  } | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [dismissedOcrBanner, setDismissedOcrBanner] = useState(false);
@@ -235,6 +242,7 @@ export function App() {
         activeView={isChampionView ? 'champion' : activeView === 'champion' ? 'tiers' : activeView}
         champion={effectiveChampion}
         liveChampion={liveChampion}
+        liveBattle={liveBattle}
         state={state}
         update={update}
         localData={localData}
@@ -362,6 +370,18 @@ export function App() {
                 onOpenSites={() => setModal('sites')}
               />
             </>
+          ) : activeView === 'battle' ? (
+            <LiveBattleView
+              battle={liveBattle}
+              state={state}
+              championMap={championMap}
+              onSelectChampion={(id) => handleSelectChampion(id)}
+              onInspectPlayer={(puuid, name) => {
+                setPendingInspectPlayer({ puuid, name, nonce: Date.now() });
+                setActiveView('home');
+              }}
+              onRefreshConnection={refreshConnection}
+            />
           ) : activeView === 'tiers' || activeView === 'champion' ? (
             <ChampionTierHub
               champions={champions}
@@ -396,9 +416,11 @@ export function App() {
               state={state}
               liveChampion={liveChampion}
               summonerProfile={summonerProfile}
+              liveBattle={liveBattle}
               localData={localData}
               championMap={championMap}
               ddragonVersion={championVersion}
+              pendingInspectPlayer={pendingInspectPlayer}
               onSelectPreview={(id) => handleSelectChampion(id)}
               onReturnToLive={() => {
                 if (state.currentChampionId) {
@@ -407,6 +429,7 @@ export function App() {
                 }
               }}
               onRefreshSummoner={refreshSummonerProfile}
+              onOpenLiveBattle={() => setActiveView('battle')}
               onOpenTierList={() => setActiveView('tiers')}
               onOpenSearch={() => setModal('search')}
               onOpenDownloads={() => setActiveView('downloads')}

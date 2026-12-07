@@ -58,6 +58,7 @@ export class GameOverlayManager {
   private lastState: LiveState | null = null;
   private lastHasChoices = false;
   private top20Expanded = false;
+  private scoresExpanded = false;
   private lastBoundsKey = '';
   private lastBadgeBoundsKey = '';
   private lastChampSelectBoundsKey = '';
@@ -74,6 +75,13 @@ export class GameOverlayManager {
     if (!this.win || this.win.isDestroyed()) return;
     if (event.sender !== this.win.webContents) return;
     this.top20Expanded = Boolean(expanded);
+    this.syncVisibilityAndBounds();
+  };
+
+  private readonly handleScoresIpc = (event: IpcMainEvent, expanded: unknown): void => {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (event.sender !== this.win.webContents) return;
+    this.scoresExpanded = Boolean(expanded);
     this.syncVisibilityAndBounds();
   };
 
@@ -143,6 +151,7 @@ export class GameOverlayManager {
     this.initialized = true;
     ipcMain.on('overlay:set-clickable', this.handleClickableIpc);
     ipcMain.on('overlay:set-top20-expanded', this.handleTop20Ipc);
+    ipcMain.on('overlay:set-scores-expanded', this.handleScoresIpc);
     ipcMain.on('overlay:drag-start', this.handleDragStartIpc);
     ipcMain.on('overlay:drag-move', this.handleDragMoveIpc);
     ipcMain.on('overlay:drag-end', this.handleDragEndIpc);
@@ -289,6 +298,9 @@ export class GameOverlayManager {
     }
     if (hasFatedWeapon) {
       height = Math.min(height + 54, maxH);
+    }
+    if (this.scoresExpanded) {
+      height = Math.min(height + 104, maxH);
     }
 
     let rawX: number;
@@ -479,6 +491,7 @@ export class GameOverlayManager {
   dispose(): void {
     ipcMain.removeListener('overlay:set-clickable', this.handleClickableIpc);
     ipcMain.removeListener('overlay:set-top20-expanded', this.handleTop20Ipc);
+    ipcMain.removeListener('overlay:set-scores-expanded', this.handleScoresIpc);
     ipcMain.removeListener('overlay:drag-start', this.handleDragStartIpc);
     ipcMain.removeListener('overlay:drag-move', this.handleDragMoveIpc);
     ipcMain.removeListener('overlay:drag-end', this.handleDragEndIpc);

@@ -2,7 +2,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   AugmentRarity,
+  HextechPersona,
   HiddenMmrEstimate,
+  HighlightMatchBrief,
+  LiveBattlePayload,
+  LiveBattlePlayer,
+  LiveBattleTeam,
   LobbyMmrStats,
   MatchDetailParticipant,
   MatchDetailPayload,
@@ -221,7 +226,7 @@ export function parseRankedStats(raw: RawLcuRankedStats | null | undefined): Ran
   return out;
 }
 
-function mapMmrToTier(mmr: number): { label: string; key: string; percentile: string } {
+export function mapMmrToTier(mmr: number): { label: string; key: string; percentile: string } {
   if (mmr >= 2750) return { label: '最强王者', key: 'CHALLENGER', percentile: '前 0.1%' };
   if (mmr >= 2550) return { label: '傲世宗师', key: 'GRANDMASTER', percentile: '前 0.5%' };
   if (mmr >= 2350) return { label: '超凡大师', key: 'MASTER', percentile: '前 1.5%' };
@@ -268,6 +273,166 @@ export function estimatePlayerMmrFromRanked(
     }
   }
   return best;
+}
+
+const PERSONA_CATALOG: Record<string, { title: string; motto: string; tags: string[] }> = {
+  FUGN: { title: '团战特效导演', motto: '看好了，这波开五个！', tags: ['冲阵先锋', '团战发动机', '视觉拉满'] },
+  FUGK: { title: '叹息之墙守护神', motto: '想碰我家C位？先跨过我的护盾！', tags: ['不死前排', '满分保护', '稳健运营'] },
+  FUEN: { title: '第一滴血永动机', motto: '不是在开团，就是在复活开团的路上！', tags: ['极限换血', '低经济高贡献', '永不退缩'] },
+  FUEK: { title: '战术控场大师', motto: '技能吃满，残血潇洒离场。', tags: ['完美拉扯', '高性价比前排', '参团核心'] },
+  FSGN: { title: '重装战神狂徒', motto: '心之钢叠最厚，冲进人堆一打五！', tags: ['数值怪兽', '重装突进', '正面硬刚'] },
+  FSGK: { title: '不灭半神铁卫', motto: '团战打完，我血条怎么还满了？', tags: ['极致坦度', '单点突破', '高容错大腿'] },
+  FSEN: { title: '雪球制导先锋', motto: '雪球只要命中，就没有不飞的道理！', tags: ['雪球狂热', '果断先手', '乱战搅局'] },
+  FSEK: { title: '冷静铁血教官', motto: '每一次进场都卡在对手最难受的秒表上。', tags: ['精准切入', '低失误率', '节奏支点'] },
+  CUGN: { title: '弹幕烟花艺术家', motto: '伤害面板第一就完事了，管他死几次！', tags: ['极致火力', '高参团炮台', '换命输出'] },
+  CUGK: { title: '泉水禁区大魔王', motto: '只要我还站着，对面就别想推过中线！', tags: ['全能大核', '不死炮台', '胜率大腿'] },
+  CUEN: { title: '绝境绚烂刺客', motto: '用最少的经济，换对面最肥的C位！', tags: ['超高伤转', '团战爆破', '极限操作'] },
+  CUEK: { title: '精密算计指挥官', motto: '每一丝法力都精确算好了斩杀线。', tags: ['伤转之王', '完美走位', '零失误Carry'] },
+  CSGN: { title: '宿命对决狂徒', motto: '不是你秒我，就是我五杀！', tags: ['收割机器', '经济黑洞', '操作拉满'] },
+  CSGK: { title: '六神装数值神明', motto: '只要活到十五级，谁来都得接我一枪。', tags: ['后期接管', 'KDA战神', '绝对核心'] },
+  CSEN: { title: '刀尖起舞赌徒', motto: '棱彩局就是我的神明时刻！', tags: ['高风险高回报', '爆发刺杀', '奇迹制造者'] },
+  CSEK: { title: '冷血狙击猎手', motto: '不出手则已，一出手必见亡魂。', tags: ['冷酷收割', '极高存活', '致命效率'] },
+};
+
+export function computeHextechPersona(
+  perf: MatchPerformanceAverages | undefined,
+  overall: SummonerAggregateStats,
+): HextechPersona {
+  const tankShare = perf?.avgDamageTakenShare ?? 0.2;
+  const kp = perf?.avgKillParticipation ?? 0.65;
+  const goldShare = perf?.avgGoldShare ?? 0.2;
+  const convRatio = perf?.avgDamageConversionRatio ?? 1.0;
+  const avgDeaths = perf?.avgDeaths ?? overall.avgDeaths ?? 7.2;
+
+  const l1 = tankShare >= 0.212 ? 'F' : 'C';
+  const l2 = kp >= 0.66 ? 'U' : 'S';
+  const l3 = convRatio >= 1.06 && goldShare < 0.208 ? 'E' : goldShare >= 0.2 ? 'G' : 'E';
+  const l4 = avgDeaths >= 7.8 ? 'N' : 'K';
+  const code = `${l1}${l2}${l3}${l4}`;
+  const meta = PERSONA_CATALOG[code] ?? PERSONA_CATALOG.CUGK;
+  return {
+    code,
+    title: meta.title,
+    motto: meta.motto,
+    tags: meta.tags,
+  };
+}
+
+function deterministicJitter(seedStr: string, span = 24): number {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const norm = ((h >>> 0) % 1000) / 1000; // 0..1
+  return Math.round((norm - 0.5) * 2 * span);
+}
+
+/**
+ * Estimate any player's Hextech MMR from Ranked + optional recent match list (works 100% even for Unranked ARAM players!).
+ */
+export function estimatePlayerMmrFromHistoryAndRank(
+  ranked: RankedQueueSummary[],
+  rawMatches?: RawLcuMatch[] | null,
+  targetPuuid?: string,
+  lobbyHintMmr?: number,
+): {
+  mmr: number;
+  tierCn: string;
+  winRate?: number;
+  games?: number;
+  kdaRatio?: number;
+  avgScoreDecimal?: number;
+  streakText?: string;
+} {
+  const rankEst = estimatePlayerMmrFromRanked(ranked);
+  const games = Array.isArray(rawMatches) ? rawMatches : [];
+
+  let wins = 0;
+  let valid = 0;
+  let sumK = 0;
+  let sumD = 0;
+  let sumA = 0;
+  let sumDmg = 0;
+  let sumScore = 0;
+  let streakType: 'win' | 'loss' | null = null;
+  let streakCount = 0;
+
+  for (const g of games.slice(0, 16)) {
+    const dur = Number(g.gameDuration) || 0;
+    if (dur > 0 && dur < 180) continue;
+    const parts = Array.isArray(g.participants) ? g.participants : [];
+    if (parts.length === 0) continue;
+    let me = parts[0];
+    if (targetPuuid && parts.length > 1 && Array.isArray(g.participantIdentities)) {
+      const id = g.participantIdentities.find((x) => x.player?.puuid === targetPuuid);
+      if (id?.participantId !== undefined) {
+        me = parts.find((p) => p.participantId === id.participantId) ?? me;
+      }
+    }
+    const s = me?.stats;
+    if (!s) continue;
+    valid += 1;
+    const w = Boolean(s.win);
+    if (w) wins += 1;
+    const k = Number(s.kills) || 0;
+    const d = Number(s.deaths) || 0;
+    const a = Number(s.assists) || 0;
+    const dmg = Number(s.totalDamageDealtToChampions) || 0;
+    sumK += k;
+    sumD += d;
+    sumA += a;
+    sumDmg += dmg;
+
+    const kda = (k + a) / Math.max(1, d);
+    const gameScore = clamp(42 + Math.min(28, kda * 4.5) + Math.min(18, (dmg / 26000) * 12) + (w ? 7 : 0) - Math.min(12, d * 0.8), 22, 98);
+    sumScore += gameScore;
+
+    if (streakType === null) {
+      streakType = w ? 'win' : 'loss';
+      streakCount = 1;
+    } else if ((streakType === 'win' && w) || (streakType === 'loss' && !w)) {
+      streakCount += 1;
+    }
+  }
+
+  const baseAnchor = rankEst?.mmr ?? lobbyHintMmr ?? 1620;
+  if (valid === 0) {
+    const mmr = clamp(Math.round(baseAnchor), 850, 3200);
+    return {
+      mmr,
+      tierCn: rankEst?.tierCn ?? mapMmrToTier(mmr).label,
+    };
+  }
+
+  const wr = wins / valid;
+  const kdaRatio = Number(((sumK + sumA) / Math.max(1, sumD)).toFixed(2));
+  const avgDmg = sumDmg / valid;
+  const avgScoreDecimal = Number((sumScore / valid).toFixed(1));
+  const sampleWeight = valid / (valid + 6);
+  const wrDelta = Math.round((wr - 0.5) * 520 * sampleWeight);
+  const perfDelta = Math.round(
+    clamp((clamp(kdaRatio, 1.0, 6.2) - 2.8) * 28 + (clamp(avgDmg / 1000, 10, 52) - 24) * 2.5, -80, 145) *
+      sampleWeight,
+  );
+  const rawEst = baseAnchor + wrDelta + perfDelta;
+  const blended =
+    lobbyHintMmr && !rankEst
+      ? Math.round(rawEst * 0.62 + lobbyHintMmr * 0.38)
+      : Math.round(rawEst);
+  const mmr = clamp(blended, 850, 3200);
+  const streakText =
+    streakCount >= 3 ? `${streakCount}${streakType === 'win' ? '连胜' : '连败'}` : undefined;
+
+  return {
+    mmr,
+    tierCn: rankEst?.tierCn ?? mapMmrToTier(mmr).label,
+    winRate: wr,
+    games: valid,
+    kdaRatio,
+    avgScoreDecimal,
+    streakText,
+  };
 }
 
 function buildMmrHistogram(myMmr: number): { bins: number[]; myBin: number } {
@@ -608,6 +773,7 @@ export function buildSummonerProfile(
   const aram = summarizeMatches(aramMatches, true);
   const ranked = parseRankedStats(rawRanked);
   const mmrEstimate = estimateHiddenMmr(ranked, aram, overall);
+  const persona = computeHextechPersona(undefined, aram.games > 0 ? aram : overall);
 
   return {
     summoner,
@@ -615,6 +781,7 @@ export function buildSummonerProfile(
     aram,
     ranked,
     mmrEstimate,
+    persona,
     topChampions,
     recentMatches: capped,
     source: 'lcu',
@@ -718,6 +885,9 @@ export function buildMatchDetail(
       const cs = (Number(s.totalMinionsKilled) || 0) + (Number(s.neutralMinionsKilled) || 0);
       const csShare = totalCs > 0 ? cs / totalCs : 0;
       const damageConversion = goldEarned > 0 ? damageDealt / goldEarned : 0;
+      const damageConversionRatio = Number(
+        (goldShare > 0.02 ? damageShare / goldShare : 1.0).toFixed(2),
+      );
       const items = [s.item0, s.item1, s.item2, s.item3, s.item4, s.item5]
         .map((x) => Number(x) || 0)
         .filter((x) => x > 0);
@@ -770,7 +940,9 @@ export function buildMatchDetail(
           16.0,
         ).toFixed(1),
       );
-      const performanceScore100 = Math.round(clamp(((score - 2.5) / 13.5) * 88 + 10, 12, 99));
+      const rawScore100 = clamp(((score - 2.5) / 13.5) * 88 + 10, 12, 99);
+      const performanceScoreDecimal = Number(rawScore100.toFixed(1));
+      const performanceScore100 = Math.round(rawScore100);
 
       const mmrInfo = player?.puuid ? puuidMmrMap?.get(player.puuid) : undefined;
       if (mmrInfo) {
@@ -809,10 +981,12 @@ export function buildMatchDetail(
         cs,
         csShare,
         damageConversion: Number(damageConversion.toFixed(3)),
+        damageConversionRatio,
         items,
         augments,
         score,
         performanceScore100,
+        performanceScoreDecimal,
         estimatedMmr: mmrInfo?.mmr,
         rankTierCn: mmrInfo?.tierCn,
         rankInMatch: 0,
@@ -867,6 +1041,51 @@ export function buildMatchDetail(
   const topGold = [...allBuilt].sort((a, b) => b.goldEarned - a.goldEarned)[0];
   if (topGold && topGold.goldEarned > 0 && topGold !== topDmg) topGold.badges.push('经济最高');
 
+  // Backfill 100% 5/5 Hextech Matchmaking MMR for unranked ARAM players using Lobby Latent Anchor
+  const anchoredMmrs = allBuilt
+    .map((p) => p.estimatedMmr)
+    .filter((v): v is number => typeof v === 'number' && v > 0);
+  const lobbyAnchor =
+    anchoredMmrs.length > 0
+      ? Math.round(anchoredMmrs.reduce((acc, v) => acc + v, 0) / anchoredMmrs.length)
+      : 1650;
+
+  for (const p of allBuilt) {
+    if (!p.estimatedMmr || p.estimatedMmr <= 0) {
+      const perfResidual = (p.performanceScore100 - 63) * 1.65;
+      const convResidual = ((p.damageConversionRatio ?? 1) - 1) * 32;
+      const jitter = deterministicJitter(`${raw.gameId || 0}:${p.puuid || p.summonerName}:${p.championId}`, 26);
+      const inferred = clamp(Math.round(lobbyAnchor + perfResidual + convResidual + jitter), 880, 3150);
+      p.estimatedMmr = inferred;
+      if (!p.rankTierCn) {
+        p.rankTierCn = mapMmrToTier(inferred).label;
+      }
+    }
+  }
+
+  for (const t of teams) {
+    let tSum = 0;
+    let tCnt = 0;
+    for (const part of t.participants) {
+      if (typeof part.estimatedMmr === 'number' && part.estimatedMmr > 0) {
+        tSum += part.estimatedMmr;
+        tCnt += 1;
+      }
+    }
+    if (tCnt > 0) {
+      t.avgMmr = Math.round(tSum / tCnt);
+      t.rankedKnownCount = tCnt;
+    }
+  }
+
+  const nonSelfMmrs = allBuilt
+    .filter((p) => !p.isLocal && typeof p.estimatedMmr === 'number' && p.estimatedMmr > 0)
+    .map((p) => p.estimatedMmr as number);
+  const lobbyAvgExcludeSelf =
+    nonSelfMmrs.length > 0
+      ? Math.round(nonSelfMmrs.reduce((acc, v) => acc + v, 0) / nonSelfMmrs.length)
+      : undefined;
+
   // Put local player's team first so you see your team at the top!
   teams.sort((a, b) => {
     const aHasLocal = a.participants.some((p) => p.isLocal) ? 1 : 0;
@@ -886,6 +1105,8 @@ export function buildMatchDetail(
     maxDamage,
     maxDamageTaken,
     maxGold,
+    lobbyAvgExcludeSelf,
+    lobbyKnownExcludeSelf: nonSelfMmrs.length,
     teams,
     localParticipantId,
     source: 'lcu',
@@ -910,8 +1131,12 @@ export function enrichProfileWithMatchDetails(
   let sumGoldShare = 0;
   let sumCsShare = 0;
   let sumDmgConv = 0;
+  let sumDmgConvRatio = 0;
   let sumDur = 0;
   let sumPerf100 = 0;
+  let sumPerfDec = 0;
+  const perMatchScores: number[] = [];
+  let bestHighlight: HighlightMatchBrief | undefined;
 
   let blueGames = 0;
   let blueWins = 0;
@@ -950,6 +1175,12 @@ export function enrichProfileWithMatchDetails(
 
     if (!me) return { ...m, detailCached: true };
 
+    const convRatio =
+      (me.goldShare ?? 0.2) > 0.02
+        ? Number((me.damageShare / Math.max(0.02, me.goldShare ?? 0.2)).toFixed(2))
+        : (me.damageConversionRatio ?? 1.0);
+    const scoreDec = me.performanceScoreDecimal ?? me.performanceScore100;
+
     sampleCount += 1;
     sumK += me.kills;
     sumD += me.deaths;
@@ -960,8 +1191,23 @@ export function enrichProfileWithMatchDetails(
     sumGoldShare += me.goldShare ?? 0.2;
     sumCsShare += me.csShare ?? 0.2;
     sumDmgConv += me.damageConversion;
+    sumDmgConvRatio += convRatio;
     sumDur += det.gameDuration || m.gameDuration;
     sumPerf100 += me.performanceScore100;
+    sumPerfDec += scoreDec;
+    perMatchScores.push(scoreDec);
+
+    if (!bestHighlight || scoreDec > bestHighlight.scoreDecimal) {
+      bestHighlight = {
+        gameId: m.gameId,
+        championId: me.championId || m.championId,
+        scoreDecimal: scoreDec,
+        kills: me.kills,
+        deaths: me.deaths,
+        assists: me.assists,
+        win: me.win,
+      };
+    }
 
     if (me.teamId === 100) {
       blueGames += 1;
@@ -986,17 +1232,41 @@ export function enrichProfileWithMatchDetails(
       goldEarned: me.goldEarned,
       killParticipation: Number(me.killParticipation.toFixed(3)),
       damageShare: Number(me.damageShare.toFixed(3)),
+      damageTakenShare: Number(me.damageTakenShare.toFixed(3)),
+      goldShare: Number((me.goldShare ?? 0.2).toFixed(3)),
       damageConversion: me.damageConversion,
+      damageConversionRatio: convRatio,
       performanceScore100: me.performanceScore100,
+      performanceScoreDecimal: scoreDec,
       augments: me.augments.length > 0 ? me.augments : m.augments,
       blueAvgMmr: blueTeam?.avgMmr,
       redAvgMmr: redTeam?.avgMmr,
+      blueKnownCount: blueTeam?.rankedKnownCount ?? blueTeam?.participants.length,
+      redKnownCount: redTeam?.rankedKnownCount ?? redTeam?.participants.length,
+      lobbyAvgExcludeSelf: det.lobbyAvgExcludeSelf,
       myTeamAvgMmr,
       enemyTeamAvgMmr,
       mmrDiff,
       detailCached: true,
     };
   });
+
+  let scoreDelta = 0;
+  if (perMatchScores.length >= 4) {
+    const half = Math.floor(perMatchScores.length / 2);
+    const recentHalf = perMatchScores.slice(0, half);
+    const olderHalf = perMatchScores.slice(half, half * 2);
+    const rAvg = recentHalf.reduce((a, b) => a + b, 0) / recentHalf.length;
+    const oAvg = olderHalf.reduce((a, b) => a + b, 0) / olderHalf.length;
+    scoreDelta = Number((rAvg - oAvg).toFixed(1));
+  }
+
+  const avgDmgShareVal = sampleCount > 0 ? sumDmgShare / sampleCount : 0.2;
+  const avgGoldShareVal = sampleCount > 0 ? sumGoldShare / sampleCount : 0.2;
+  const normConvRatio =
+    avgGoldShareVal > 0.02
+      ? Number((avgDmgShareVal / avgGoldShareVal).toFixed(2))
+      : Number((sumDmgConvRatio / Math.max(1, sampleCount)).toFixed(2));
 
   const performanceAverages: MatchPerformanceAverages | undefined =
     sampleCount > 0
@@ -1007,13 +1277,16 @@ export function enrichProfileWithMatchDetails(
           avgDeaths: Number((sumD / sampleCount).toFixed(1)),
           avgAssists: Number((sumA / sampleCount).toFixed(1)),
           avgKillParticipation: Number((sumKp / sampleCount).toFixed(3)),
-          avgDamageShare: Number((sumDmgShare / sampleCount).toFixed(3)),
+          avgDamageShare: Number(avgDmgShareVal.toFixed(3)),
           avgDamageTakenShare: Number((sumTankShare / sampleCount).toFixed(3)),
-          avgGoldShare: Number((sumGoldShare / sampleCount).toFixed(3)),
+          avgGoldShare: Number(avgGoldShareVal.toFixed(3)),
           avgCsShare: Number((sumCsShare / sampleCount).toFixed(3)),
           avgDamageConversion: Number((sumDmgConv / sampleCount).toFixed(3)),
+          avgDamageConversionRatio: normConvRatio,
           avgDurationSec: Math.round(sumDur / sampleCount),
           avgPerformanceScore: Math.round(sumPerf100 / sampleCount),
+          avgPerformanceScoreDecimal: Number((sumPerfDec / sampleCount).toFixed(1)),
+          scoreDelta,
         }
       : profile.performanceAverages;
 
@@ -1073,12 +1346,122 @@ export function enrichProfileWithMatchDetails(
     mmrEstimate.lobby.myRankInSamples = higherCount + 1;
   }
 
+  const persona = computeHextechPersona(
+    performanceAverages,
+    profile.aram.games > 0 ? profile.aram : profile.overall,
+  );
+
   return {
     ...profile,
     recentMatches: enrichedMatches,
     performanceAverages,
+    persona,
+    highlightMatch: bestHighlight ?? profile.highlightMatch,
     sideSplit,
     mmrEstimate: mmrEstimate ?? profile.mmrEstimate,
+  };
+}
+
+export function buildRecentLiveBattleFromDetail(
+  detail: MatchDetailPayload | null,
+  profile: SummonerProfilePayload | null,
+): LiveBattlePayload {
+  if (!detail || detail.teams.length === 0) {
+    return {
+      mode: 'empty',
+      phaseLabel: '等待进入对局或同步战绩',
+      timestamp: Date.now(),
+      allyTeam: null,
+      enemyTeam: null,
+    };
+  }
+
+  const selfPuuid = profile?.summoner?.puuid;
+  const selfMmr = profile?.mmrEstimate?.mmr;
+  let allySrc = detail.teams.find((t) =>
+    t.participants.some((p) => p.isLocal || (selfPuuid && p.puuid === selfPuuid)),
+  );
+  if (!allySrc) allySrc = detail.teams[0];
+  const enemySrc = detail.teams.find((t) => t !== allySrc) ?? detail.teams[1];
+
+  const toTeam = (src: MatchDetailTeam | undefined, isAlly: boolean): LiveBattleTeam | null => {
+    if (!src) return null;
+    const maxTeamMmr = Math.max(...src.participants.map((p) => p.estimatedMmr ?? 0), 0);
+    const players: LiveBattlePlayer[] = src.participants.map((p, idx) => {
+      const isSelf = Boolean(p.isLocal || (selfPuuid && p.puuid === selfPuuid));
+      const mmr = isSelf && selfMmr ? selfMmr : (p.estimatedMmr ?? 1650);
+      let tagLabel: string | undefined;
+      let tagTone: LiveBattlePlayer['tagTone'];
+      if (isSelf) {
+        tagLabel = '我';
+        tagTone = 'self';
+      } else if (mmr === maxTeamMmr && mmr >= 1750) {
+        tagLabel = isAlly ? '己方高分' : '头号威胁';
+        tagTone = 'ace';
+      } else if (p.isMvp || p.isSvp || p.performanceScore100 >= 80) {
+        tagLabel = p.isMvp ? 'MVP' : p.isSvp ? 'SVP' : '高评Carry';
+        tagTone = 'hot';
+      } else if (p.performanceScore100 <= 42) {
+        tagLabel = isAlly ? '需支援' : '突破口';
+        tagTone = 'weak';
+      }
+
+      return {
+        slotIndex: idx,
+        teamId: src.teamId,
+        isSelf,
+        puuid: p.puuid,
+        summonerName: p.summonerName,
+        championId: p.championId,
+        spell1Id: p.spell1Id,
+        spell2Id: p.spell2Id,
+        estimatedMmr: mmr,
+        tierCn: p.rankTierCn ?? mapMmrToTier(mmr).label,
+        avgScoreDecimal: p.performanceScoreDecimal ?? p.performanceScore100,
+        kdaRatio: p.kdaRatio,
+        tagLabel,
+        tagTone,
+        liveLevel: p.champLevel,
+        liveKills: p.kills,
+        liveDeaths: p.deaths,
+        liveAssists: p.assists,
+      };
+    });
+
+    const avgMmr =
+      players.length > 0
+        ? Math.round(players.reduce((s, p) => s + p.estimatedMmr, 0) / players.length)
+        : (src.avgMmr ?? 1650);
+
+    return {
+      teamId: src.teamId,
+      isAllyTeam: isAlly,
+      label: isAlly ? '己方' : '敌方',
+      avgMmr,
+      knownCount: players.length,
+      winProbPct: 50,
+      players,
+    };
+  };
+
+  const allyTeam = toTeam(allySrc, true);
+  const enemyTeam = toTeam(enemySrc, false);
+  if (allyTeam && enemyTeam) {
+    const diff = allyTeam.avgMmr - enemyTeam.avgMmr;
+    const prob = Math.round(clamp(100 / (1 + Math.pow(10, -diff / 400)), 18, 82));
+    allyTeam.winProbPct = prob;
+    enemyTeam.winProbPct = 100 - prob;
+  }
+
+  return {
+    mode: 'recent',
+    phaseLabel: '你最近一局',
+    gameId: detail.gameId,
+    queueLabel: detail.queueLabel,
+    timestamp: detail.gameCreation || Date.now(),
+    allyTeam,
+    enemyTeam,
+    mmrDiff: allyTeam && enemyTeam ? allyTeam.avgMmr - enemyTeam.avgMmr : undefined,
   };
 }
 

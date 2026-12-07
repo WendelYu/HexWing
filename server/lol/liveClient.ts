@@ -3,11 +3,24 @@ import type { ChampionRegistry } from '../champions.js';
 import { diagLogger } from '../logger.js';
 import { localHttpsGetJson } from './localHttps.js';
 
+export interface LiveClientPlayerBrief {
+  isSelf: boolean;
+  teamId: 100 | 200;
+  summonerName: string;
+  riotId?: string;
+  championId: number;
+  level?: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+}
+
 export interface LiveClientSnapshot {
   connected: boolean;
   currentChampionId: number | null;
   allyChampionIds: number[];
   enemyChampionIds: number[];
+  livePlayers?: LiveClientPlayerBrief[];
   playerLevel: number | null;
   playerTakedowns?: number | null;
   gameTime: number | null;
@@ -26,10 +39,12 @@ interface AllGameDataResponse {
   allPlayers?: Array<{
     riotId?: string;
     riotIdGameName?: string;
+    riotIdTagLine?: string;
     summonerName?: string;
     championName?: string;
     rawChampionName?: string;
     team?: string;
+    level?: number;
     scores?: {
       kills?: number;
       deaths?: number;
@@ -197,11 +212,34 @@ export class LiveClientWatcher extends EventEmitter {
 
     const allyChampionIds: number[] = [];
     const enemyChampionIds: number[] = [];
+    const livePlayers: LiveClientPlayerBrief[] = [];
 
     for (const p of players) {
       const champ = this.registry.resolveLivePlayer(p.rawChampionName, p.championName);
-      if (!champ) continue;
-      if (me && p === me) continue;
+      const isSelf = Boolean(me && p === me);
+      const teamId: 100 | 200 = p.team === 'CHAOS' ? 200 : 100;
+      const riotId =
+        p.riotId?.trim() ||
+        (p.riotIdGameName?.trim()
+          ? p.riotIdTagLine?.trim()
+            ? `${p.riotIdGameName.trim()}#${p.riotIdTagLine.trim()}`
+            : p.riotIdGameName.trim()
+          : undefined);
+      const summonerName = riotId || p.summonerName?.trim() || '召唤师';
+      if (champ) {
+        livePlayers.push({
+          isSelf,
+          teamId,
+          summonerName,
+          riotId,
+          championId: champ.id,
+          level: typeof p.level === 'number' ? p.level : undefined,
+          kills: Number(p.scores?.kills ?? 0),
+          deaths: Number(p.scores?.deaths ?? 0),
+          assists: Number(p.scores?.assists ?? 0),
+        });
+      }
+      if (!champ || isSelf) continue;
       if (myTeam && p.team === myTeam) {
         allyChampionIds.push(champ.id);
       } else if (myTeam && p.team && p.team !== myTeam) {
@@ -219,6 +257,7 @@ export class LiveClientWatcher extends EventEmitter {
       currentChampionId: myChamp?.id ?? null,
       allyChampionIds,
       enemyChampionIds,
+      livePlayers,
       playerLevel: typeof active?.level === 'number' ? active.level : null,
       playerTakedowns:
         playerTakedowns !== null && Number.isFinite(playerTakedowns) ? playerTakedowns : null,

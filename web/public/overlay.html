@@ -777,6 +777,71 @@
       font-size: 10px;
       color: #94a3b8;
     }
+    .scores-panel {
+      width: 100%;
+      background: rgba(8, 11, 18, 0.94);
+      border: 1px solid rgba(200, 170, 110, 0.45);
+      border-radius: 9px;
+      padding: 5px 7px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .scores-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #cbd5e1;
+      font-weight: 700;
+    }
+    .scores-head b.ally { color: #5eead4; }
+    .scores-head b.enemy { color: #fca5a5; }
+    .scores-side-row {
+      display: grid;
+      grid-template-columns: 24px repeat(5, minmax(0, 1fr));
+      align-items: center;
+      gap: 3px;
+    }
+    .scores-side-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #5eead4;
+    }
+    .scores-side-tag.enemy { color: #f87171; }
+    .scores-cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 2px 3px;
+      border-radius: 5px;
+      background: rgba(20, 27, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      min-width: 0;
+    }
+    .scores-cell.is-self {
+      border-color: #facc15;
+      background: rgba(52, 40, 12, 0.92);
+    }
+    .scores-cell.is-ace {
+      border-color: rgba(248, 113, 113, 0.72);
+      background: rgba(52, 16, 22, 0.88);
+    }
+    .scores-cell img {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .scores-mmr {
+      font-size: 10px;
+      font-weight: 800;
+      color: #f8fafc;
+      letter-spacing: -0.2px;
+    }
+    .scores-cell.is-self .scores-mmr { color: #fde047; }
+    .scores-cell.is-ace .scores-mmr { color: #fecaca; }
   </style>
 </head>
 <body>
@@ -790,6 +855,10 @@
       var lastClickable = false;
       var top20Open = false;
       var lastSentTop20 = null;
+      var scoresOpen = false;
+      var lastSentScores = null;
+      var autoOpenedScoresForMatch = false;
+      var liveBattle = null;
       var lastHadChoices = false;
       var isDragging = false;
       var dragOriginX = 0;
@@ -807,6 +876,16 @@
           lastSentTop20 = top20Open;
           if (window.hexwingOverlay && typeof window.hexwingOverlay.setTop20Expanded === 'function') {
             window.hexwingOverlay.setTop20Expanded(top20Open);
+          }
+        }
+      }
+
+      function syncScoresExpanded(nextOpen) {
+        scoresOpen = Boolean(nextOpen);
+        if (scoresOpen !== lastSentScores) {
+          lastSentScores = scoresOpen;
+          if (window.hexwingOverlay && typeof window.hexwingOverlay.setScoresExpanded === 'function') {
+            window.hexwingOverlay.setScoresExpanded(scoresOpen);
           }
         }
       }
@@ -900,6 +979,12 @@
         var topBtn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-top20"]') : null;
         if (topBtn) {
           syncTop20Expanded(!top20Open);
+          render();
+          return;
+        }
+        var scoresBtn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-scores"]') : null;
+        if (scoresBtn) {
+          syncScoresExpanded(!scoresOpen);
           render();
           return;
         }
@@ -1479,9 +1564,51 @@
           html += '<button type="button" class="' + rCls + '" data-rarity="' + rKey + '" title="查看' + RARITY_LABEL[rKey] + '胜率前20">'
             + RARITY_SHORT[rKey] + '</button>';
         }
+        var hasLiveScores = Boolean(liveBattle && liveBattle.allyTeam && liveBattle.allyTeam.players && liveBattle.allyTeam.players.length > 0);
+        if (hasLiveScores) {
+          html += '<button type="button" class="top20-toggle-btn interactive-hit' + (scoresOpen ? ' active' : '') + '" data-action="toggle-scores" title="展开/收起本局十人海斗分">'
+            + '十人分</button>';
+        }
         html += '<button type="button" class="top20-toggle-btn interactive-hit' + (top20Open ? ' active' : '') + '" data-action="toggle-top20">'
           + (top20Open ? '收起Top20' : 'Top20') + '</button>';
         html += '</div></div>';
+
+        if (scoresOpen && hasLiveScores) {
+          var aTeam = liveBattle.allyTeam;
+          var eTeam = liveBattle.enemyTeam;
+          html += '<div class="scores-panel interactive-hit">'
+            + '<div class="scores-head">'
+            + '<span>⚔ 本局海斗分 · <b class="ally">己 ' + (aTeam ? aTeam.avgMmr : '--') + '</b>'
+            + (eTeam ? (' vs <b class="enemy">敌 ' + eTeam.avgMmr + '</b>') : '')
+            + '</span>'
+            + '<button type="button" class="top20-toggle-btn" data-action="toggle-scores">收起</button>'
+            + '</div>';
+          var sides = [
+            { tag: '己方', cls: 'ally', team: aTeam },
+            { tag: '敌方', cls: 'enemy', team: eTeam }
+          ];
+          for (var sIdx = 0; sIdx < sides.length; sIdx++) {
+            var sd = sides[sIdx];
+            if (!sd.team || !sd.team.players || !sd.team.players.length) continue;
+            html += '<div class="scores-side-row"><span class="scores-side-tag ' + sd.cls + '">' + sd.tag + '</span>';
+            for (var pIdx = 0; pIdx < 5; pIdx++) {
+              var pl = sd.team.players[pIdx];
+              if (!pl) {
+                html += '<div class="scores-cell"><span class="scores-mmr">-</span></div>';
+                continue;
+              }
+              var pCh = championsMap[pl.championId];
+              var cCls = 'scores-cell' + (pl.isSelf ? ' is-self' : (pl.tagTone === 'ace' ? ' is-ace' : ''));
+              var tip = (pl.summonerName || '') + (pCh ? (' · ' + pCh.zhName) : '') + ' · 海斗分 ' + pl.estimatedMmr + ' (' + (pl.tierCn || '') + ')';
+              html += '<div class="' + cCls + '" title="' + esc(tip) + '">'
+                + (pCh ? ('<img src="' + esc(pCh.iconUrl) + '" />') : '')
+                + '<span class="scores-mmr">' + esc(String(pl.estimatedMmr)) + '</span>'
+                + '</div>';
+            }
+            html += '</div>';
+          }
+          html += '</div>';
+        }
 
         if (choices.length > 0) {
           var advice = resolveReroll(choices, aram, activeRar);
@@ -1558,12 +1685,39 @@
         })
         .catch(function () {});
 
+      fetch('/api/live-battle')
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (data && data.battle) {
+            liveBattle = data.battle;
+            render();
+          }
+        })
+        .catch(function () {});
+
       function connect() {
         var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         var ws = new WebSocket(proto + '//' + location.host + '/ws');
         ws.onmessage = function (ev) {
           try {
             var msg = JSON.parse(ev.data);
+            if (msg.type === 'live_battle') {
+              liveBattle = msg.battle;
+              if (
+                liveBattle &&
+                liveBattle.mode === 'live' &&
+                !autoOpenedScoresForMatch &&
+                (!state || !state.playerLevel || state.playerLevel <= 3)
+              ) {
+                autoOpenedScoresForMatch = true;
+                syncScoresExpanded(true);
+              } else if (liveBattle && liveBattle.mode !== 'live') {
+                autoOpenedScoresForMatch = false;
+                syncScoresExpanded(false);
+              }
+              render();
+              return;
+            }
             if (msg.type === 'state') {
               state = msg.state;
               var hasCh = Boolean(state && state.detectedChoices && state.detectedChoices.length > 0);

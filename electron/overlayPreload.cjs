@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('hexwingOverlay', {
   setTop20Expanded(expanded) {
     ipcRenderer.send('overlay:set-top20-expanded', Boolean(expanded));
   },
+  setScoresExpanded(expanded) {
+    ipcRenderer.send('overlay:set-scores-expanded', Boolean(expanded));
+  },
   dragStart() {
     ipcRenderer.send('overlay:drag-start');
   },
