@@ -2303,3 +2303,15 @@ test('computeOptimalWindowBounds and resolveStartupWindowState adapt to all moni
   );
   assert.equal(monitorSwitched.usedSavedState, false);
 });
+
+test('NSIS installer script preserves install-dir data and prevents cross-drive update abort', () => {
+  const nsh = readFileSync(path.join(process.cwd(), 'build', 'installer.nsh'), 'utf8');
+  assert.ok(nsh.includes('!macro customRemoveFiles'));
+  assert.ok(nsh.includes('!macro customUnInstallCheck'));
+  assert.ok(nsh.includes('!macro customUnInstallCheckCurrentUser'));
+  assert.ok(nsh.includes('${if} ${isUpdated}'));
+  assert.ok(!nsh.includes('$installationDir'));
+  const updaterSrc = readFileSync(path.join(process.cwd(), 'electron', 'updater.ts'), 'utf8');
+  assert.ok(updaterSrc.includes('autoUpdater.quitAndInstall(true, true)'));
+  assert.ok(updaterSrc.includes('autoUpdater.disableWebInstaller = true'));
+});

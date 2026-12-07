@@ -470,6 +470,15 @@ async function bootApp(): Promise<void> {
 
   updater = new ElectronAppUpdater(async () => {
     isQuitting = true;
+    globalShortcut.unregisterAll();
+    if (ocrStartupCheckTimer) {
+      clearTimeout(ocrStartupCheckTimer);
+      ocrStartupCheckTimer = null;
+    }
+    if (windowSaveTimer) {
+      clearTimeout(windowSaveTimer);
+      windowSaveTimer = null;
+    }
     updater?.dispose();
     ocrService?.dispose();
     clientWindowTracker?.dispose();
@@ -478,7 +487,26 @@ async function bootApp(): Promise<void> {
     if (serverHandle) {
       const handle = serverHandle;
       serverHandle = null;
-      await handle.close();
+      await Promise.race([
+        handle.close().catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {
+        // Ignore window destroy errors during update shutdown.
+      }
+    }
+    mainWindow = null;
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {
+        // Ignore tray destroy errors.
+      }
+      tray = null;
     }
   });
 

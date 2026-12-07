@@ -1,5 +1,6 @@
 import { app } from 'electron';
 import electronUpdater from 'electron-updater';
+import { diagLogger } from '../server/logger.js';
 import type { UpdateState } from '../shared/types.js';
 import {
   FallbackGithubUpdater,
@@ -58,6 +59,7 @@ export class ElectronAppUpdater implements UpdateBridge {
 
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.disableWebInstaller = true;
 
     autoUpdater.on('checking-for-update', () => {
       this.setState({ status: 'checking', error: undefined });
@@ -65,6 +67,7 @@ export class ElectronAppUpdater implements UpdateBridge {
 
     autoUpdater.on('update-available', (info) => {
       const latestVersion = info.version.replace(/^v/i, '');
+      diagLogger.info('Updater', '发现新版本', { currentVersion, latestVersion });
       this.setState({
         status: 'available',
         latestVersion,
@@ -100,6 +103,7 @@ export class ElectronAppUpdater implements UpdateBridge {
 
     autoUpdater.on('update-downloaded', (info) => {
       const latestVersion = info.version.replace(/^v/i, '');
+      diagLogger.info('Updater', '更新包下载完成', { latestVersion });
       this.setState({
         status: 'downloaded',
         latestVersion,
@@ -112,6 +116,7 @@ export class ElectronAppUpdater implements UpdateBridge {
 
     autoUpdater.on('error', (err) => {
       const message = err instanceof Error ? err.message : String(err);
+      diagLogger.error('Updater', '自动更新异常', { error: message });
       this.setState({
         status: 'error',
         error: `自动更新出错: ${message}`,
@@ -202,7 +207,12 @@ export class ElectronAppUpdater implements UpdateBridge {
     if (!this.state.canAutoInstall) {
       throw new Error('当前平台未签名构建不支持应用内静默替换，请使用页面链接下载最新版镜像安装');
     }
+    diagLogger.info('Updater', '准备退出并静默安装更新', {
+      currentVersion: this.state.currentVersion,
+      latestVersion: this.state.latestVersion,
+    });
     await this.onBeforeInstall();
-    autoUpdater.quitAndInstall(false, true);
+    // Silent in-place upgrade (/S --updated --force-run) with automatic relaunch
+    autoUpdater.quitAndInstall(true, true);
   }
 }
