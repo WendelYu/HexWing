@@ -2,8 +2,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Check,
   ChevronDown,
-  ChevronUp,
+  Copy,
   Crown,
   Database,
   Download,
@@ -31,7 +32,9 @@ import type {
   SummonerRecentMatch,
 } from '../../../shared/types';
 import { downloadStatsPosterPng } from '../utils/statsPoster';
+import { AnimatedNumber } from './AnimatedNumber';
 import { MatchDetailModal } from './MatchDetailModal';
+import { emitToast } from './ToastHost';
 
 type MatchFilter = 'all' | 'hextech' | 'aram' | 'other';
 
@@ -157,8 +160,9 @@ export function HomeDashboard({
   const [detailLoading, setDetailLoading] = useState<Record<number, boolean>>({});
   const [detailErrors, setDetailErrors] = useState<Record<number, string>>({});
 
-  // Poster export toast
+  // Poster export & copy feedback
   const [posterNotice, setPosterNotice] = useState('');
+  const [copiedId, setCopiedId] = useState(false);
 
   const activeProfile = searchedProfile ?? summonerProfile;
   const isViewingOther = searchedProfile !== null;
@@ -303,15 +307,26 @@ export function HomeDashboard({
       } else {
         await onRefreshSummoner();
       }
+      emitToast('已同步最新战绩与隐藏分数据', 'success');
     } finally {
       setRefreshing(false);
     }
   };
 
+  const handleCopySummonerId = () => {
+    if (!summoner?.displayName) return;
+    const text = summoner.displayName;
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedId(true);
+    emitToast(`已复制召唤师 ID：${text}`, 'info');
+    window.setTimeout(() => setCopiedId(false), 1800);
+  };
+
   const handleExportPoster = () => {
     if (!activeProfile) return;
     downloadStatsPosterPng(activeProfile, championMap);
-    setPosterNotice('已生成并下载战绩海报 PNG');
+    setPosterNotice('已生成战绩海报 PNG');
+    emitToast('高清战绩海报 (PNG) 已保存到下载目录', 'gold');
     window.setTimeout(() => setPosterNotice(''), 2600);
   };
 
@@ -590,8 +605,20 @@ export function HomeDashboard({
                   </div>
                 )}
                 <div className="hm-id-meta">
-                  <div className="hm-id-name" title={summoner?.displayName || ''}>
-                    {summoner ? summoner.displayName : '等待客户端登录'}
+                  <div className="hm-id-name-row">
+                    <div className="hm-id-name" title={summoner?.displayName || ''}>
+                      {summoner ? summoner.displayName : '等待客户端登录'}
+                    </div>
+                    {summoner && (
+                      <button
+                        type="button"
+                        className={`hm-copy-btn ${copiedId ? 'copied' : ''}`}
+                        onClick={handleCopySummonerId}
+                        title="一键复制召唤师 ID"
+                      >
+                        {copiedId ? <Check size={11} /> : <Copy size={11} />}
+                      </button>
+                    )}
                   </div>
                   <div className="hm-id-tags">
                     {summoner && summoner.summonerLevel > 0 && (
@@ -655,7 +682,9 @@ export function HomeDashboard({
                 </div>
 
                 <div className="hm-mmr-num-row">
-                  <strong className="hm-mmr-big">{mmr.mmr}</strong>
+                  <strong className="hm-mmr-big">
+                    <AnimatedNumber value={mmr.mmr} />
+                  </strong>
                   <span className="hm-mmr-unc">±{mmr.uncertainty}</span>
                   <span className={`home-mmr-tier tier-${mmr.equivalentTierKey.toLowerCase()}`}>
                     {mmr.equivalentTier}
@@ -699,7 +728,9 @@ export function HomeDashboard({
                   <div className="hm-perf-head">
                     <span>表现分</span>
                     <div className="hm-perf-val">
-                      <strong className={perfTone}>{perfScore}</strong>
+                      <strong className={perfTone}>
+                        <AnimatedNumber value={perfScore} />
+                      </strong>
                       <em>/100</em>
                     </div>
                   </div>
@@ -746,7 +777,7 @@ export function HomeDashboard({
 
                 <div className="hm-wr-val-row">
                   <strong className={primaryWrPct >= 50 ? 'pos' : 'neg'}>
-                    {primaryWrPct.toFixed(1)}%
+                    <AnimatedNumber value={primaryWrPct} decimals={1} suffix="%" />
                   </strong>
                   <span>胜率</span>
                   {overall && overall.streakCount >= 2 && (
@@ -936,7 +967,9 @@ export function HomeDashboard({
                   <div className="hm-lobby-left">
                     <span className="hm-lobby-label">近期对局均分</span>
                     <div className="hm-lobby-nums">
-                      <strong>{mmr.lobby.avgLobbyMmr.toLocaleString()}</strong>
+                      <strong>
+                        <AnimatedNumber value={mmr.lobby.avgLobbyMmr} locale />
+                      </strong>
                       <span>
                         大多在 {mmr.lobby.rangeLow.toLocaleString()}–{mmr.lobby.rangeHigh.toLocaleString()}
                       </span>
@@ -1208,8 +1241,8 @@ export function HomeDashboard({
                             )}
                           </div>
 
-                          <span className="hm-m-chevron" aria-hidden="true">
-                            {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                          <span className={`hm-m-chevron ${isOpen ? 'open' : ''}`} aria-hidden="true">
+                            <ChevronDown size={16} />
                           </span>
                         </div>
 
@@ -1217,9 +1250,19 @@ export function HomeDashboard({
                         {isOpen && (
                           <div className="hm-expand-body">
                             {isLoading && (
-                              <div className="hm-expand-state">
-                                <Loader2 size={16} className="spin" color="#2dd4bf" />
-                                <span>正在加载全场 10 位玩家数据与评分...</span>
+                              <div className="hm-skel-grid" aria-label="正在加载 10 人数据">
+                                {[0, 1].map((side) => (
+                                  <div key={side} className="hm-skel-col">
+                                    <div className="hm-skel-bar head" />
+                                    {[0, 1, 2, 3, 4].map((row) => (
+                                      <div key={row} className="hm-skel-row">
+                                        <span className="hm-skel-avatar" />
+                                        <span className="hm-skel-bar mid" />
+                                        <span className="hm-skel-bar short" />
+                                      </div>
+                                    ))}
+                                  </div>
+                                ))}
                               </div>
                             )}
 

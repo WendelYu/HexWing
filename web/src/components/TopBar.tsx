@@ -166,8 +166,15 @@ export function TopBar({
             <Sun size={17} />
           </button>
         )}
-        <button type="button" className="icon-btn" onClick={onOpenSearch} title="搜索或切换英雄">
-          <Search size={17} />
+        <button
+          type="button"
+          className="topbar-search-pill"
+          onClick={onOpenSearch}
+          title="快速搜索或切换英雄 (Ctrl+K)"
+        >
+          <Search size={15} />
+          <span className="topbar-search-txt">搜英雄</span>
+          <kbd className="topbar-kbd">Ctrl K</kbd>
         </button>
         <button
           type="button"

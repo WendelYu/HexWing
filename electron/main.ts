@@ -21,6 +21,12 @@ import { ClientWindowTracker } from './clientWindow.js';
 import { resolveDesktopDataDir } from './dataDir.js';
 import { GameOverlayManager, loadOverlayPosition } from './overlay.js';
 import { ElectronAppUpdater } from './updater.js';
+import {
+  computeOptimalWindowBounds,
+  loadSavedWindowState,
+  resolveStartupWindowState,
+  saveWindowState,
+} from './windowBounds.js';
 
 // Disable Chromium GPU acceleration so HexWing never competes with LoL's DirectX FPS.
 app.disableHardwareAcceleration();
@@ -36,10 +42,57 @@ let ocrStartupCheckTimer: NodeJS.Timeout | null = null;
 let unsubscribeState: (() => void) | null = null;
 let isQuitting = false;
 let lastSpellAlertKey = '';
+let activeDataDir = '';
+let windowSaveTimer: NodeJS.Timeout | null = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
+}
+
+function resetMainWindowToOptimalBounds(): void {
+  if (!serverHandle) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (activeDataDir) {
+      const wa = screen.getPrimaryDisplay().workArea;
+      const optimal = computeOptimalWindowBounds(wa);
+      saveWindowState(activeDataDir, {
+        x: optimal.x,
+        y: optimal.y,
+        width: optimal.width,
+        height: optimal.height,
+        isMaximized: optimal.shouldMaximize,
+        userCustomized: false,
+        displayWidth: wa.width,
+        displayHeight: wa.height,
+      });
+    }
+    createOrShowMainWindow();
+    return;
+  }
+  const curDisplay = screen.getDisplayMatching(mainWindow.getBounds());
+  const wa = curDisplay.workArea;
+  const optimal = computeOptimalWindowBounds(wa);
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  mainWindow.setBounds(
+    { x: optimal.x, y: optimal.y, width: optimal.width, height: optimal.height },
+    true,
+  );
+  if (optimal.shouldMaximize) mainWindow.maximize();
+  if (activeDataDir) {
+    saveWindowState(activeDataDir, {
+      x: optimal.x,
+      y: optimal.y,
+      width: optimal.width,
+      height: optimal.height,
+      isMaximized: optimal.shouldMaximize,
+      userCustomized: false,
+      displayWidth: wa.width,
+      displayHeight: wa.height,
+    });
+  }
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function createOrShowMainWindow(): void {
@@ -52,20 +105,89 @@ function createOrShowMainWindow(): void {
   if (!serverHandle) return;
 
   const iconPath = path.join(app.getAppPath(), 'build', 'icon.png');
+  const primaryWorkArea = screen.getPrimaryDisplay().workArea;
+  const allWorkAreas = screen.getAllDisplays().map((d) => d.workArea);
+  const savedState = activeDataDir ? loadSavedWindowState(activeDataDir) : null;
+  const launch = resolveStartupWindowState(savedState, primaryWorkArea, allWorkAreas);
+
+  const isWin = process.platform === 'win32';
+  const isMac = process.platform === 'darwin';
+
   mainWindow = new BrowserWindow({
-    width: 1080,
-    height: 760,
+    x: launch.x,
+    y: launch.y,
+    width: launch.width,
+    height: launch.height,
     minWidth: 420,
     minHeight: 540,
+    show: false,
     backgroundColor: '#0b0f17',
     title: 'HexWing · 海克斯僚机',
     autoHideMenuBar: true,
     icon: iconPath,
+    ...(isWin
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#0e1523',
+            symbolColor: '#cbd5e1',
+            height: 52,
+          },
+        }
+      : isMac
+        ? { titleBarStyle: 'hiddenInset' as const }
+        : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+
+  let revealed = false;
+  const revealWindow = () => {
+    if (revealed || !mainWindow || mainWindow.isDestroyed()) return;
+    revealed = true;
+    if (launch.maximize) {
+      mainWindow.maximize();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  };
+
+  mainWindow.once('ready-to-show', revealWindow);
+  const fallbackRevealTimer = setTimeout(revealWindow, 1200);
+
+  let readyToPersist = false;
+  const persistArmTimer = setTimeout(() => {
+    readyToPersist = true;
+  }, 900);
+
+  const schedulePersistWindowState = () => {
+    if (!readyToPersist || !activeDataDir || !mainWindow || mainWindow.isDestroyed()) return;
+    if (windowSaveTimer) clearTimeout(windowSaveTimer);
+    windowSaveTimer = setTimeout(() => {
+      windowSaveTimer = null;
+      if (!mainWindow || mainWindow.isDestroyed() || !activeDataDir) return;
+      const isMaximized = mainWindow.isMaximized();
+      const b = mainWindow.getNormalBounds();
+      const disp = screen.getDisplayMatching(b).workArea;
+      saveWindowState(activeDataDir, {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        isMaximized,
+        userCustomized: true,
+        displayWidth: disp.width,
+        displayHeight: disp.height,
+      });
+    }, 350);
+  };
+
+  mainWindow.on('resize', schedulePersistWindowState);
+  mainWindow.on('move', schedulePersistWindowState);
+  mainWindow.on('maximize', schedulePersistWindowState);
+  mainWindow.on('unmaximize', schedulePersistWindowState);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -75,6 +197,12 @@ function createOrShowMainWindow(): void {
   });
 
   mainWindow.on('close', () => {
+    clearTimeout(fallbackRevealTimer);
+    clearTimeout(persistArmTimer);
+    if (windowSaveTimer) {
+      clearTimeout(windowSaveTimer);
+      windowSaveTimer = null;
+    }
     // Let the renderer destroy on close so background RAM/CPU stay near zero;
     // the Node LAN server + tray + HUD overlay keep running.
     mainWindow = null;
@@ -82,6 +210,16 @@ function createOrShowMainWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+
+  diagLogger.info('Window', '启动主窗口最佳分辨率', {
+    width: launch.width,
+    height: launch.height,
+    x: launch.x,
+    y: launch.y,
+    maximize: launch.maximize,
+    usedSavedState: launch.usedSavedState,
+    workArea: primaryWorkArea,
   });
 
   void mainWindow.loadURL(serverHandle.localUrl);
@@ -99,6 +237,10 @@ function refreshTrayMenu(primaryLanUrl: string): void {
     {
       label: '打开 HexWing 主界面',
       click: () => createOrShowMainWindow(),
+    },
+    {
+      label: '恢复最佳窗口分辨率',
+      click: () => resetMainWindowToOptimalBounds(),
     },
     {
       label: `复制手机访问地址 (${primaryLanUrl})`,
@@ -312,6 +454,7 @@ async function bootApp(): Promise<void> {
     envOverride: process.env.HEXWING_DATA_DIR,
   });
   const dataDir = dataDirInfo.dataDir;
+  activeDataDir = dataDir;
   const webDistDir = path.join(app.getAppPath(), 'dist', 'web');
 
   ocrService = new WindowsOcrService({

@@ -12,6 +12,7 @@ import { SimulatorModal } from './components/SimulatorModal';
 import { SiteManagerModal } from './components/SiteManagerModal';
 import { SiteTabs } from './components/SiteTabs';
 import { SiteViewer } from './components/SiteViewer';
+import { ToastHost } from './components/ToastHost';
 import { type LayoutMode, TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
@@ -100,6 +101,27 @@ export function App() {
   });
 
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  const desktopChromeClass = useMemo(() => {
+    if (typeof navigator === 'undefined') return '';
+    const ua = navigator.userAgent || '';
+    if (!ua.includes('Electron')) return '';
+    return /Mac OS X|Macintosh/i.test(ua) ? 'desktop-mac' : 'desktop-win';
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setModal((prev) => (prev === 'search' ? null : 'search'));
+      } else if (e.key === 'Escape') {
+        setModal((prev) => (prev !== null ? null : prev));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -248,7 +270,10 @@ export function App() {
     !state.ocrStatus.ready;
 
   const viewerNode = (
-    <div className="viewer-inner-stack">
+    <div
+      key={isOnHome ? 'view-home' : `view-hero-${effectiveChampionId ?? 0}`}
+      className="viewer-inner-stack view-transition-stage"
+    >
       <PinnedBuildBar
         champion={effectiveChampion}
         modules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
@@ -302,7 +327,9 @@ export function App() {
   );
 
   return (
-    <div className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'}`}>
+    <div
+      className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'} ${desktopChromeClass}`}
+    >
       <TopBar
         champion={effectiveChampion}
         isPreviewing={isPreviewing}
@@ -531,6 +558,8 @@ export function App() {
       )}
 
       {modal === 'qr' && <QrModal network={network} onClose={() => setModal(null)} />}
+
+      <ToastHost />
     </div>
   );
 }

@@ -35,6 +35,10 @@ import {
   ZH_OCR_INSTALL_COMMAND,
 } from '../electron/augmentOcr.js';
 import { resolveDesktopDataDir } from '../electron/dataDir.js';
+import {
+  computeOptimalWindowBounds,
+  resolveStartupWindowState,
+} from '../electron/windowBounds.js';
 import { buildAramHexMirrorBases } from '../server/aramhexFetch.js';
 import {
   matchAugmentChoices,
@@ -2251,4 +2255,51 @@ test('enrichProfileWithMatchDetails computes 8-metric performance averages, blue
   assert.ok(enriched.mmrEstimate.lobby.totalSamples >= 4);
   assert.equal(enriched.recentMatches[0]?.augments?.[0]?.name, '命运之武器');
   assert.ok((enriched.recentMatches[0]?.myTeamAvgMmr ?? 0) > 1800);
+});
+
+test('computeOptimalWindowBounds and resolveStartupWindowState adapt to all monitor sizes and validate saved state', () => {
+  // 2560x1600 @ 150% DPI -> 1707x1027 workArea: spacious ~1450x904 centered window
+  const wq = computeOptimalWindowBounds({ x: 0, y: 0, width: 1707, height: 1027 });
+  assert.ok(wq.width >= 1340 && wq.width <= 1460);
+  assert.ok(wq.height >= 820 && wq.height <= 920);
+  assert.equal(wq.shouldMaximize, false);
+  assert.ok(Math.abs(wq.x * 2 + wq.width - 1707) <= 2);
+
+  // 1920x1080 @ 125% DPI -> 1536x824 workArea: fills comfortably (~92% x 90%)
+  const med = computeOptimalWindowBounds({ x: 0, y: 0, width: 1536, height: 824 });
+  assert.ok(med.width >= 1380 && med.width <= 1440);
+  assert.ok(med.height >= 720 && med.height <= 760);
+  assert.equal(med.shouldMaximize, false);
+
+  // Compact laptop 1080x660 -> auto maximize
+  const compact = computeOptimalWindowBounds({ x: 0, y: 0, width: 1080, height: 660 });
+  assert.equal(compact.shouldMaximize, true);
+
+  // Off-screen saved bounds fallback to fresh optimal bounds
+  const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+  const offscreen = resolveStartupWindowState(
+    { x: 3000, y: 100, width: 1200, height: 800, userCustomized: true, displayWidth: 1920, displayHeight: 1040 },
+    primary,
+    [primary],
+  );
+  assert.equal(offscreen.usedSavedState, false);
+  assert.ok(offscreen.x >= 0 && offscreen.x < primary.width);
+
+  // Valid user-customized bounds on same display are preserved
+  const custom = resolveStartupWindowState(
+    { x: 120, y: 80, width: 1320, height: 860, userCustomized: true, displayWidth: 1920, displayHeight: 1040 },
+    primary,
+    [primary],
+  );
+  assert.equal(custom.usedSavedState, true);
+  assert.equal(custom.width, 1320);
+  assert.equal(custom.height, 860);
+
+  // Display resolution change resets to fresh optimal bounds automatically
+  const monitorSwitched = resolveStartupWindowState(
+    { x: 120, y: 80, width: 1320, height: 860, userCustomized: true, displayWidth: 1280, displayHeight: 720 },
+    primary,
+    [primary],
+  );
+  assert.equal(monitorSwitched.usedSavedState, false);
 });
