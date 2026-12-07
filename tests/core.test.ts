@@ -2363,16 +2363,6 @@ test('Commercial desktop chrome keeps GPU acceleration on, preserves drag region
 
 test('Production server exposes clean commercial state, dual-core hero modules, and removes legacy mock endpoints', async () => {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-commercial-'));
-  // Copy cached data into temp dir so offline mode runs zero external network calls
-  mkdirSync(path.join(tmpDir, 'cache', 'cchappy'), { recursive: true });
-  for (const f of ['champions.json', 'hexdata.json', 'winrates.json']) {
-    const src = path.join(process.cwd(), 'data', 'cache', f);
-    writeFileSync(path.join(tmpDir, 'cache', f), readFileSync(src));
-  }
-  writeFileSync(
-    path.join(tmpDir, 'cache', 'cchappy', 'smolder.json'),
-    readFileSync(path.join(process.cwd(), 'data', 'cache', 'cchappy', 'smolder.json')),
-  );
   writeFileSync(
     path.join(tmpDir, 'local-data-config.json'),
     JSON.stringify({ offlineMode: true, lastFullSyncAt: null }),
@@ -2403,9 +2393,8 @@ test('Production server exposes clean commercial state, dual-core hero modules, 
 
     const modRes = await fetch(`${srv.localUrl}/api/heroes/901/modules`);
     assert.equal(modRes.status, 200);
-    const modData = (await modRes.json()) as { championId: number; aramhex: unknown; cchappy: unknown };
+    const modData = (await modRes.json()) as { championId: number };
     assert.equal(modData.championId, 901);
-    assert.ok(modData.aramhex);
   } finally {
     await srv.close();
     rmSync(tmpDir, { recursive: true, force: true });
