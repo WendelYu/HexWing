@@ -2,47 +2,28 @@ import { ExternalLink, Settings2, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   AugmentRarity,
-  CanvasLayouts,
   ChampionInfo,
   HeroModulesPayload,
   LiveState,
-  LocalDataStatus,
   RaritySource,
   SiteConfig,
-  SummonerProfilePayload,
 } from '../../../shared/types';
 import { buildSiteUrl } from '../../../shared/urlBuilder';
 import { CustomCanvasView } from './CustomCanvasView';
-import { HomeDashboard } from './HomeDashboard';
 
 interface SiteViewerProps {
-  champion: ChampionInfo | null;
-  liveChampion: ChampionInfo | null;
+  champion: ChampionInfo;
   site: SiteConfig | null;
   allEnabledSites: SiteConfig[];
   resolvedUrl: string | null;
   state: LiveState;
   heroModules: HeroModulesPayload | undefined;
-  layouts: CanvasLayouts;
-  isLandscape: boolean;
-  benchChampions: ChampionInfo[];
-  championMap: Map<number, ChampionInfo>;
-  ddragonVersion: string;
-  summonerProfile: SummonerProfilePayload | null;
-  localData: LocalDataStatus | null;
   iframeReloadNonce: number;
   onSelectSite: (id: string) => void;
-  onSelectPreview: (id: number | null) => void;
-  onReturnToLive: () => void;
+  onBackToTierList: () => void;
   onRequestHeroModules: (championId: number) => void;
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
-  onSaveLayouts: (next: CanvasLayouts) => Promise<void>;
-  onResetLayouts: () => Promise<void>;
-  onRefreshSummoner: () => Promise<void>;
-  onStartRandomSim: () => void;
-  onOpenSearch: () => void;
   onOpenSites: () => void;
-  onOpenLocalData: () => void;
 }
 
 const RARITY_CN: Record<AugmentRarity, string> = {
@@ -53,32 +34,17 @@ const RARITY_CN: Record<AugmentRarity, string> = {
 
 export function SiteViewer({
   champion,
-  liveChampion,
   site,
   allEnabledSites,
   resolvedUrl,
   state,
   heroModules,
-  layouts,
-  isLandscape,
-  benchChampions,
-  championMap,
-  ddragonVersion,
-  summonerProfile,
-  localData,
   iframeReloadNonce,
   onSelectSite,
-  onSelectPreview,
-  onReturnToLive,
+  onBackToTierList,
   onRequestHeroModules,
   onSetRarity,
-  onSaveLayouts,
-  onResetLayouts,
-  onRefreshSummoner,
-  onStartRandomSim,
-  onOpenSearch,
   onOpenSites,
-  onOpenLocalData,
 }: SiteViewerProps) {
   const [loadingFrame, setLoadingFrame] = useState(false);
 
@@ -91,25 +57,6 @@ export function SiteViewer({
   }, [resolvedUrl, site?.mode, iframeReloadNonce]);
 
   const nativeSite = allEnabledSites.find((s) => s.mode === 'native');
-
-  if (!champion) {
-    return (
-      <HomeDashboard
-        state={state}
-        liveChampion={liveChampion}
-        summonerProfile={summonerProfile}
-        localData={localData}
-        championMap={championMap}
-        ddragonVersion={ddragonVersion}
-        onSelectPreview={(id) => onSelectPreview(id)}
-        onReturnToLive={onReturnToLive}
-        onRefreshSummoner={onRefreshSummoner}
-        onStartRandomSim={onStartRandomSim}
-        onOpenSearch={onOpenSearch}
-        onOpenLocalData={onOpenLocalData}
-      />
-    );
-  }
 
   if (!site) {
     return (
@@ -131,14 +78,9 @@ export function SiteViewer({
         champion={champion}
         modules={heroModules}
         state={state}
-        benchChampions={benchChampions}
-        layouts={layouts}
-        isLandscape={isLandscape}
         onRequestModules={onRequestHeroModules}
-        onSelectPreview={onSelectPreview}
+        onBackToTierList={onBackToTierList}
         onSetRarity={(rarity, source) => onSetRarity(rarity, source)}
-        onSaveLayouts={onSaveLayouts}
-        onResetLayouts={onResetLayouts}
       />
     );
   }
@@ -160,7 +102,7 @@ export function SiteViewer({
           >
             <Sparkles size={13} />
             <span>
-              已识别【{RARITY_CN[state.activeRarity]}】海克斯 · 点此秒切自由拼装画布只看
+              已识别【{RARITY_CN[state.activeRarity]}】海克斯 · 点此秒切双核攻略工作台只看
               {RARITY_CN[state.activeRarity]}
             </span>
           </button>

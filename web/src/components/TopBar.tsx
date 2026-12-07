@@ -1,66 +1,50 @@
 import {
-  Database,
-  Download,
-  FlaskConical,
-  Home,
-  MonitorSmartphone,
+  CloudDownload,
+  Crown,
+  Gauge,
   QrCode,
-  RotateCw,
   ScanSearch,
   Search,
-  Settings2,
-  Smartphone,
   Sun,
+  Swords,
 } from 'lucide-react';
 import type { ChampionInfo, LiveState, LocalDataStatus, UpdateState } from '../../../shared/types';
 
-export type LayoutMode = 'auto' | 'portrait' | 'landscape';
+export type AppNavView = 'home' | 'tiers' | 'champion' | 'downloads';
 
 interface TopBarProps {
+  activeView: AppNavView;
   champion: ChampionInfo | null;
-  isPreviewing: boolean;
-  isOnHome: boolean;
+  liveChampion: ChampionInfo | null;
   state: LiveState;
   update: UpdateState;
   localData: LocalDataStatus | null;
   wsConnected: boolean;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
-  layoutMode: LayoutMode;
-  isLandscape: boolean;
-  onGoHome: () => void;
-  onCycleLayoutMode: () => void;
+  isDesktopClient: boolean;
+  onSelectView: (view: AppNavView) => void;
   onToggleWakeLock: () => void;
   onOpenSearch: () => void;
   onOpenOcrSetup: () => void;
-  onOpenSimulator: () => void;
-  onOpenLocalData: () => void;
-  onOpenSites: () => void;
-  onOpenUpdate: () => void;
   onOpenQr: () => void;
 }
 
 export function TopBar({
+  activeView,
   champion,
-  isPreviewing,
-  isOnHome,
+  liveChampion,
   state,
   update,
   localData,
   wsConnected,
   wakeLockActive,
   wakeLockSupported,
-  layoutMode,
-  isLandscape,
-  onGoHome,
-  onCycleLayoutMode,
+  isDesktopClient,
+  onSelectView,
   onToggleWakeLock,
   onOpenSearch,
   onOpenOcrSetup,
-  onOpenSimulator,
-  onOpenLocalData,
-  onOpenSites,
-  onOpenUpdate,
   onOpenQr,
 }: TopBarProps) {
   let dotClass = 'idle';
@@ -68,61 +52,46 @@ export function TopBar({
 
   if (!wsConnected) {
     dotClass = 'idle';
-    statusText = '正在重连服务...';
-  } else if (state.phase === 'Simulated') {
-    dotClass = 'sim';
-    statusText = '模拟测试模式';
+    statusText = '正在重连本地服务...';
   } else if (state.phase === 'InGame') {
     dotClass = 'live';
-    statusText = state.source === 'lcu' ? '对局加载 / 进行中 · LCU' : '对局进行中 · Live API';
+    statusText = state.playerLevel
+      ? `对局进行中 · Lv.${state.playerLevel}`
+      : '对局进行中';
   } else if (state.phase === 'ChampSelect') {
     dotClass = 'live';
-    statusText = '选人阶段 · LCU';
+    statusText = '选人阶段 · 自动同步中';
   } else if (state.lcuConnected) {
     dotClass = 'lcu';
-    statusText = '客户端已连接 · 待机中';
+    statusText = '客户端已连接';
   } else if (state.connectionHint) {
-    dotClass = 'sim';
-    statusText = '检测到客户端（点右上扫描图标查看连接状态）';
+    dotClass = 'lcu';
+    statusText = '检测到客户端（点局内助手查看权限）';
   }
 
-  const hasUpdateDot =
+  const hasUpdateBadge =
     update.status === 'available' ||
     update.status === 'downloading' ||
     update.status === 'downloaded';
+
+  const isSyncingData = Boolean(localData?.syncing);
 
   const needsOcrAttention =
     state.ocrStatus.platform === 'win32' &&
     !state.ocrStatus.checking &&
     !state.ocrStatus.ready;
 
-  const layoutLabel =
-    layoutMode === 'auto'
-      ? `自适应(${isLandscape ? '横' : '竖'})`
-      : layoutMode === 'portrait'
-        ? '模拟竖屏'
-        : '模拟横屏';
+  const targetHero = champion ?? liveChampion;
 
   return (
     <header className="topbar">
-      <div className="topbar-left" onClick={onOpenSearch} role="button" tabIndex={0}>
-        {champion ? (
-          <img className="hero-avatar" src={champion.iconUrl} alt={champion.zhName} />
-        ) : (
-          <img className="hero-avatar" src="/logo.png" alt="HexWing" />
-        )}
-        <div className="hero-meta">
-          <div className="hero-name-row">
-            <span className="hero-name">
-              {champion ? champion.zhName : 'HexWing 海克斯僚机'}
-            </span>
-            {isPreviewing && <span className="wr-pill">预览中</span>}
-            {champion?.winRate !== undefined && (
-              <span className="wr-pill">
-                {(champion.winRate * 100).toFixed(1)}%
-                {champion.rank ? ` · #${champion.rank}` : ''}
-              </span>
-            )}
+      {/* Brand + Live Status (Draggable on desktop) */}
+      <div className="topbar-brand">
+        <img className="topbar-logo" src="/logo.png" alt="HexWing" draggable={false} />
+        <div className="topbar-brand-meta">
+          <div className="topbar-brand-row">
+            <span className="topbar-brand-name">HexWing</span>
+            <span className="topbar-brand-sub">海克斯僚机</span>
           </div>
           <div className="status-row">
             <span className={`status-dot ${dotClass}`} />
@@ -131,98 +100,120 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="topbar-actions">
+      {/* Primary Commercial Navigation Tabs */}
+      <nav className="topbar-nav" aria-label="主导航">
         <button
           type="button"
-          className={`home-nav-btn ${isOnHome ? 'active' : ''}`}
-          onClick={onGoHome}
-          title="返回软件首页查看个人胜率与近期战绩"
+          className={`topbar-nav-tab ${activeView === 'home' ? 'active' : ''}`}
+          onClick={() => onSelectView('home')}
         >
-          <Home size={14} />
-          <span>首页战绩</span>
+          <Gauge size={14} />
+          <span>战绩与隐藏分</span>
         </button>
+
         <button
           type="button"
-          className={`layout-mode-btn ${layoutMode !== 'auto' ? 'active' : ''}`}
-          onClick={onCycleLayoutMode}
-          title="切换：自适应 / 模拟手机竖屏 (390×844) / 模拟手机横屏 (844×390)"
+          className={`topbar-nav-tab ${activeView === 'tiers' ? 'active' : ''}`}
+          onClick={() => onSelectView('tiers')}
         >
-          {layoutMode === 'landscape' ? (
-            <MonitorSmartphone size={15} />
-          ) : layoutMode === 'portrait' ? (
-            <Smartphone size={15} />
+          <Crown size={14} />
+          <span>英雄梯度榜</span>
+        </button>
+
+        <button
+          type="button"
+          className={`topbar-nav-tab ${activeView === 'champion' ? 'active' : ''} ${liveChampion ? 'has-live' : ''}`}
+          onClick={() => {
+            if (targetHero) {
+              onSelectView('champion');
+            } else {
+              onOpenSearch();
+            }
+          }}
+          title={
+            targetHero
+              ? `查看 ${targetHero.zhName} 的海克斯强化与出装攻略`
+              : '点击搜索并查看任意英雄攻略'
+          }
+        >
+          {targetHero ? (
+            <img className="topbar-tab-avatar" src={targetHero.iconUrl} alt={targetHero.zhName} />
           ) : (
-            <RotateCw size={15} />
+            <Swords size={14} />
           )}
-          <span className="layout-mode-text">{layoutLabel}</span>
+          <span>{targetHero ? `${targetHero.zhName} 攻略` : '英雄攻略'}</span>
+          {targetHero?.winRate !== undefined && (
+            <em className="topbar-tab-wr">{(targetHero.winRate * 100).toFixed(1)}%</em>
+          )}
         </button>
-        {wakeLockSupported && (
-          <button
-            type="button"
-            className={`icon-btn ${wakeLockActive ? 'active' : ''}`}
-            onClick={onToggleWakeLock}
-            title={wakeLockActive ? '常亮已开启（点击关闭）' : '开启屏幕常亮'}
-          >
-            <Sun size={17} />
-          </button>
-        )}
+
+        <button
+          type="button"
+          className={`topbar-nav-tab ${activeView === 'downloads' ? 'active' : ''}`}
+          onClick={() => onSelectView('downloads')}
+          title="客户端版本在线更新、全英雄离线数据包下载与数据源管理"
+        >
+          <CloudDownload size={14} />
+          <span>
+            {update.status === 'downloading'
+              ? `下载更新 ${update.percent ?? 0}%`
+              : isSyncingData
+                ? '同步数据中'
+                : '下载与更新'}
+          </span>
+          {(hasUpdateBadge || isSyncingData) && <span className="topbar-tab-dot" />}
+        </button>
+      </nav>
+
+      {/* Dedicated Unobstructed Native Window Drag Zone */}
+      <div className="topbar-drag-spacer" aria-hidden="true" />
+
+      {/* Right Quick Utilities (Safely clear of Windows native caption controls) */}
+      <div className="topbar-actions">
         <button
           type="button"
           className="topbar-search-pill"
           onClick={onOpenSearch}
-          title="快速搜索或切换英雄 (Ctrl+K)"
+          title="快速搜索或切换英雄攻略 (Ctrl+K)"
         >
-          <Search size={15} />
+          <Search size={14} />
           <span className="topbar-search-txt">搜英雄</span>
           <kbd className="topbar-kbd">Ctrl K</kbd>
         </button>
+
         <button
           type="button"
-          className={`icon-btn icon-btn-badge ${state.autoOcrEnabled && state.ocrStatus.ready ? 'active' : ''}`}
+          className={`topbar-util-btn ${state.autoOcrEnabled && state.ocrStatus.ready ? 'active' : ''}`}
           onClick={onOpenOcrSetup}
-          title="海克斯自动识别与 OCR 环境设置"
+          title="海克斯自动识图、局内悬浮窗位置与快捷键设置"
         >
-          <ScanSearch size={17} />
-          {needsOcrAttention && <span className="update-badge-dot" style={{ background: '#fbbf24' }} />}
-        </button>
-        <button
-          type="button"
-          className={`icon-btn ${state.simulationActive ? 'active' : ''}`}
-          onClick={onOpenSimulator}
-          title="模拟选人测试"
-        >
-          <FlaskConical size={17} />
-        </button>
-        <button
-          type="button"
-          className={`icon-btn icon-btn-badge ${localData?.offlineMode || localData?.syncing ? 'active' : ''}`}
-          onClick={onOpenLocalData}
-          title={
-            localData?.offlineMode
-              ? '数据本地化中心（当前：纯离线模式）'
-              : '数据本地化与全英雄离线缓存管理'
-          }
-        >
-          <Database size={17} />
-          {localData?.offlineMode && (
-            <span className="update-badge-dot" style={{ background: '#4ade80' }} />
+          <ScanSearch size={15} />
+          <span className="topbar-util-txt">局内助手</span>
+          {needsOcrAttention && (
+            <span className="update-badge-dot" style={{ background: '#fbbf24' }} />
           )}
         </button>
-        <button type="button" className="icon-btn" onClick={onOpenSites} title="管理大数据网站">
-          <Settings2 size={17} />
-        </button>
+
         <button
           type="button"
-          className={`icon-btn icon-btn-badge ${hasUpdateDot ? 'active' : ''}`}
-          onClick={onOpenUpdate}
-          title="在线检查更新"
+          className="topbar-util-btn"
+          onClick={onOpenQr}
+          title="手机局域网扫码开启第二副屏实时同步"
         >
-          <Download size={17} />
-          {hasUpdateDot && <span className="update-badge-dot" />}
+          <QrCode size={15} />
+          <span className="topbar-util-txt">手机副屏</span>
         </button>
-        <button type="button" className="icon-btn" onClick={onOpenQr} title="手机扫码连接">
-          <QrCode size={17} />
-        </button>
+
+        {!isDesktopClient && wakeLockSupported && (
+          <button
+            type="button"
+            className={`icon-btn ${wakeLockActive ? 'active' : ''}`}
+            onClick={onToggleWakeLock}
+            title={wakeLockActive ? '手机屏幕常亮已开启' : '开启手机屏幕常亮'}
+          >
+            <Sun size={16} />
+          </button>
+        )}
       </div>
     </header>
   );

@@ -128,7 +128,6 @@ const SOURCE_LABEL: Record<RaritySource, string> = {
   none: '',
   screen: '画面自动识别',
   hotkey: '快捷键切换',
-  simulator: '模拟触发',
   manual: '手动锁定',
 };
 
@@ -389,7 +388,7 @@ export function CanvasWidgetBody({
 
   if (type === 'bench-quick') {
     if (benchChampions.length === 0) {
-      return <div className="cw-empty">当前不在选人备选阶段（开启模拟选人可预览备选池）</div>;
+      return <div className="cw-empty">当前不在选人备选阶段</div>;
     }
     return (
       <div className="bench-scroll" style={{ paddingTop: 4 }}>

@@ -4,12 +4,12 @@ import {
   Award,
   Check,
   ChevronDown,
+  CloudDownload,
   Copy,
   Crown,
   Database,
   Download,
   ExternalLink,
-  FlaskConical,
   Gauge,
   Loader2,
   Maximize2,
@@ -79,9 +79,9 @@ interface HomeDashboardProps {
   onSelectPreview: (id: number) => void;
   onReturnToLive: () => void;
   onRefreshSummoner: () => Promise<void>;
-  onStartRandomSim: () => void;
+  onOpenTierList: () => void;
   onOpenSearch: () => void;
-  onOpenLocalData: () => void;
+  onOpenDownloads: () => void;
 }
 
 function formatDuration(sec: number): string {
@@ -139,9 +139,9 @@ export function HomeDashboard({
   onSelectPreview,
   onReturnToLive,
   onRefreshSummoner,
-  onStartRandomSim,
+  onOpenTierList,
   onOpenSearch,
-  onOpenLocalData,
+  onOpenDownloads,
 }: HomeDashboardProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
@@ -476,13 +476,7 @@ export function HomeDashboard({
               <img src={liveChampion.iconUrl} alt={liveChampion.zhName} />
               <div>
                 <div className="home-live-title">
-                  当前
-                  {state.phase === 'ChampSelect'
-                    ? '选人中'
-                    : state.phase === 'Simulated'
-                      ? '模拟测试中'
-                      : '对局进行中'}
-                  ：{liveChampion.zhName}
+                  当前{state.phase === 'ChampSelect' ? '选人中' : '对局进行中'}：{liveChampion.zhName}
                 </div>
                 <div className="home-live-sub">点击立即回到英雄大数据与出装攻略界面</div>
               </div>
@@ -662,10 +656,10 @@ export function HomeDashboard({
                   type="button"
                   className="mini-btn"
                   style={{ flex: 1, justifyContent: 'center' }}
-                  onClick={onOpenLocalData}
+                  onClick={onOpenDownloads}
                 >
                   {localData?.offlineMode ? <WifiOff size={12} /> : <Database size={12} />}
-                  数据 {cachedHeroes}/{totalHeroes}
+                  离线包 {cachedHeroes}/{totalHeroes}
                 </button>
               </div>
             </section>
@@ -1381,17 +1375,17 @@ export function HomeDashboard({
               </div>
 
               <div className="home-quick-actions">
-                <button type="button" className="primary-btn" style={{ flex: 1 }} onClick={onStartRandomSim}>
-                  <FlaskConical size={15} />
-                  开启模拟选人测试
+                <button type="button" className="primary-btn" style={{ flex: 1 }} onClick={onOpenTierList}>
+                  <Crown size={15} />
+                  查看全英雄梯度胜率榜
+                </button>
+                <button type="button" className="secondary-btn" onClick={onOpenDownloads}>
+                  <CloudDownload size={15} />
+                  在线下载与更新
                 </button>
                 <button type="button" className="secondary-btn" onClick={onOpenSearch}>
                   <Search size={15} />
-                  手动查英雄
-                </button>
-                <button type="button" className="secondary-btn" onClick={onOpenLocalData}>
-                  <Database size={15} />
-                  数据本地化管理
+                  搜英雄 (Ctrl+K)
                 </button>
               </div>
             </section>

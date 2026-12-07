@@ -5,19 +5,16 @@ import type { ChampionInfo } from '../../../shared/types';
 interface ChampionPickerModalProps {
   champions: ChampionInfo[];
   onClose: () => void;
-  onPreviewLocal: (id: number) => void;
-  onSyncAllSimulated: (id: number) => void;
+  onSelectChampion: (id: number) => void;
 }
 
 export function ChampionPickerModal({
   champions,
   onClose,
-  onPreviewLocal,
-  onSyncAllSimulated,
+  onSelectChampion,
 }: ChampionPickerModalProps) {
   const [query, setQuery] = useState('');
   const [sortByWinRate, setSortByWinRate] = useState(true);
-  const [actionMode, setActionMode] = useState<'preview' | 'simulate'>('preview');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,7 +39,7 @@ export function ChampionPickerModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3 className="modal-title">搜索 / 选择英雄</h3>
+          <h3 className="modal-title">快速搜索英雄攻略 (Ctrl+K)</h3>
           <button type="button" className="icon-btn" onClick={onClose}>
             <X size={17} />
           </button>
@@ -58,9 +55,16 @@ export function ChampionPickerModal({
               <input
                 className="field-input"
                 style={{ paddingLeft: 32 }}
-                placeholder="输入中文名、称号、英文名或 ID（如 斯莫德 / Smolder）"
+                placeholder="输入中文名、称号或英文别名，按 Enter 直达首选英雄"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filtered[0]) {
+                    e.preventDefault();
+                    onSelectChampion(filtered[0].id);
+                    onClose();
+                  }
+                }}
                 autoFocus
               />
             </div>
@@ -71,24 +75,7 @@ export function ChampionPickerModal({
               onClick={() => setSortByWinRate((v) => !v)}
             >
               <ArrowUpDown size={13} />
-              胜率榜
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className={`mini-btn ${actionMode === 'preview' ? 'active' : ''}`}
-              onClick={() => setActionMode('preview')}
-            >
-              仅本机预览
-            </button>
-            <button
-              type="button"
-              className={`mini-btn ${actionMode === 'simulate' ? 'active' : ''}`}
-              onClick={() => setActionMode('simulate')}
-            >
-              设为当前英雄并同步所有端（模拟）
+              按胜率排
             </button>
           </div>
 
@@ -99,11 +86,7 @@ export function ChampionPickerModal({
                 type="button"
                 className="champ-row-btn"
                 onClick={() => {
-                  if (actionMode === 'simulate') {
-                    onSyncAllSimulated(c.id);
-                  } else {
-                    onPreviewLocal(c.id);
-                  }
+                  onSelectChampion(c.id);
                   onClose();
                 }}
               >

@@ -32,7 +32,7 @@ export function SiteTabs({
             >
               <span>{site.name}</span>
               <span className="site-mode-tag">
-                {site.mode === 'external' ? '外链' : site.mode === 'native' ? '拼装' : ''}
+                {site.mode === 'external' ? '外链' : site.mode === 'native' ? '双核极速' : ''}
               </span>
             </button>
           );

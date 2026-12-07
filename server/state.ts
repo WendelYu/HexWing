@@ -33,16 +33,6 @@ import type { LiveClientSnapshot } from './lol/liveClient.js';
 import type { LcuSnapshot } from './lol/lcu.js';
 import { diagLogger } from './logger.js';
 
-export interface SimulationConfig {
-  enabled: boolean;
-  phase?: 'ChampSelect' | 'InGame';
-  championId: number | null;
-  benchChampionIds: number[];
-  allyChampionIds: number[];
-  enemyChampionIds: number[];
-  equippedSpellIds?: number[];
-}
-
 export class LiveStateManager {
   private lcu: LcuSnapshot = {
     connected: false,
@@ -60,16 +50,6 @@ export class LiveStateManager {
     enemyChampionIds: [],
     playerLevel: null,
     gameTime: null,
-  };
-
-  private simulation: SimulationConfig = {
-    enabled: false,
-    phase: 'ChampSelect',
-    championId: null,
-    benchChampionIds: [],
-    allyChampionIds: [],
-    enemyChampionIds: [],
-    equippedSpellIds: [],
   };
 
   private activeRarity: AugmentRarity | null = null;
@@ -134,7 +114,6 @@ export class LiveStateManager {
     const base = {
       lcuConnected: this.lcu.connected,
       liveClientConnected: this.liveClient.connected,
-      simulationActive: this.simulation.enabled,
       queueId: this.lcu.queueId,
       playerLevel,
       playerTakedowns,
@@ -159,31 +138,6 @@ export class LiveStateManager {
       champSelectOverlayEnabled: this.champSelectOverlayEnabled,
       overlayPosition: { ...this.overlayPosition },
     };
-
-    if (this.simulation.enabled) {
-      const simTeamSlots: ChampSelectTeamSlot[] = [];
-      if (this.simulation.championId) {
-        simTeamSlots.push({ cellId: 0, championId: this.simulation.championId, isLocal: true });
-      }
-      this.simulation.allyChampionIds.slice(0, 4).forEach((id, idx) => {
-        if (id > 0) simTeamSlots.push({ cellId: idx + 1, championId: id, isLocal: false });
-      });
-      return {
-        ...base,
-        phase: 'Simulated',
-        source: 'simulator',
-        currentChampionId: this.simulation.championId,
-        benchChampionIds:
-          this.simulation.phase === 'InGame' ? [] : [...this.simulation.benchChampionIds],
-        allyChampionIds: [...this.simulation.allyChampionIds],
-        enemyChampionIds: [...this.simulation.enemyChampionIds],
-        myTeamSlots: this.simulation.phase === 'InGame' ? [] : simTeamSlots,
-        equippedSpellIds: [...(this.simulation.equippedSpellIds ?? [])],
-        activeRarity: this.activeRarity,
-        raritySource: this.raritySource,
-        updatedAt: Date.now(),
-      };
-    }
 
     if (this.liveClient.connected) {
       return {
@@ -334,38 +288,10 @@ export class LiveStateManager {
     this.recomputeAndNotify();
   }
 
-  setSimulation(patch: Partial<SimulationConfig>): LiveState {
-    this.simulation = {
-      ...this.simulation,
-      ...patch,
-      benchChampionIds: patch.benchChampionIds ?? this.simulation.benchChampionIds,
-      allyChampionIds: patch.allyChampionIds ?? this.simulation.allyChampionIds,
-      enemyChampionIds: patch.enemyChampionIds ?? this.simulation.enemyChampionIds,
-      equippedSpellIds: patch.equippedSpellIds ?? this.simulation.equippedSpellIds,
-    };
-    this.recomputeAndNotify();
-    return this.currentState;
-  }
-
-  clearSimulation(): LiveState {
-    this.simulation = {
-      enabled: false,
-      phase: 'ChampSelect',
-      championId: null,
-      benchChampionIds: [],
-      allyChampionIds: [],
-      enemyChampionIds: [],
-      equippedSpellIds: [],
-    };
-    this.clearPerMatchState();
-    this.recomputeAndNotify();
-    return this.currentState;
-  }
-
   setRarity(rarity: AugmentRarity | null, source: RaritySource, stage?: AugmentStage): LiveState {
     this.activeRarity = rarity;
     this.raritySource = rarity ? source : 'none';
-    if (rarity !== null && (stage !== undefined || source === 'screen' || source === 'hotkey' || source === 'simulator')) {
+    if (rarity !== null && (stage !== undefined || source === 'screen' || source === 'hotkey')) {
       const targetStage = stage ?? this.currentStageValue();
       this.stageRarities = { ...this.stageRarities, [targetStage]: rarity };
     }

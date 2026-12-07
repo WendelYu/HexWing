@@ -1,35 +1,24 @@
-import { RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChampionInfo } from '../../shared/types';
 import { buildSiteUrl } from '../../shared/urlBuilder';
 import { BenchStrip } from './components/BenchStrip';
 import { ChampionPickerModal } from './components/ChampionPickerModal';
+import { ChampionTierHub } from './components/ChampionTierHub';
+import { DownloadCenterView } from './components/DownloadCenterView';
+import { HomeDashboard } from './components/HomeDashboard';
 import { LocalDataModal } from './components/LocalDataModal';
 import { OcrSetupModal } from './components/OcrSetupModal';
 import { PinnedBuildBar } from './components/PinnedBuildBar';
 import { QrModal } from './components/QrModal';
-import { SimulatorModal } from './components/SimulatorModal';
 import { SiteManagerModal } from './components/SiteManagerModal';
 import { SiteTabs } from './components/SiteTabs';
 import { SiteViewer } from './components/SiteViewer';
 import { ToastHost } from './components/ToastHost';
-import { type LayoutMode, TopBar } from './components/TopBar';
+import { type AppNavView, TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { useHexLink } from './hooks/useHexLink';
 
-type ModalType = 'search' | 'ocr' | 'simulator' | 'localData' | 'sites' | 'update' | 'qr' | null;
-
-const LAYOUT_MODE_KEY = 'hexwing.layoutMode';
-
-function readInitialLayoutMode(): LayoutMode {
-  try {
-    const v = localStorage.getItem(LAYOUT_MODE_KEY);
-    if (v === 'landscape' || v === 'portrait' || v === 'auto') return v;
-  } catch {
-    // Ignore storage errors.
-  }
-  return 'auto';
-}
+type ModalType = 'search' | 'ocr' | 'localData' | 'sites' | 'update' | 'qr' | null;
 
 export function App() {
   const {
@@ -48,29 +37,20 @@ export function App() {
     summonerProfile,
     wsConnected,
     heroModules,
-    layouts,
     selectSite,
     saveSites,
     addSite,
     deleteSite,
     resetSites,
-    setSimulation,
-    triggerRandomSimulation,
-    stopSimulation,
     refreshWinRates,
     checkForUpdates,
     downloadUpdate,
     installUpdate,
     setRarity,
-    setAutoDetect,
     fetchHeroModules,
-    saveLayouts,
-    resetLayouts,
     triggerOcrScan,
-    triggerSimulateOcr,
     clearOcrChoices,
     pickAugment,
-    toggleOverlay,
     setOverlayPosition,
     setChampSelectOverlayEnabled,
     setBuildGuide,
@@ -87,20 +67,19 @@ export function App() {
     refreshSummonerProfile,
   } = useHexLink();
 
-  const [previewChampionId, setPreviewChampionId] = useState<number | null>(null);
-  const [activeView, setActiveView] = useState<'home' | 'champion'>('home');
+  const [selectedChampionId, setSelectedChampionId] = useState<number | null>(null);
+  const [activeView, setActiveView] = useState<AppNavView>('home');
   const [modal, setModal] = useState<ModalType>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [dismissedOcrBanner, setDismissedOcrBanner] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readInitialLayoutMode);
-  const [viewport, setViewport] = useState<{ width: number; height: number }>(() => {
-    if (typeof window === 'undefined') return { width: 390, height: 844 };
-    return { width: window.innerWidth, height: window.innerHeight };
-  });
+  const [isWideScreen, setIsWideScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 760 : true,
+  );
 
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const prevLiveChampRef = useRef<number | null>(null);
 
   const desktopChromeClass = useMemo(() => {
     if (typeof navigator === 'undefined') return '';
@@ -109,6 +88,9 @@ export function App() {
     return /Mac OS X|Macintosh/i.test(ua) ? 'desktop-mac' : 'desktop-win';
   }, []);
 
+  const isDesktopClient = desktopChromeClass !== '';
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K quick hero search, Escape closes modals
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -123,82 +105,54 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Zero-thrash breakpoint listener: only updates React state when crossing 760px threshold!
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => {
-      setViewport({ width: window.innerWidth, height: window.innerHeight });
-    };
-    onResize();
-    window.addEventListener('resize', onResize);
-    window.addEventListener('orientationchange', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('orientationchange', onResize);
-    };
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 760px)');
+    const onChange = (ev: MediaQueryListEvent) => setIsWideScreen(ev.matches);
+    setIsWideScreen(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const autoLandscape = viewport.width >= 560 && viewport.width > viewport.height;
-  const isLandscape =
-    layoutMode === 'landscape' ? true : layoutMode === 'portrait' ? false : autoLandscape;
-
-  // Show centered phone frame when simulating portrait/landscape on a wide desktop screen.
-  const showDeviceSimFrame = layoutMode !== 'auto' && viewport.width >= 600;
-  const simDeviceWidth = layoutMode === 'landscape' ? 844 : 390;
-  const simDeviceHeight = layoutMode === 'landscape' ? 390 : 760;
-  const availWidth = Math.max(320, viewport.width - 32);
-  const availHeight = Math.max(320, viewport.height - 150);
-  const simFrameScale = showDeviceSimFrame
-    ? Math.min(1, availWidth / simDeviceWidth, availHeight / (simDeviceHeight + 30))
-    : 1;
-
-  const cycleLayoutMode = () => {
-    const next: LayoutMode =
-      layoutMode === 'auto' ? 'portrait' : layoutMode === 'portrait' ? 'landscape' : 'auto';
-    setLayoutMode(next);
-    try {
-      localStorage.setItem(LAYOUT_MODE_KEY, next);
-    } catch {
-      // Ignore storage errors.
-    }
-  };
-
-  // Reset local bench/search preview whenever the live game champion changes.
+  // Automatically jump to live champion strategy when entering ChampSelect or InGame
   useEffect(() => {
-    setPreviewChampionId(null);
-    if (state.currentChampionId) {
+    const prevLive = prevLiveChampRef.current;
+    const nextLive = state.currentChampionId;
+    prevLiveChampRef.current = nextLive;
+
+    if (nextLive && nextLive !== prevLive) {
+      setSelectedChampionId(nextLive);
       setActiveView('champion');
-    } else {
-      setActiveView('home');
+    } else if (!nextLive && prevLive) {
+      // Match finished: return cleanly to Home analytics if user was viewing the live match hero
+      setSelectedChampionId((cur) => (cur === prevLive ? null : cur));
+      setActiveView((cur) => (cur === 'champion' ? 'home' : cur));
     }
   }, [state.currentChampionId]);
 
-  const handleSelectPreview = (id: number | null) => {
-    setPreviewChampionId(id);
-    if (id !== null || state.currentChampionId !== null) {
-      setActiveView('champion');
-    } else {
-      setActiveView('home');
+  const handleSelectChampion = (id: number | null) => {
+    if (id === null) {
+      if (state.currentChampionId) {
+        setSelectedChampionId(state.currentChampionId);
+        setActiveView('champion');
+      } else {
+        setSelectedChampionId(null);
+        setActiveView('tiers');
+      }
+      return;
     }
-  };
-
-  const handleGoHome = () => {
-    setPreviewChampionId(null);
-    setActiveView('home');
+    setSelectedChampionId(id);
+    setActiveView('champion');
   };
 
   const liveChampion = state.currentChampionId
     ? championMap.get(state.currentChampionId) ?? null
     : null;
-  const effectiveChampionId = previewChampionId ?? state.currentChampionId;
-  const effectiveChampion =
-    activeView === 'home'
-      ? null
-      : effectiveChampionId
-        ? championMap.get(effectiveChampionId) ?? null
-        : null;
-  const isOnHome = activeView === 'home' || !effectiveChampion;
-  const isPreviewing =
-    !isOnHome && previewChampionId !== null && previewChampionId !== state.currentChampionId;
+  const effectiveChampionId = selectedChampionId ?? state.currentChampionId;
+  const effectiveChampion = effectiveChampionId
+    ? championMap.get(effectiveChampionId) ?? null
+    : null;
 
   const resolvedUrl = useMemo(() => {
     if (!effectiveChampion || !activeSite) return null;
@@ -224,11 +178,7 @@ export function App() {
   }, [championMap, state.benchChampionIds, state.currentChampionId]);
 
   const sampleChampion = useMemo(
-    () =>
-      effectiveChampion ??
-      championMap.get(901) ??
-      champions[0] ??
-      null,
+    () => effectiveChampion ?? championMap.get(901) ?? champions[0] ?? null,
     [championMap, champions, effectiveChampion],
   );
 
@@ -245,7 +195,12 @@ export function App() {
     try {
       const sentinel = await (
         navigator as unknown as {
-          wakeLock: { request: (type: 'screen') => Promise<{ release: () => Promise<void>; addEventListener: (e: string, cb: () => void) => void }> };
+          wakeLock: {
+            request: (type: 'screen') => Promise<{
+              release: () => Promise<void>;
+              addEventListener: (e: string, cb: () => void) => void;
+            }>;
+          };
         }
       ).wakeLock.request('screen');
       sentinel.addEventListener('release', () => {
@@ -261,6 +216,7 @@ export function App() {
 
   const showUpdateBanner =
     !dismissedUpdateBanner &&
+    activeView !== 'downloads' &&
     (update.status === 'available' || update.status === 'downloaded');
 
   const showOcrSetupBanner =
@@ -269,88 +225,33 @@ export function App() {
     !state.ocrStatus.checking &&
     !state.ocrStatus.ready;
 
-  const viewerNode = (
-    <div
-      key={isOnHome ? 'view-home' : `view-hero-${effectiveChampionId ?? 0}`}
-      className="viewer-inner-stack view-transition-stage"
-    >
-      <PinnedBuildBar
-        champion={effectiveChampion}
-        modules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
-        state={state}
-        onRequestModules={(id) => {
-          void fetchHeroModules(id);
-        }}
-        onChangeGuide={setBuildGuide}
-        onTriggerOcr={triggerOcrScan}
-        onClearChoices={clearOcrChoices}
-        onPickAugment={pickAugment}
-        onSetRarity={(rarity, source, stage) => {
-          void setRarity(rarity, source, stage);
-        }}
-        onOpenOcrSetup={() => setModal('ocr')}
-      />
-      <SiteViewer
-        champion={effectiveChampion}
-        liveChampion={liveChampion}
-        site={activeSite}
-        allEnabledSites={enabledSites}
-        resolvedUrl={resolvedUrl}
-        state={state}
-        heroModules={effectiveChampion ? heroModules[effectiveChampion.id] : undefined}
-        layouts={layouts}
-        isLandscape={isLandscape}
-        benchChampions={benchChampions}
-        championMap={championMap}
-        ddragonVersion={championVersion}
-        summonerProfile={summonerProfile}
-        localData={localData}
-        iframeReloadNonce={iframeReloadNonce}
-        onSelectSite={selectSite}
-        onSelectPreview={handleSelectPreview}
-        onReturnToLive={() => setActiveView('champion')}
-        onRequestHeroModules={(id) => {
-          void fetchHeroModules(id);
-        }}
-        onSetRarity={(rarity, source) => {
-          void setRarity(rarity, source);
-        }}
-        onSaveLayouts={saveLayouts}
-        onResetLayouts={resetLayouts}
-        onRefreshSummoner={refreshSummonerProfile}
-        onStartRandomSim={() => void triggerRandomSimulation()}
-        onOpenSearch={() => setModal('search')}
-        onOpenSites={() => setModal('sites')}
-        onOpenLocalData={() => setModal('localData')}
-      />
-    </div>
-  );
+  const isChampionView = activeView === 'champion' && effectiveChampion !== null;
 
   return (
     <div
-      className={`app-shell ${isLandscape ? 'layout-landscape' : 'layout-portrait'} ${desktopChromeClass}`}
+      className={`app-shell ${isWideScreen ? 'layout-landscape' : 'layout-portrait'} ${desktopChromeClass}`}
     >
       <TopBar
+        activeView={isChampionView ? 'champion' : activeView === 'champion' ? 'tiers' : activeView}
         champion={effectiveChampion}
-        isPreviewing={isPreviewing}
-        isOnHome={isOnHome}
+        liveChampion={liveChampion}
         state={state}
         update={update}
         localData={localData}
         wsConnected={wsConnected}
         wakeLockActive={wakeLockActive}
         wakeLockSupported={wakeLockSupported}
-        layoutMode={layoutMode}
-        isLandscape={isLandscape}
-        onGoHome={handleGoHome}
-        onCycleLayoutMode={cycleLayoutMode}
+        isDesktopClient={isDesktopClient}
+        onSelectView={(view) => {
+          if (view === 'champion' && !effectiveChampion) {
+            setActiveView('tiers');
+          } else {
+            setActiveView(view);
+          }
+        }}
         onToggleWakeLock={() => void toggleWakeLock()}
         onOpenSearch={() => setModal('search')}
         onOpenOcrSetup={() => setModal('ocr')}
-        onOpenSimulator={() => setModal('simulator')}
-        onOpenLocalData={() => setModal('localData')}
-        onOpenSites={() => setModal('sites')}
-        onOpenUpdate={() => setModal('update')}
         onOpenQr={() => setModal('qr')}
       />
 
@@ -358,19 +259,23 @@ export function App() {
         <div className="update-banner">
           <span>
             {update.status === 'downloaded'
-              ? `HexWing v${update.latestVersion} 已下载完成，可立即安装`
-              : `发现 HexWing 新版本 v${update.latestVersion}，支持应用内在线更新`}
+              ? `HexWing v${update.latestVersion} 已下载就绪，可一键静默升级并完整保留本地数据`
+              : `发现新版本 v${update.latestVersion}，支持高速在线下载与一键覆盖升级`}
           </span>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button type="button" className="mini-btn active" onClick={() => setModal('update')}>
-              查看更新
+            <button
+              type="button"
+              className="mini-btn active"
+              onClick={() => setActiveView('downloads')}
+            >
+              前往在线更新
             </button>
             <button
               type="button"
               className="mini-btn"
               onClick={() => setDismissedUpdateBanner(true)}
             >
-              忽略
+              稍后提醒
             </button>
           </div>
         </div>
@@ -379,7 +284,7 @@ export function App() {
       {showOcrSetupBanner && (
         <div className="ocr-banner">
           <span>
-            当前电脑尚未检测到简体中文 OCR 组件，自动识别海克斯三选一需先安装该组件
+            当前电脑尚未检测到简体中文 OCR 组件，局内海克斯三选一免按键自动识别需先安装该组件
           </span>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button type="button" className="mini-btn active" onClick={() => setModal('ocr')}>
@@ -396,7 +301,7 @@ export function App() {
         </div>
       )}
 
-      {!isOnHome && (
+      {isChampionView && (
         <SiteTabs
           sites={enabledSites}
           activeSite={activeSite}
@@ -406,83 +311,115 @@ export function App() {
         />
       )}
 
-      {!isOnHome && (
+      {isChampionView && benchChampions.length > 0 && (
         <BenchStrip
           currentChampionId={state.currentChampionId}
           benchChampionIds={state.benchChampionIds}
-          previewChampionId={previewChampionId}
+          previewChampionId={
+            effectiveChampion.id !== state.currentChampionId ? effectiveChampion.id : null
+          }
           championMap={championMap}
-          onSelectPreview={handleSelectPreview}
+          onSelectPreview={handleSelectChampion}
         />
       )}
 
       <main className="viewer-area">
-        {showDeviceSimFrame ? (
-          <div className="sim-stage">
-            <div
-              className="sim-device-shell"
-              style={{
-                width: `${simDeviceWidth}px`,
-                height: `${simDeviceHeight + 32}px`,
-                transform: simFrameScale < 1 ? `scale(${simFrameScale})` : undefined,
+        <div className="viewer-inner-stack">
+          {isChampionView ? (
+            <>
+              <PinnedBuildBar
+                champion={effectiveChampion}
+                modules={heroModules[effectiveChampion.id]}
+                state={state}
+                onRequestModules={(id) => {
+                  void fetchHeroModules(id);
+                }}
+                onChangeGuide={setBuildGuide}
+                onTriggerOcr={triggerOcrScan}
+                onClearChoices={clearOcrChoices}
+                onPickAugment={pickAugment}
+                onSetRarity={(rarity, source, stage) => {
+                  void setRarity(rarity, source, stage);
+                }}
+                onOpenOcrSetup={() => setModal('ocr')}
+              />
+              <SiteViewer
+                champion={effectiveChampion}
+                site={activeSite}
+                allEnabledSites={enabledSites}
+                resolvedUrl={resolvedUrl}
+                state={state}
+                heroModules={heroModules[effectiveChampion.id]}
+                iframeReloadNonce={iframeReloadNonce}
+                onSelectSite={selectSite}
+                onBackToTierList={() => setActiveView('tiers')}
+                onRequestHeroModules={(id) => {
+                  void fetchHeroModules(id);
+                }}
+                onSetRarity={(rarity, source) => {
+                  void setRarity(rarity, source);
+                }}
+                onOpenSites={() => setModal('sites')}
+              />
+            </>
+          ) : activeView === 'tiers' || activeView === 'champion' ? (
+            <ChampionTierHub
+              champions={champions}
+              benchChampions={benchChampions}
+              state={state}
+              hasWinRates={hasWinRates}
+              winRatePatch={winRatePatch}
+              onSelectChampion={(id) => handleSelectChampion(id)}
+              onRefreshWinRates={refreshWinRates}
+            />
+          ) : activeView === 'downloads' ? (
+            <DownloadCenterView
+              update={update}
+              localData={localData}
+              state={state}
+              hasWinRates={hasWinRates}
+              winRatePatch={winRatePatch}
+              onCheckUpdate={checkForUpdates}
+              onDownloadUpdate={downloadUpdate}
+              onInstallUpdate={installUpdate}
+              onStartLocalSync={startLocalDataSync}
+              onCancelLocalSync={cancelLocalDataSync}
+              onSetOfflineMode={setOfflineMode}
+              onOpenCacheDir={openLocalCacheDir}
+              onRefreshWinRates={refreshWinRates}
+              onToggleChampSelectOverlay={setChampSelectOverlayEnabled}
+              onOpenOcrSetup={() => setModal('ocr')}
+              onOpenSites={() => setModal('sites')}
+            />
+          ) : (
+            <HomeDashboard
+              state={state}
+              liveChampion={liveChampion}
+              summonerProfile={summonerProfile}
+              localData={localData}
+              championMap={championMap}
+              ddragonVersion={championVersion}
+              onSelectPreview={(id) => handleSelectChampion(id)}
+              onReturnToLive={() => {
+                if (state.currentChampionId) {
+                  setSelectedChampionId(state.currentChampionId);
+                  setActiveView('champion');
+                }
               }}
-            >
-              <div className="sim-device-bezel">
-                <span>
-                  {layoutMode === 'landscape'
-                    ? `手机横屏模拟 (${simDeviceWidth}×${simDeviceHeight})`
-                    : `手机竖屏模拟 (${simDeviceWidth}×${simDeviceHeight})`}
-                </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="mini-btn active"
-                    onClick={() => {
-                      const next: LayoutMode = layoutMode === 'landscape' ? 'portrait' : 'landscape';
-                      setLayoutMode(next);
-                      try {
-                        localStorage.setItem(LAYOUT_MODE_KEY, next);
-                      } catch {}
-                    }}
-                  >
-                    <RotateCw size={11} />
-                    切换{layoutMode === 'landscape' ? '竖屏' : '横屏'}
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => {
-                      setLayoutMode('auto');
-                      try {
-                        localStorage.setItem(LAYOUT_MODE_KEY, 'auto');
-                      } catch {}
-                    }}
-                  >
-                    退出模拟
-                  </button>
-                </div>
-              </div>
-              <div className="sim-device-viewport">{viewerNode}</div>
-            </div>
-          </div>
-        ) : (
-          viewerNode
-        )}
+              onRefreshSummoner={refreshSummonerProfile}
+              onOpenTierList={() => setActiveView('tiers')}
+              onOpenSearch={() => setModal('search')}
+              onOpenDownloads={() => setActiveView('downloads')}
+            />
+          )}
+        </div>
       </main>
 
       {modal === 'search' && (
         <ChampionPickerModal
           champions={champions}
           onClose={() => setModal(null)}
-          onPreviewLocal={(id) => handleSelectPreview(id)}
-          onSyncAllSimulated={(id) =>
-            void setSimulation({
-              enabled: true,
-              phase: 'ChampSelect',
-              championId: id,
-              benchChampionIds: state.benchChampionIds,
-            })
-          }
+          onSelectChampion={(id) => handleSelectChampion(id)}
         />
       )}
 
@@ -498,24 +435,6 @@ export function App() {
           onResetHotkeys={resetHotkeys}
           onRefreshConnection={refreshConnection}
           onSetOverlayPosition={setOverlayPosition}
-        />
-      )}
-
-      {modal === 'simulator' && (
-        <SimulatorModal
-          state={state}
-          champions={champions}
-          championMap={championMap}
-          onClose={() => setModal(null)}
-          onRandomSim={triggerRandomSimulation}
-          onUpdateSim={setSimulation}
-          onStopSim={stopSimulation}
-          onSetRarity={setRarity}
-          onSetAutoDetect={setAutoDetect}
-          onSimulateOcr={triggerSimulateOcr}
-          onToggleOverlay={toggleOverlay}
-          onToggleAutoOcr={setAutoOcrEnabled}
-          onOpenOcrSetup={() => setModal('ocr')}
         />
       )}
 

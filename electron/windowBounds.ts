@@ -125,6 +125,18 @@ export function resolveStartupWindowState(
     };
   }
 
+  // Upgrade legacy narrow mobile-sized saved windows (<900px) on roomy desktop monitors
+  if (primaryWorkArea.width >= 1020 && saved.width < 900) {
+    return {
+      x: optimal.x,
+      y: optimal.y,
+      width: optimal.width,
+      height: optimal.height,
+      maximize: optimal.shouldMaximize,
+      usedSavedState: false,
+    };
+  }
+
   const clampedW = Math.min(primaryWorkArea.width, Math.max(MIN_WINDOW_WIDTH, Math.round(saved.width)));
   const clampedH = Math.min(primaryWorkArea.height, Math.max(MIN_WINDOW_HEIGHT, Math.round(saved.height)));
   const candidate: WindowRect = {

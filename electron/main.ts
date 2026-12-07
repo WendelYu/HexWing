@@ -28,8 +28,8 @@ import {
   saveWindowState,
 } from './windowBounds.js';
 
-// Disable Chromium GPU acceleration so HexWing never competes with LoL's DirectX FPS.
-app.disableHardwareAcceleration();
+// Keep Chromium GPU hardware compositing enabled so desktop scrolling, dragging, and charts run at native 60-144Hz without CPU software-rasterizer lag.
+// Background throttling on the main window ensures 0% GPU/CPU contention while LoL is in the foreground.
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -118,8 +118,8 @@ function createOrShowMainWindow(): void {
     y: launch.y,
     width: launch.width,
     height: launch.height,
-    minWidth: 420,
-    minHeight: 540,
+    minWidth: Math.min(960, primaryWorkArea.width),
+    minHeight: Math.min(620, primaryWorkArea.height),
     show: false,
     backgroundColor: '#0b0f17',
     title: 'HexWing · 海克斯僚机',
@@ -129,8 +129,8 @@ function createOrShowMainWindow(): void {
       ? {
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
-            color: '#0e1523',
-            symbolColor: '#cbd5e1',
+            color: '#0d1320',
+            symbolColor: '#e2e8f0',
             height: 52,
           },
         }
@@ -140,6 +140,7 @@ function createOrShowMainWindow(): void {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
     },
   });
 

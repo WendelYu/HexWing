@@ -1203,7 +1203,7 @@
       }
 
       function resolveSpellReminder(curState, mod) {
-        if (!curState || (curState.phase !== 'ChampSelect' && curState.phase !== 'Simulated')) return null;
+        if (!curState || curState.phase !== 'ChampSelect') return null;
         var eqRaw = curState.equippedSpellIds || [];
         var eqIds = [];
         for (var i = 0; i < eqRaw.length; i++) {

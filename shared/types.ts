@@ -25,7 +25,7 @@ export interface SiteConfig {
   slugOverrides?: Record<string, string>;
 }
 
-export type GamePhase = 'Idle' | 'ChampSelect' | 'InGame' | 'Simulated';
+export type GamePhase = 'Idle' | 'ChampSelect' | 'InGame';
 
 export type AugmentRarity = 'prismatic' | 'gold' | 'silver';
 
@@ -33,7 +33,7 @@ export type AugmentStage = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type StageRarityMap = Partial<Record<AugmentStage, AugmentRarity>>;
 
-export type RaritySource = 'none' | 'screen' | 'hotkey' | 'simulator' | 'manual';
+export type RaritySource = 'none' | 'screen' | 'hotkey' | 'manual';
 
 export type OverlayDockMode = 'right' | 'left' | 'custom';
 
@@ -113,10 +113,9 @@ export interface ChampSelectTeamSlot {
 
 export interface LiveState {
   phase: GamePhase;
-  source: 'none' | 'lcu' | 'liveclient' | 'simulator';
+  source: 'none' | 'lcu' | 'liveclient';
   lcuConnected: boolean;
   liveClientConnected: boolean;
-  simulationActive: boolean;
   currentChampionId: number | null;
   playerLevel: number | null;
   playerTakedowns?: number | null;
@@ -251,6 +250,8 @@ export interface UpdateState {
   latestVersion?: string;
   releaseNotes?: string;
   releaseUrl: string;
+  directDownloadUrl?: string;
+  mirrorDownloadUrl?: string;
   percent?: number;
   transferredBytes?: number;
   totalBytes?: number;

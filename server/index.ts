@@ -151,7 +151,8 @@ async function listenWithPortRetry(
         server.once('listening', onListening);
         server.listen(candidatePort, host);
       });
-      return candidatePort;
+      const addr = server.address();
+      return addr && typeof addr === 'object' ? addr.port : candidatePort;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'EADDRINUSE' && offset < maxAttempts) {
@@ -382,7 +383,7 @@ export async function startHexWingServer(
 
   const runOcrScan = async (): Promise<LiveState> => {
     if (!options.onTriggerOcrScan) {
-      return stateManager.setOcrError('当前在命令行模式下运行，请使用桌面版自动识别 / 按 Alt+Q 识别或点击“模拟识别三选一”');
+      return stateManager.setOcrError('当前在命令行模式下运行，请使用 HexWing 桌面客户端进行自动或快捷键海克斯识别');
     }
     if (stateManager.getState().ocrBusy) {
       return stateManager.getState();
@@ -443,7 +444,7 @@ export async function startHexWingServer(
 
   const handleAutoOcrResult = async (scan: OcrScanInput): Promise<boolean> => {
     const cur = stateManager.getState();
-    if (cur.phase !== 'InGame' || cur.simulationActive || !cur.currentChampionId) {
+    if (cur.phase !== 'InGame' || !cur.currentChampionId) {
       return false;
     }
     if (scan.lines.length === 0) {
@@ -631,51 +632,6 @@ export async function startHexWingServer(
     const state = stateManager.setHotkeys(hotkeys);
     const warnings = options.onHotkeysChanged?.(hotkeys) ?? [];
     res.json({ hotkeys, state, warnings });
-  });
-
-  app.post('/api/ocr/simulate', async (req, res) => {
-    const body = (req.body ?? {}) as { rarity?: AugmentRarity; count?: 3 | 4 };
-    const cardCount: 3 | 4 = body.count === 4 ? 4 : 3;
-    const currentId = stateManager.getState().currentChampionId ?? 901;
-    const champ = registry.getById(currentId) ?? registry.getAll()[0];
-    if (!champ) {
-      res.status(400).json({ error: 'No champion available' });
-      return;
-    }
-    if (!stateManager.getState().currentChampionId) {
-      stateManager.setSimulation({ enabled: true, phase: 'InGame', championId: champ.id });
-    }
-    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
-    const cchappy = await cchappyStore.getHeroData(champ);
-    const rarities: AugmentRarity[] = ['prismatic', 'gold', 'silver'];
-    const targetRarity =
-      body.rarity && rarities.includes(body.rarity)
-        ? body.rarity
-        : rarities[Math.floor(Math.random() * rarities.length)];
-    const pool = [...(aramhex?.augments[targetRarity] ?? [])];
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
-    }
-    const sample = pool.slice(0, cardCount);
-    const cx3 = [0.25, 0.5, 0.75];
-    const cx4 = [0.21, 0.4, 0.6, 0.79];
-    const lines: OcrTextLine[] = sample.map((a, idx) => ({
-      text: a.name,
-      cx: (cardCount === 4 ? cx4 : cx3)[idx] ?? 0.5,
-    }));
-    const { choices, inferredRarity, cardCount: matchedCount } = matchAugmentChoices(
-      lines,
-      aramhex,
-      cchappy,
-    );
-    const state = stateManager.setDetectedChoices(
-      choices,
-      inferredRarity ?? targetRarity,
-      'simulator',
-      matchedCount,
-    );
-    res.json({ state });
   });
 
   app.post('/api/ocr/clear', (_req, res) => {
@@ -920,13 +876,13 @@ export async function startHexWingServer(
         if (raw) rawByGameId.set(gid, raw);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(5, missingIds.length) }, () => fetchWorker()));
+    await Promise.all(Array.from({ length: Math.min(3, missingIds.length) }, () => fetchWorker()));
 
-    // 2. Optionally probe ranked tiers of lobby players from the latest 6 matches for real lobby MMR!
+    // 2. Optionally probe ranked tiers of lobby players from the latest 5 matches for real lobby MMR!
     const puuidMmrMap = new Map<string, { mmr: number; tierCn: string }>();
     if (probeLobbyRanked) {
       const puuidSet = new Set<string>();
-      for (const gid of gameIds.slice(0, 6)) {
+      for (const gid of gameIds.slice(0, 5)) {
         const raw = rawByGameId.get(gid);
         if (raw?.participantIdentities) {
           for (const ident of raw.participantIdentities) {
@@ -946,7 +902,7 @@ export async function startHexWingServer(
           }
         }
       }
-      const puuids = Array.from(puuidSet).slice(0, 36);
+      const puuids = Array.from(puuidSet).slice(0, 28);
       let pCursor = 0;
       const rankWorker = async () => {
         while (pCursor < puuids.length) {
@@ -957,7 +913,7 @@ export async function startHexWingServer(
           if (est) puuidMmrMap.set(puuid, est);
         }
       };
-      await Promise.all(Array.from({ length: Math.min(6, puuids.length) }, () => rankWorker()));
+      await Promise.all(Array.from({ length: Math.min(3, puuids.length) }, () => rankWorker()));
     }
 
     // 3. Build & cache newly fetched match details
@@ -1012,14 +968,36 @@ export async function startHexWingServer(
     try {
       const fetched = await lcuWatcher.fetchSummonerAndMatches();
       if (fetched) {
-        const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
+        // Stage 1: Instant broadcast using already-cached match details (<50ms) so UI never waits!
+        const cachedOnly = new Map<number, NonNullable<ReturnType<typeof buildMatchDetail>>>();
+        const gameIds = fetched.matches
+          .map((m) => Number(m.gameId) || 0)
+          .filter((id) => id > 0)
+          .slice(0, 20);
+        let hasMissing = false;
+        for (const gid of gameIds) {
+          const c = await summonerStatsStore.getCachedMatchDetail(gid);
+          if (c) cachedOnly.set(gid, c);
+          else hasMissing = true;
+        }
         await summonerStatsStore.updateFromLcu(
           fetched.summoner,
           fetched.matches,
           registry.getVersion(),
           fetched.ranked,
-          detailsMap,
+          cachedOnly,
         );
+        // Stage 2: Gentle background hydration if any match details or lobby MMR are missing
+        if (hasMissing || cachedOnly.size < gameIds.length) {
+          const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
+          await summonerStatsStore.updateFromLcu(
+            fetched.summoner,
+            fetched.matches,
+            registry.getVersion(),
+            fetched.ranked,
+            detailsMap,
+          );
+        }
       }
     } finally {
       summonerFetching = false;
@@ -1147,54 +1125,6 @@ export async function startHexWingServer(
       const message = err instanceof Error ? err.message : String(err);
       res.status(400).json({ error: message });
     }
-  });
-
-  app.post('/api/simulate', (req, res) => {
-    const body = (req.body ?? {}) as {
-      enabled?: boolean;
-      phase?: 'ChampSelect' | 'InGame';
-      championId?: number | null;
-      benchChampionIds?: number[];
-      allyChampionIds?: number[];
-      enemyChampionIds?: number[];
-    };
-
-    if (body.enabled === false) {
-      const state = stateManager.clearSimulation();
-      res.json({ state });
-      return;
-    }
-
-    const fallbackChamp = registry.getById(901) ?? registry.getAll()[0];
-    const state = stateManager.setSimulation({
-      enabled: true,
-      phase: body.phase === 'InGame' ? 'InGame' : 'ChampSelect',
-      championId: body.championId ?? fallbackChamp?.id ?? null,
-      benchChampionIds: Array.isArray(body.benchChampionIds) ? body.benchChampionIds : undefined,
-      allyChampionIds: Array.isArray(body.allyChampionIds) ? body.allyChampionIds : undefined,
-      enemyChampionIds: Array.isArray(body.enemyChampionIds) ? body.enemyChampionIds : undefined,
-    });
-    res.json({ state });
-  });
-
-  app.post('/api/simulate/random', (_req, res) => {
-    const pool = [...registry.getAll()];
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
-    }
-    const picked = pool[0];
-    const bench = pool.slice(1, 7).map((c) => c.id);
-    const allies = pool.slice(7, 11).map((c) => c.id);
-    const state = stateManager.setSimulation({
-      enabled: true,
-      phase: 'ChampSelect',
-      championId: picked?.id ?? null,
-      benchChampionIds: bench,
-      allyChampionIds: allies,
-      enemyChampionIds: [],
-    });
-    res.json({ state });
   });
 
   const webDistDir = options.webDistDir || path.resolve(process.cwd(), 'dist', 'web');

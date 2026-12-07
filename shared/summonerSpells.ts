@@ -65,7 +65,7 @@ export function evaluateSummonerSpellReminder(params: {
     .map((id) => normalizeSummonerSpellId(id))
     .filter((id) => Number.isFinite(id) && id > 0);
   if (rawEquipped.length === 0) return null;
-  if (phase !== 'ChampSelect' && phase !== 'Simulated') return null;
+  if (phase !== 'ChampSelect') return null;
 
   const uniqueEquippedIds = [...new Set(rawEquipped)];
   const equipped = uniqueEquippedIds.map((id) => describeSummonerSpell(id, ddragonVersion));

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 interface AnimatedNumberProps {
   value: number;
@@ -12,19 +12,32 @@ export function AnimatedNumber({
   value,
   decimals = 0,
   suffix = '',
-  durationMs = 460,
+  durationMs = 360,
   locale = false,
 }: AnimatedNumberProps) {
-  const [display, setDisplay] = useState(value);
+  const spanRef = useRef<HTMLSpanElement | null>(null);
   const prevRef = useRef(value);
 
+  const formatVal = (v: number): string => {
+    const safe = Number.isFinite(v) ? v : 0;
+    const body =
+      decimals > 0
+        ? safe.toFixed(decimals)
+        : locale
+          ? Math.round(safe).toLocaleString()
+          : String(Math.round(safe));
+    return `${body}${suffix}`;
+  };
+
   useEffect(() => {
+    const el = spanRef.current;
     const from = prevRef.current;
     const to = value;
     prevRef.current = to;
+    if (!el) return;
 
     if (!Number.isFinite(to)) {
-      setDisplay(0);
+      el.textContent = formatVal(0);
       return;
     }
 
@@ -32,7 +45,7 @@ export function AnimatedNumber({
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced || Math.abs(to - from) < 0.001) {
-      setDisplay(to);
+      el.textContent = formatVal(to);
       return;
     }
 
@@ -40,30 +53,17 @@ export function AnimatedNumber({
     const start = performance.now();
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / durationMs);
-      // Ease-out cubic for snappy, weighty finish
       const eased = 1 - Math.pow(1 - t, 3);
-      setDisplay(from + (to - from) * eased);
+      if (spanRef.current) {
+        spanRef.current.textContent = formatVal(from + (to - from) * eased);
+      }
       if (t < 1) {
         rafId = requestAnimationFrame(tick);
-      } else {
-        setDisplay(to);
       }
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [value, durationMs]);
+  });
 
-  const formatted =
-    decimals > 0
-      ? display.toFixed(decimals)
-      : locale
-        ? Math.round(display).toLocaleString()
-        : String(Math.round(display));
-
-  return (
-    <>
-      {formatted}
-      {suffix}
-    </>
-  );
+  return <span ref={spanRef}>{formatVal(value)}</span>;
 }

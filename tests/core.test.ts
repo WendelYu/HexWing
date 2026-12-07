@@ -62,7 +62,8 @@ import {
 } from '../server/summonerStats.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
-import { compareSemver } from '../server/updater.js';
+import { startHexWingServer } from '../server/index.js';
+import { buildInstallerDownloadUrls, compareSemver } from '../server/updater.js';
 
 const SAMPLE_CHAMPIONS: ChampionInfo[] = [
   {
@@ -159,7 +160,7 @@ test('ChampionRegistry.resolveLivePlayer resolves rawChampionName and Chinese fa
   assert.equal(registry.resolveLivePlayer('unknown', '不存在'), undefined);
 });
 
-test('LiveStateManager enforces priority Simulated > InGame > ChampSelect > Idle and deduplicates', () => {
+test('LiveStateManager enforces priority InGame > ChampSelect > Idle and deduplicates', () => {
   const manager = new LiveStateManager();
   let notifications = 0;
   manager.subscribe(() => {
@@ -199,20 +200,15 @@ test('LiveStateManager enforces priority Simulated > InGame > ChampSelect > Idle
   assert.equal(manager.getState().phase, 'InGame');
   assert.equal(manager.getState().currentChampionId, 62);
 
-  // Simulated overrides InGame
-  manager.setSimulation({
-    enabled: true,
-    phase: 'ChampSelect',
-    championId: 136,
-    benchChampionIds: [901],
+  // Leaving LiveClient while LCU ChampSelect active restores ChampSelect
+  manager.updateLiveClient({
+    connected: false,
+    currentChampionId: null,
+    allyChampionIds: [],
+    enemyChampionIds: [],
   });
-  assert.equal(manager.getState().phase, 'Simulated');
-  assert.equal(manager.getState().currentChampionId, 136);
-
-  // Clearing simulation restores InGame
-  manager.clearSimulation();
-  assert.equal(manager.getState().phase, 'InGame');
-  assert.equal(manager.getState().currentChampionId, 62);
+  assert.equal(manager.getState().phase, 'ChampSelect');
+  assert.equal(manager.getState().currentChampionId, 901);
 });
 
 test('compareSemver orders versions accurately across v-prefix and multi-digit segments', () => {
@@ -289,7 +285,12 @@ test('LiveStateManager tracks activeRarity, autoDetect flag, and resets rarity o
   const manager = new LiveStateManager(true);
   assert.equal(manager.getState().rarityAutoDetectEnabled, true);
 
-  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 901,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   manager.setRarity('prismatic', 'screen');
   assert.equal(manager.getState().activeRarity, 'prismatic');
   assert.equal(manager.getState().raritySource, 'screen');
@@ -297,7 +298,12 @@ test('LiveStateManager tracks activeRarity, autoDetect flag, and resets rarity o
   manager.setRarityAutoDetectEnabled(false);
   assert.equal(manager.getState().rarityAutoDetectEnabled, false);
 
-  manager.clearSimulation();
+  manager.updateLiveClient({
+    connected: false,
+    currentChampionId: null,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   assert.equal(manager.getState().phase, 'Idle');
   assert.equal(manager.getState().activeRarity, null);
   assert.equal(manager.getState().raritySource, 'none');
@@ -496,7 +502,12 @@ test('LiveStateManager tracks detectedChoices, pickedAugmentIds, and resets on c
   const manager = new LiveStateManager(false, true);
   assert.equal(manager.getState().overlayVisible, true);
 
-  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 901,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   manager.setDetectedChoices(
     [
       {
@@ -522,7 +533,12 @@ test('LiveStateManager tracks detectedChoices, pickedAugmentIds, and resets on c
   assert.equal(manager.getState().detectedChoices.length, 0);
 
   // Switching champion clears per-match picked augments
-  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 62 });
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 62,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   assert.deepEqual(manager.getState().pickedAugmentIds, []);
   assert.equal(manager.getState().activeRarity, null);
 });
@@ -533,7 +549,12 @@ test('LiveStateManager manages selectedGuideIndex, autoOcrEnabled, ocrStatus, an
   assert.equal(manager.getState().ocrStatus.ready, true);
   assert.equal(manager.getState().selectedGuideIndex, null);
 
-  manager.setSimulation({ enabled: true, phase: 'InGame', championId: 901 });
+  manager.updateLiveClient({
+    connected: true,
+    currentChampionId: 901,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   manager.setSelectedGuideIndex(2);
   assert.equal(manager.getState().selectedGuideIndex, 2);
 
@@ -557,7 +578,7 @@ test('LiveStateManager manages selectedGuideIndex, autoOcrEnabled, ocrStatus, an
   manager.clearAutoDetectedChoices();
   assert.equal(manager.getState().detectedChoices.length, 0);
 
-  // Simulator-sourced choices remain untouched by auto-close
+  // Manually-locked choices remain untouched by auto-close
   manager.setDetectedChoices(
     [
       {
@@ -573,7 +594,7 @@ test('LiveStateManager manages selectedGuideIndex, autoOcrEnabled, ocrStatus, an
       },
     ],
     'prismatic',
-    'simulator',
+    'manual',
   );
   manager.clearAutoDetectedChoices();
   assert.equal(manager.getState().detectedChoices.length, 1);
@@ -1760,7 +1781,12 @@ test('computeCardBadgeStripLayout aligns 4 card badges cleanly and LiveStateMana
   }
 
   const mgr = new LiveStateManager();
-  mgr.setSimulation({ enabled: true, phase: 'InGame', championId: 799 });
+  mgr.updateLiveClient({
+    connected: true,
+    currentChampionId: 799,
+    allyChampionIds: [],
+    enemyChampionIds: [],
+  });
   assert.equal(mgr.getState().detectedCardCount, 3);
 
   const fourChoices = [0, 1, 2, 3].map((slot) => ({
@@ -1780,12 +1806,12 @@ test('computeCardBadgeStripLayout aligns 4 card badges cleanly and LiveStateMana
   mgr.clearAutoDetectedChoices();
   assert.equal(mgr.getState().detectedCardCount, 3);
 
-  mgr.setDetectedChoices(fourChoices, 'gold', 'simulator', 4);
+  mgr.setDetectedChoices(fourChoices, 'gold', 'manual', 4);
   assert.equal(mgr.getState().detectedCardCount, 4);
   mgr.addPickedAugment('3104');
   assert.equal(mgr.getState().detectedCardCount, 3);
 
-  mgr.setDetectedChoices(fourChoices, 'gold', 'simulator', 4);
+  mgr.setDetectedChoices(fourChoices, 'gold', 'manual', 4);
   mgr.clearDetectedChoices();
   assert.equal(mgr.getState().detectedCardCount, 3);
 });
@@ -2295,6 +2321,15 @@ test('computeOptimalWindowBounds and resolveStartupWindowState adapt to all moni
   assert.equal(custom.width, 1320);
   assert.equal(custom.height, 860);
 
+  // Legacy narrow mobile-sized saved windows (<900px) auto-upgrade on roomy desktop displays
+  const legacyNarrow = resolveStartupWindowState(
+    { x: 200, y: 120, width: 420, height: 760, userCustomized: true, displayWidth: 1920, displayHeight: 1040 },
+    primary,
+    [primary],
+  );
+  assert.equal(legacyNarrow.usedSavedState, false);
+  assert.ok(legacyNarrow.width >= 1340);
+
   // Display resolution change resets to fresh optimal bounds automatically
   const monitorSwitched = resolveStartupWindowState(
     { x: 120, y: 80, width: 1320, height: 860, userCustomized: true, displayWidth: 1280, displayHeight: 720 },
@@ -2302,6 +2337,79 @@ test('computeOptimalWindowBounds and resolveStartupWindowState adapt to all moni
     [primary],
   );
   assert.equal(monitorSwitched.usedSavedState, false);
+});
+
+test('Commercial desktop chrome keeps GPU acceleration on, preserves drag region, and builds mirror download URLs', () => {
+  const mainSrc = readFileSync(path.join(process.cwd(), 'electron', 'main.ts'), 'utf8');
+  assert.ok(!mainSrc.includes('app.disableHardwareAcceleration()'));
+  assert.ok(mainSrc.includes('backgroundThrottling: true'));
+
+  const cssSrc = readFileSync(path.join(process.cwd(), 'web', 'src', 'styles.css'), 'utf8');
+  assert.ok(cssSrc.includes('.app-shell.desktop-win .topbar'));
+  assert.ok(cssSrc.includes('padding-right: 150px'));
+  assert.ok(cssSrc.includes('.topbar-drag-spacer'));
+  assert.ok(!cssSrc.includes('@keyframes hwStatusPulse'));
+
+  const urls = buildInstallerDownloadUrls('v1.11.0');
+  assert.equal(
+    urls.directDownloadUrl,
+    'https://github.com/WendelYu/HexWing/releases/download/v1.11.0/HexWing-Setup-1.11.0-win-x64.exe',
+  );
+  assert.equal(
+    urls.mirrorDownloadUrl,
+    'https://ghfast.top/https://github.com/WendelYu/HexWing/releases/download/v1.11.0/HexWing-Setup-1.11.0-win-x64.exe',
+  );
+});
+
+test('Production server exposes clean commercial state, dual-core hero modules, and removes legacy mock endpoints', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-commercial-'));
+  // Copy cached data into temp dir so offline mode runs zero external network calls
+  mkdirSync(path.join(tmpDir, 'cache', 'cchappy'), { recursive: true });
+  for (const f of ['champions.json', 'hexdata.json', 'winrates.json']) {
+    const src = path.join(process.cwd(), 'data', 'cache', f);
+    writeFileSync(path.join(tmpDir, 'cache', f), readFileSync(src));
+  }
+  writeFileSync(
+    path.join(tmpDir, 'cache', 'cchappy', 'smolder.json'),
+    readFileSync(path.join(process.cwd(), 'data', 'cache', 'cchappy', 'smolder.json')),
+  );
+  writeFileSync(
+    path.join(tmpDir, 'local-data-config.json'),
+    JSON.stringify({ offlineMode: true, lastFullSyncAt: null }),
+  );
+
+  const srv = await startHexWingServer({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: tmpDir,
+    disableWatchers: true,
+    printQr: false,
+  });
+
+  try {
+    const stateRes = await fetch(`${srv.localUrl}/api/state`);
+    assert.equal(stateRes.status, 200);
+    const st = (await stateRes.json()) as Record<string, unknown>;
+    assert.equal(st.phase, 'Idle');
+    assert.equal('simulationActive' in st, false);
+
+    // Legacy simulation endpoints must not exist as API handlers
+    const simRes = await fetch(`${srv.localUrl}/api/simulate`, { method: 'POST' });
+    assert.equal(simRes.status, 404);
+
+    const sitesRes = await fetch(`${srv.localUrl}/api/sites`);
+    const sitesData = (await sitesRes.json()) as { sites: SiteConfig[] };
+    assert.equal(sitesData.sites[0]?.name, 'HexWing 双核攻略');
+
+    const modRes = await fetch(`${srv.localUrl}/api/heroes/901/modules`);
+    assert.equal(modRes.status, 200);
+    const modData = (await modRes.json()) as { championId: number; aramhex: unknown; cchappy: unknown };
+    assert.equal(modData.championId, 901);
+    assert.ok(modData.aramhex);
+  } finally {
+    await srv.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('NSIS installer script preserves install-dir data and prevents cross-drive update abort', () => {

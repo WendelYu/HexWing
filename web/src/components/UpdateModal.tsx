@@ -155,6 +155,18 @@ export function UpdateModal({
               {update.status === 'checking' ? '正在检查...' : '检查更新'}
             </button>
 
+            {update.mirrorDownloadUrl && (
+              <a
+                className="secondary-btn"
+                href={update.mirrorDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Download size={14} />
+                国内加速镜像直链下载安装包
+              </a>
+            )}
+
             <a
               className="secondary-btn"
               href={update.releaseUrl}

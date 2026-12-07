@@ -45,7 +45,6 @@ const INITIAL_STATE: LiveState = {
   source: 'none',
   lcuConnected: false,
   liveClientConnected: false,
-  simulationActive: false,
   currentChampionId: null,
   playerLevel: null,
   playerTakedowns: null,
@@ -240,9 +239,9 @@ export function useHexLink() {
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void fetchInitialData();
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
           connectWs();
+          void fetchInitialData();
         }
       }
     };
@@ -311,34 +310,6 @@ export function useHexLink() {
     const data = (await res.json()) as { sites?: SiteConfig[] };
     if (data.sites) setSites(data.sites);
   }, []);
-
-  const setSimulation = useCallback(
-    async (payload: {
-      enabled: boolean;
-      phase?: 'ChampSelect' | 'InGame';
-      championId?: number | null;
-      benchChampionIds?: number[];
-    }) => {
-      const res = await fetch('/api/simulate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json()) as { state?: LiveState };
-      if (data.state) setState(data.state);
-    },
-    [],
-  );
-
-  const triggerRandomSimulation = useCallback(async () => {
-    const res = await fetch('/api/simulate/random', { method: 'POST' });
-    const data = (await res.json()) as { state?: LiveState };
-    if (data.state) setState(data.state);
-  }, []);
-
-  const stopSimulation = useCallback(async () => {
-    await setSimulation({ enabled: false });
-  }, [setSimulation]);
 
   const refreshWinRates = useCallback(async () => {
     const res = await fetch('/api/winrates/refresh', { method: 'POST' });
@@ -444,16 +415,6 @@ export function useHexLink() {
 
   const triggerOcrScan = useCallback(async () => {
     const res = await fetch('/api/ocr/scan', { method: 'POST' });
-    const data = (await res.json()) as { state?: LiveState };
-    if (data.state) setState(data.state);
-  }, []);
-
-  const triggerSimulateOcr = useCallback(async (rarity?: AugmentRarity) => {
-    const res = await fetch('/api/ocr/simulate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(rarity ? { rarity } : {}),
-    });
     const data = (await res.json()) as { state?: LiveState };
     if (data.state) setState(data.state);
   }, []);
@@ -628,9 +589,6 @@ export function useHexLink() {
     addSite,
     deleteSite,
     resetSites,
-    setSimulation,
-    triggerRandomSimulation,
-    stopSimulation,
     refreshWinRates,
     checkForUpdates,
     downloadUpdate,
@@ -642,7 +600,6 @@ export function useHexLink() {
     saveLayouts,
     resetLayouts,
     triggerOcrScan,
-    triggerSimulateOcr,
     clearOcrChoices,
     pickAugment,
     toggleOverlay,

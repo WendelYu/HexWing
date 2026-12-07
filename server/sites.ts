@@ -6,8 +6,8 @@ import { validateUrlTemplate } from '../shared/urlBuilder.js';
 export const DEFAULT_SITES: SiteConfig[] = [
   {
     id: 'hexwing-native',
-    name: '自由拼装画布',
-    description: '自由组合 CCHappy 与 AramHex 模块，支持独立横/竖屏排版、大小与缩放调节',
+    name: 'HexWing 双核攻略',
+    description: '融合国服百万局海克斯胜率与高玩实战解析，自动切换流派与银/金/棱彩海克斯',
     urlTemplate: 'https://aramhex.com/data/hero/{alias}/',
     mode: 'native',
     enabled: true,
@@ -132,8 +132,11 @@ export class SiteStore {
           await this.save();
         } else {
           const nativeSite = this.sites.find((s) => s.id === 'hexwing-native');
-          if (nativeSite && nativeSite.name === '极速分栏(自动切银金彩)') {
-            nativeSite.name = '自由拼装画布';
+          if (
+            nativeSite &&
+            (nativeSite.name === '极速分栏(自动切银金彩)' || nativeSite.name === '自由拼装画布')
+          ) {
+            nativeSite.name = 'HexWing 双核攻略';
             nativeSite.description = cloneDefaults()[0].description;
             await this.save();
           }

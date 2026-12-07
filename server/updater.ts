@@ -2,6 +2,23 @@ import type { UpdateState } from '../shared/types.js';
 
 export const GITHUB_RELEASES_URL = 'https://github.com/WendelYu/HexWing/releases';
 const GITHUB_LATEST_API = 'https://api.github.com/repos/WendelYu/HexWing/releases/latest';
+const JSDELIVR_PKG_URLS = [
+  'https://cdn.jsdelivr.net/gh/WendelYu/HexWing@main/package.json',
+  'https://fastly.jsdelivr.net/gh/WendelYu/HexWing@main/package.json',
+];
+
+export function buildInstallerDownloadUrls(version?: string): {
+  directDownloadUrl?: string;
+  mirrorDownloadUrl?: string;
+} {
+  const clean = (version || '').trim().replace(/^v/i, '');
+  if (!clean) return {};
+  const direct = `https://github.com/WendelYu/HexWing/releases/download/v${clean}/HexWing-Setup-${clean}-win-x64.exe`;
+  return {
+    directDownloadUrl: direct,
+    mirrorDownloadUrl: `https://ghfast.top/${direct}`,
+  };
+}
 
 export interface UpdateBridge {
   getState(): UpdateState;
@@ -100,6 +117,7 @@ export class FallbackGithubUpdater implements UpdateBridge {
       const latestTag = (data.tag_name || '').replace(/^v/i, '').trim();
       const releaseUrl = data.html_url || GITHUB_RELEASES_URL;
       const releaseNotes = data.body?.trim() || undefined;
+      const dlUrls = buildInstallerDownloadUrls(latestTag);
 
       if (latestTag && compareSemver(latestTag, this.state.currentVersion) > 0) {
         return this.setState({
@@ -107,6 +125,7 @@ export class FallbackGithubUpdater implements UpdateBridge {
           latestVersion: latestTag,
           releaseNotes,
           releaseUrl,
+          ...dlUrls,
           checkedAt: Date.now(),
         });
       }
@@ -116,9 +135,46 @@ export class FallbackGithubUpdater implements UpdateBridge {
         latestVersion: latestTag || this.state.currentVersion,
         releaseNotes,
         releaseUrl,
+        ...dlUrls,
         checkedAt: Date.now(),
       });
     } catch (err) {
+      // Domestic network fallback: check latest published version via jsDelivr CDN mirrors
+      for (const mirrorUrl of JSDELIVR_PKG_URLS) {
+        try {
+          const mCtrl = new AbortController();
+          const mTimer = setTimeout(() => mCtrl.abort(), 5000);
+          const mRes = await fetch(mirrorUrl, { signal: mCtrl.signal });
+          clearTimeout(mTimer);
+          if (!mRes.ok) continue;
+          const pkg = (await mRes.json()) as { version?: string };
+          const latestTag = (pkg.version || '').replace(/^v/i, '').trim();
+          if (!latestTag) continue;
+          const dlUrls = buildInstallerDownloadUrls(latestTag);
+          const releaseUrl = `${GITHUB_RELEASES_URL}/tag/v${latestTag}`;
+          if (compareSemver(latestTag, this.state.currentVersion) > 0) {
+            return this.setState({
+              status: 'available',
+              latestVersion: latestTag,
+              releaseUrl,
+              ...dlUrls,
+              checkedAt: Date.now(),
+              error: undefined,
+            });
+          }
+          return this.setState({
+            status: 'not-available',
+            latestVersion: latestTag,
+            releaseUrl,
+            ...dlUrls,
+            checkedAt: Date.now(),
+            error: undefined,
+          });
+        } catch {
+          // Try next mirror
+        }
+      }
+
       const message = err instanceof Error ? err.message : String(err);
       return this.setState({
         status: 'error',
