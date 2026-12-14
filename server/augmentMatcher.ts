@@ -43,8 +43,7 @@ interface DictionaryEntry {
 }
 
 /**
- * Verified CN OCR misread aliases curated from real AramHex logs
- * (czgreat/aramhex lolhex/data/augment_aliases.json).
+ * Verified CN OCR misread aliases curated from real AramHex & HexWing user logs.
  */
 const AUGMENT_OCR_ALIASES: Record<string, string[]> = {
   '1005': ['喂鸣喂鸣', '鳴咿鳴咿', '呜鸣警报', '鸣鸣警报'],
@@ -57,8 +56,22 @@ const AUGMENT_OCR_ALIASES: Record<string, string[]> = {
 };
 
 /**
- * Unique description-line fingerprints for dense 2-character augment titles that WinRT OCR
- * can occasionally omit on bright/warm card frames while still reading the description line cleanly.
+ * Name-keyed OCR misread aliases (independent of augment ID variants across patches).
+ */
+const AUGMENT_NAME_OCR_ALIASES: Record<string, string[]> = {
+  罪恶快感: ['罪恶快', '罪恶快感'],
+  下雪天: ['雪天'],
+  升级献祭: ['级献祭'],
+  杀意翻涌: ['意翻涌'],
+  面包和果酱: ['面包和果', '面包果酱'],
+  咏叹奏鸣: ['咏叹奏呜', '咏叹秦鸣'],
+  会心治疗: ['会心治'],
+  不动如山: ['动如山'],
+};
+
+/**
+ * Unique description-line fingerprints for dense/short or bright-frame augment titles
+ * that WinRT OCR can occasionally omit or clip while reading the description cleanly.
  */
 const AUGMENT_DESCRIPTION_HINTS: Record<string, string[]> = {
   '1092': ['装备效果和持续伤害效果可以暴击'],
@@ -68,6 +81,40 @@ const AUGMENT_DESCRIPTION_HINTS: Record<string, string[]> = {
   '2111': ['终极技能在命中时产生爆炸'],
   '2139': ['尖针迸发', '积攒一次尖针迸发', '承受来自英雄的伤害会积攒一次尖针'],
   '3039': ['生命值低于50%时会触发一道冲击波'],
+};
+
+const AUGMENT_NAME_DESCRIPTION_HINTS: Record<string, string[]> = {
+  罪恶快感: ['将一个召唤师技能替换为罪恶快感', '替换为罪恶快感'],
+  超强大脑: ['每拥有法术强度就会获得护盾值', '法术强度就会获得护盾'],
+  鲨鱼诱饵: ['一头鲨鱼会啃噬', '阵亡之后的若干秒一头鲨鱼'],
+  鼓声暴起低音轰鸣: ['施放技能后你的下一次攻击变得更快'],
+  炽烈黎明: ['你的技能会标记敌人使其在被你的友军'],
+  吸元秘术: ['你的下次攻击造成额外物理伤'],
+  术士果汁盒: ['全能吸血'],
+  吞噬灵魂: ['定身一个敌方英雄时会提供最大生命'],
+  有始有终: ['获得先攻和黑暗收割基石符文', '先攻和黑暗收割'],
+  神射法师: ['你的攻击造成相当于你法术强度的额'],
+  无尽大杀四方: ['自动施放一次环形斧头', '在战斗状态下自动施放一次环形斧'],
+  质变棱彩阶: ['获得个随机棱彩阶强化符文', '随机棱彩阶强化符文'],
+  质变黄金阶: ['获得个随机黄金阶强化符文', '随机黄金阶强化符文'],
+  质变白银阶: ['获得个随机白银阶强化符文', '随机白银阶强化符文'],
+  杀意翻涌: ['在朝着低生命值的敌人时获得额外移动'],
+  俯冲轰炸: ['在你阵亡时爆炸造成巨量真实伤害'],
+  秘术卫士: ['魔法抗性随后你的额外魔法抗'],
+  升级献祭: ['璀璨回响和日炎圣盾'],
+  练腿日: ['获得移动速度和减速抗性'],
+  下雪天: ['你的雪球获得技能急速'],
+  物理转魔法: ['将额外攻击力转化为法术强度'],
+  魔法转物理: ['将法术强度转化为额外攻击力'],
+  炼狱龙魂: ['你获得炼狱龙魂'],
+  山脉龙魂: ['你获得山脉龙魂'],
+  海洋龙魂: ['你获得海洋龙魂'],
+  云端龙魂: ['你获得云端龙魂'],
+  海克斯科技龙魂: ['你获得海克斯科技龙魂'],
+  炼金科技龙魂: ['你获得炼金科技龙魂'],
+  牙仙子: ['爆裂敌人会掉落牙齿', '拾取牙齿会提供'],
+  生机迸发: ['获得生机迸发作为一个召唤师技能'],
+  魔法飞弹: ['造成技能伤害会发射个飞弹'],
 };
 
 /**
@@ -208,23 +255,22 @@ function buildDictionary(
   const byId = new Map<string, DictionaryEntry>();
   const byNorm = new Map<string, DictionaryEntry>();
 
-  const attachAliases = (entry: DictionaryEntry) => {
-    const extra = AUGMENT_OCR_ALIASES[entry.augmentId];
-    if (extra) {
-      for (const al of extra) {
-        const n = normalizeCnText(al);
-        if (n && !entry.aliases.includes(n)) {
-          entry.aliases.push(n);
-        }
+  const attachAliases = (entry: DictionaryEntry, sourceId?: string) => {
+    const idKey = sourceId ?? entry.augmentId;
+    const extraById = AUGMENT_OCR_ALIASES[idKey];
+    const extraByName = AUGMENT_NAME_OCR_ALIASES[entry.norm];
+    for (const al of [...(extraById ?? []), ...(extraByName ?? [])]) {
+      const n = normalizeCnText(al);
+      if (n && n !== entry.norm && !entry.aliases.includes(n)) {
+        entry.aliases.push(n);
       }
     }
-    const hints = AUGMENT_DESCRIPTION_HINTS[entry.augmentId];
-    if (hints) {
-      for (const h of hints) {
-        const n = normalizeCnText(h);
-        if (n.length >= 4 && !entry.descHints.includes(n)) {
-          entry.descHints.push(n);
-        }
+    const hintsById = AUGMENT_DESCRIPTION_HINTS[idKey];
+    const hintsByName = AUGMENT_NAME_DESCRIPTION_HINTS[entry.norm];
+    for (const h of [...(hintsById ?? []), ...(hintsByName ?? [])]) {
+      const n = normalizeCnText(h);
+      if (n.length >= 4 && !entry.descHints.includes(n)) {
+        entry.descHints.push(n);
       }
     }
   };
@@ -246,25 +292,8 @@ function buildDictionary(
     }
   };
 
-  if (allAugments) {
-    for (const a of allAugments) {
-      const norm = normalizeCnText(a.name);
-      if (!norm) continue;
-      const entry: DictionaryEntry = {
-        augmentId: String(a.id),
-        name: a.name,
-        norm,
-        prefixNorm: extractPrefixNorm(a.name),
-        aliases: [],
-        descHints: [],
-        rarity: a.rarity,
-      };
-      attachAliases(entry);
-      byId.set(entry.augmentId, entry);
-      byNorm.set(norm, entry);
-    }
-  }
-
+  // Priority 1: Current champion's real AramHex Hextech ARAM augment stats (ALWAYS canonical!).
+  // Deduplicate by normalized name so same-name ID variants (e.g. 1322 vs 3004) never collide.
   if (aramhex) {
     const all = [
       ...aramhex.augments.prismatic,
@@ -276,16 +305,23 @@ function buildDictionary(
       if (!norm) continue;
       const existing = byId.get(String(a.id)) ?? byNorm.get(norm);
       if (existing) {
-        existing.winRate = a.winRate;
-        existing.delta = a.delta;
-        existing.games = a.games;
-        existing.lowSample = a.lowSample;
-        existing.tier = a.tier;
-        existing.isMustPick = a.isMustPick;
-        existing.isTrap = a.isTrap;
+        attachAliases(existing, String(a.id));
+        if ((a.games ?? 0) > (existing.games ?? 0)) {
+          existing.augmentId = String(a.id);
+          existing.name = a.name;
+          existing.rarity = a.rarity;
+          existing.winRate = a.winRate;
+          existing.delta = a.delta;
+          existing.games = a.games;
+          existing.lowSample = a.lowSample;
+          existing.tier = a.tier;
+          existing.isMustPick = a.isMustPick;
+          existing.isTrap = a.isTrap;
+          byId.set(existing.augmentId, existing);
+        }
       } else {
         const entry: DictionaryEntry = {
-          augmentId: a.id,
+          augmentId: String(a.id),
           name: a.name,
           norm,
           prefixNorm: extractPrefixNorm(a.name),
@@ -307,6 +343,7 @@ function buildDictionary(
     }
   }
 
+  // Priority 2: CCHappy curated guides (attach notes/tags/descriptions onto canonical hero entries).
   if (cchappy && cchappy.guides.length > 0) {
     for (const g of cchappy.guides) {
       const lists = [
@@ -325,6 +362,7 @@ function buildDictionary(
           existing.cchappyNote = existing.cchappyNote ?? note;
           if (ca.isMustPick) existing.isMustPick = true;
           if (isTrapFlag) existing.isTrap = true;
+          attachAliases(existing, String(ca.id));
           attachDescriptionClauses(existing, ca.description);
         } else {
           const entry: DictionaryEntry = {
@@ -348,7 +386,42 @@ function buildDictionary(
     }
   }
 
-  return Array.from(byId.values());
+  // Priority 3: Global Hextech ARAM augment dictionary (for augments with no hero stats yet).
+  // Sort Hextech ARAM IDs (>= 1000) ahead of legacy Arena IDs (< 1000) and NEVER duplicate byNorm!
+  if (allAugments && allAugments.length > 0) {
+    const sortedGlobal = [...allAugments].sort((a, b) => {
+      const na = Number(a.id) || 0;
+      const nb = Number(b.id) || 0;
+      const aHex = na >= 1000 ? 1 : 0;
+      const bHex = nb >= 1000 ? 1 : 0;
+      if (bHex !== aHex) return bHex - aHex;
+      return nb - na;
+    });
+    for (const a of sortedGlobal) {
+      const norm = normalizeCnText(a.name);
+      if (!norm) continue;
+      const existing = byId.get(String(a.id)) ?? byNorm.get(norm);
+      if (existing) {
+        attachAliases(existing, String(a.id));
+        continue;
+      }
+      const entry: DictionaryEntry = {
+        augmentId: String(a.id),
+        name: a.name,
+        norm,
+        prefixNorm: extractPrefixNorm(a.name),
+        aliases: [],
+        descHints: [],
+        rarity: a.rarity,
+      };
+      attachAliases(entry);
+      byId.set(entry.augmentId, entry);
+      byNorm.set(norm, entry);
+    }
+  }
+
+  // Return unique entries deduplicated by canonical norm (each norm appears at most once).
+  return Array.from(byNorm.values());
 }
 
 const SLOT_SPACING_H = 0.342;
@@ -513,12 +586,19 @@ function matchBestForSlot(
       if (preferredRarity && entry.rarity === preferredRarity && s >= minConfidence - 0.04 && s < 1) {
         s = Math.min(0.99, s + 0.04);
       }
-      if (!top1 || s > top1.score) {
-        if (top1 && top1.entry.augmentId !== entry.augmentId) {
+      const beatsTie =
+        top1 &&
+        s === top1.score &&
+        ((entry.winRate !== undefined && top1.entry.winRate === undefined) ||
+          (entry.winRate === top1.entry.winRate &&
+            (Number(entry.augmentId) || 0) >= 1000 &&
+            (Number(top1.entry.augmentId) || 0) < 1000));
+      if (!top1 || s > top1.score || beatsTie) {
+        if (top1 && top1.entry.augmentId !== entry.augmentId && top1.entry.norm !== entry.norm) {
           top2Score = Math.max(top2Score, top1.score);
         }
         top1 = { entry, score: s };
-      } else if (entry.augmentId !== top1.entry.augmentId && s > top2Score) {
+      } else if (entry.augmentId !== top1.entry.augmentId && entry.norm !== top1.entry.norm && s > top2Score) {
         top2Score = s;
       }
     }
@@ -704,10 +784,10 @@ function evaluateLayout(
     }
   }
 
-  // Description-snippet fallback for dense 2-char titles (e.g. "豪猪") omitted by WinRT OCR
-  // when at least one peer slot already confirmed a real augment title.
+  // Description-snippet fallback for dense 2-char titles (e.g. "豪猪") or clipped/garbled titles
+  // (e.g. "罪恶快，！") when at least one peer slot already confirmed a real augment title.
   const matchedEntries = Array.from(dedupById.values());
-  if (matchedEntries.some((m) => m.score >= 0.92)) {
+  if (matchedEntries.some((m) => m.score >= 0.78)) {
     const filledSlots = new Set(matchedEntries.map((m) => m.slot));
     const usedIds = new Set(matchedEntries.map((m) => m.entry.augmentId));
     const consensusRarity = majorityCount >= 1 ? majorityRarity : undefined;
@@ -844,7 +924,15 @@ export function matchAugmentChoices(
 
   const candidates: Array<Omit<DetectedAugmentChoice, 'recommended' | 'reason'>> = finalMatches.map(
     (m) => {
-      const { rank, poolSize } = findRankInRarity(aramhex, m.entry.rarity, m.entry.augmentId);
+      let { rank, poolSize } = findRankInRarity(aramhex, m.entry.rarity, m.entry.augmentId);
+      if (rank === undefined && aramhex) {
+        const pool = aramhex.augments[m.entry.rarity] ?? [];
+        const byNameIdx = pool.findIndex((a) => normalizeCnText(a.name) === m.entry.norm);
+        if (byNameIdx >= 0) {
+          rank = byNameIdx + 1;
+          poolSize = pool.length;
+        }
+      }
       return {
         slot: m.slot,
         augmentId: m.entry.augmentId,

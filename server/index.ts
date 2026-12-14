@@ -10,6 +10,12 @@ import {
   resolveActivePlaystyleIndex,
 } from '../shared/buildGuides.js';
 import { evaluateSummonerSpellReminder, type SummonerSpellReminder } from '../shared/summonerSpells.js';
+import {
+  isSameRegion,
+  normalizePlatformId,
+  normalizeRiotIdQuery,
+  resolveRegionInfo,
+} from '../shared/regions.js';
 import type {
   AugmentRarity,
   AugmentStage,
@@ -22,6 +28,7 @@ import type {
   OcrEnvStatus,
   OverlayPositionConfig,
   RaritySource,
+  SavedAccountItem,
   SiteConfig,
   WsServerMessage,
 } from '../shared/types.js';
@@ -38,6 +45,7 @@ import { LiveClientWatcher, type LiveClientSnapshot } from './lol/liveClient.js'
 import { LcuWatcher, type LcuRosterMember, type LcuSnapshot } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
 import { OpggBuildStore } from './opgg.js';
+import { SavedAccountStore } from './savedAccounts.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
 import {
@@ -46,6 +54,7 @@ import {
   buildSummonerProfile,
   enrichProfileWithMatchDetails,
   estimatePlayerMmrFromHistoryAndRank,
+  isHextechAramGame,
   mapMmrToTier,
   parseRankedStats,
   type RawLcuMatch,
@@ -202,6 +211,7 @@ export async function startHexWingServer(
     autoRefreshIntervalMin: AUTO_REFRESH_INTERVAL_MIN,
   });
   const summonerStatsStore = new SummonerStatsStore(options.dataDir);
+  const savedAccountStore = new SavedAccountStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
   const layoutStore = new LayoutStore(options.dataDir);
   const hotkeyStore = new HotkeyStore(options.dataDir);
@@ -211,6 +221,7 @@ export async function startHexWingServer(
     registry.init(),
     hexDataStore.init(),
     summonerStatsStore.init(),
+    savedAccountStore.init(),
     siteStore.init(),
     layoutStore.init(),
     hotkeyStore.init(),
@@ -352,9 +363,10 @@ export async function startHexWingServer(
 
   const refreshRecentBattleFallback = async (): Promise<void> => {
     const prof = summonerStatsStore.getProfile();
-    const firstMatch = prof.recentMatches[0];
-    if (!firstMatch) return;
-    const det = await summonerStatsStore.getCachedMatchDetail(firstMatch.gameId);
+    const targetMatch =
+      prof.recentMatches.find((m) => m.isHextechAram) ?? prof.recentMatches[0];
+    if (!targetMatch) return;
+    const det = await summonerStatsStore.getCachedMatchDetail(targetMatch.gameId);
     if (!det) return;
     latestRecentBattle = buildRecentLiveBattleFromDetail(det, prof);
     if (!activeLiveBattle) {
@@ -1044,12 +1056,20 @@ export async function startHexWingServer(
       hexDataStore.getAllAugmentMeta().map((a) => [String(a.id), { name: a.name, rarity: a.rarity }]),
     );
     const rawByGameId = new Map<number, RawLcuMatch>();
-    const gameIds = matches
+    // Prioritize Hextech ARAM (queueId 2400 / mode KIWI) matches first; never waste lobby probes on non-Hextech games!
+    const hexGameIds = matches
+      .filter((m) => isHextechAramGame(m.queueId, m.gameMode))
       .map((m) => Number(m.gameId) || 0)
       .filter((id) => id > 0)
       .slice(0, 20);
+    const otherGameIds = matches
+      .filter((m) => !isHextechAramGame(m.queueId, m.gameMode))
+      .map((m) => Number(m.gameId) || 0)
+      .filter((id) => id > 0)
+      .slice(0, Math.max(0, 20 - hexGameIds.length));
+    const gameIds = [...hexGameIds, ...otherGameIds];
 
-    // 1. Load cached details first, fetch missing ones in parallel (concurrency 5)
+    // 1. Load cached details first, fetch missing ones in parallel (concurrency 3)
     const missingIds: number[] = [];
     for (const gid of gameIds) {
       const cached = await summonerStatsStore.getCachedMatchDetail(gid);
@@ -1070,11 +1090,11 @@ export async function startHexWingServer(
     };
     await Promise.all(Array.from({ length: Math.min(3, missingIds.length) }, () => fetchWorker()));
 
-    // 2. Optionally probe ranked tiers of lobby players from the latest 5 matches for real lobby MMR!
+    // 2. Optionally probe lobby players ONLY from the latest 5 Hextech ARAM matches for pure Hextech lobby MMR!
     const puuidMmrMap = new Map<string, { mmr: number; tierCn: string }>();
-    if (probeLobbyRanked) {
+    if (probeLobbyRanked && hexGameIds.length > 0) {
       const puuidSet = new Set<string>();
-      for (const gid of gameIds.slice(0, 5)) {
+      for (const gid of hexGameIds.slice(0, 5)) {
         const raw = rawByGameId.get(gid);
         if (raw?.participantIdentities) {
           for (const ident of raw.participantIdentities) {
@@ -1182,33 +1202,42 @@ export async function startHexWingServer(
       if (fetched) {
         // Stage 1: Instant broadcast using already-cached match details (<50ms) so UI never waits!
         const cachedOnly = new Map<number, NonNullable<ReturnType<typeof buildMatchDetail>>>();
-        const gameIds = fetched.matches
+        const hexIds = fetched.matches
+          .filter((m) => isHextechAramGame(m.queueId, m.gameMode))
           .map((m) => Number(m.gameId) || 0)
           .filter((id) => id > 0)
           .slice(0, 20);
+        const otherIds = fetched.matches
+          .filter((m) => !isHextechAramGame(m.queueId, m.gameMode))
+          .map((m) => Number(m.gameId) || 0)
+          .filter((id) => id > 0)
+          .slice(0, Math.max(0, 20 - hexIds.length));
+        const gameIds = [...hexIds, ...otherIds];
         let hasMissing = false;
         for (const gid of gameIds) {
           const c = await summonerStatsStore.getCachedMatchDetail(gid);
           if (c) cachedOnly.set(gid, c);
           else hasMissing = true;
         }
-        await summonerStatsStore.updateFromLcu(
+        const stage1Profile = await summonerStatsStore.updateFromLcu(
           fetched.summoner,
           fetched.matches,
           registry.getVersion(),
           fetched.ranked,
           cachedOnly,
         );
+        void savedAccountStore.syncMetricsFromProfile(stage1Profile);
         // Stage 2: Gentle background hydration if any match details or lobby MMR are missing
         if (hasMissing || cachedOnly.size < gameIds.length) {
           const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
-          await summonerStatsStore.updateFromLcu(
+          const stage2Profile = await summonerStatsStore.updateFromLcu(
             fetched.summoner,
             fetched.matches,
             registry.getVersion(),
             fetched.ranked,
             detailsMap,
           );
+          void savedAccountStore.syncMetricsFromProfile(stage2Profile);
         }
       }
     } finally {
@@ -1225,29 +1254,151 @@ export async function startHexWingServer(
     res.json({ profile: summonerStatsStore.getProfile() });
   });
 
+  app.get('/api/accounts', (_req, res) => {
+    const currentRegion = lcuWatcher?.getCurrentRegion() ?? null;
+    res.json({
+      accounts: savedAccountStore.getAll(),
+      currentRegion,
+    });
+  });
+
+  app.post('/api/accounts', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Partial<SavedAccountItem>;
+      const currentRegion = lcuWatcher?.getCurrentRegion();
+      const accounts = await savedAccountStore.upsert({
+        ...body,
+        platformId: body.platformId || currentRegion?.platformId,
+      });
+      res.json({ accounts, currentRegion: currentRegion ?? null });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/accounts/:id', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { platformId?: string; note?: string; label?: string };
+      const accounts = await savedAccountStore.updateAccount(req.params.id, body);
+      res.json({ accounts, currentRegion: lcuWatcher?.getCurrentRegion() ?? null });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.delete('/api/accounts/:id', async (req, res) => {
+    try {
+      const accounts = await savedAccountStore.remove(req.params.id);
+      res.json({ accounts, currentRegion: lcuWatcher?.getCurrentRegion() ?? null });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/accounts/migrate', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { items?: Array<Partial<SavedAccountItem>> };
+      const accounts = await savedAccountStore.migrateLegacy(body.items ?? []);
+      res.json({ accounts, currentRegion: lcuWatcher?.getCurrentRegion() ?? null });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(400).json({ error: message });
+    }
+  });
+
   app.get('/api/summoner/search', async (req, res) => {
-    if (!lcuWatcher) {
-      res.status(503).json({ error: '未连接英雄联盟客户端，无法查询其他玩家战绩' });
-      return;
-    }
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const q = rawQ ? normalizeRiotIdQuery(rawQ) : '';
     const puuid = typeof req.query.puuid === 'string' ? req.query.puuid.trim() : '';
+    const requestedPlatformId = normalizePlatformId(
+      typeof req.query.platformId === 'string' ? req.query.platformId.trim() : undefined,
+    );
+    const requestedRegion = requestedPlatformId ? resolveRegionInfo(requestedPlatformId) : null;
+
     if (!q && !puuid) {
-      res.status(400).json({ error: '请输入玩家名称#Tag（例如 召唤师示例#12345）' });
+      res.status(400).json({ error: '请输入玩家名称#编号（例如 无风无月也无你#82968）' });
       return;
     }
+
+    const lcuConnected = Boolean(lcuWatcher && stateManager.getState().lcuConnected);
+    const currentRegion = lcuWatcher?.getCurrentRegion() ?? null;
+
+    // Cross-region protection: LCU can only live-query summoners on the currently logged-in shard.
+    // Serve cached snapshot seamlessly when bound region differs from current client shard!
+    if (
+      requestedRegion &&
+      currentRegion &&
+      !isSameRegion(requestedRegion.platformId, currentRegion.platformId)
+    ) {
+      const cached = await summonerStatsStore.getCachedAccountProfile({
+        puuid,
+        query: q,
+        platformId: requestedRegion.platformId,
+      });
+      if (cached) {
+        res.json({
+          profile: {
+            ...cached,
+            source: 'cache',
+            cacheNotice: `该账号绑定在【${requestedRegion.regionName}】，当前客户端登录【${currentRegion.regionName}】· 已展示上次缓存战绩（切换客户端至【${requestedRegion.regionName}】后可实时刷新）`,
+          },
+          crossRegionCached: true,
+        });
+        return;
+      }
+      res.status(409).json({
+        error: `该账号绑定在【${requestedRegion.regionName}】，但当前客户端登录的是【${currentRegion.regionName}】。客户端接口仅支持实时查询当前大区玩家，请切换客户端至【${requestedRegion.regionName}】后再查询（查询成功后将自动缓存，后续跨区也可随时回看）。`,
+        regionMismatch: true,
+        targetRegionName: requestedRegion.regionName,
+        currentRegionName: currentRegion.regionName,
+      });
+      return;
+    }
+
+    // Offline fallback: if LCU isn't connected, still allow viewing cached snapshots of saved/recent accounts!
+    if (!lcuWatcher || !lcuConnected) {
+      const cached = await summonerStatsStore.getCachedAccountProfile({
+        puuid,
+        query: q,
+        platformId: requestedRegion?.platformId,
+      });
+      if (cached) {
+        res.json({
+          profile: {
+            ...cached,
+            source: 'cache',
+            cacheNotice: '当前未连接英雄联盟客户端，已为你展示上次缓存的海斗战绩快照',
+          },
+          offlineCached: true,
+        });
+        return;
+      }
+      res.status(503).json({ error: '未连接英雄联盟客户端，且本地暂无该账号的历史缓存' });
+      return;
+    }
+
     try {
       const summoner = puuid
         ? await lcuWatcher.fetchSummonerByPuuid(puuid)
         : await lcuWatcher.lookupSummoner(q);
       if (!summoner) {
-        res.status(404).json({ error: `未在本区找到召唤师「${q || puuid}」` });
+        const curName = currentRegion?.regionName;
+        const regionHint = curName
+          ? `未在当前登录大区【${curName}】找到召唤师「${q || puuid}」（请确认 名称#编号 拼写正确，或检查该账号是否属于其他大区）`
+          : `未在本区找到召唤师「${q || puuid}」（请确认 名称#编号 拼写正确，含 # 后数字编号）`;
+        res.status(404).json({ error: regionHint });
         return;
       }
       const fetched = await lcuWatcher.fetchMatchesAndRankedForSummoner(summoner);
       if (!fetched) {
         res.status(404).json({ error: '该玩家近期战绩不可见或暂未开放' });
         return;
+      }
+      if (!fetched.summoner.platformId && (requestedRegion?.platformId || currentRegion?.platformId)) {
+        fetched.summoner.platformId = requestedRegion?.platformId || currentRegion?.platformId;
       }
       const detailsMap = await hydrateMatchDetails(fetched.matches, fetched.summoner, true);
       let profile = buildSummonerProfile(
@@ -1256,14 +1407,14 @@ export async function startHexWingServer(
         registry.getVersion(),
         fetched.ranked,
       );
-      profile.isSelf = Boolean(
-        summonerStatsStore.getProfile().summoner?.puuid &&
-          summonerStatsStore.getProfile().summoner?.puuid === summoner.puuid,
-      );
+      const localSelf = summonerStatsStore.getProfile().summoner;
+      profile.isSelf = Boolean(localSelf?.puuid && localSelf.puuid === summoner.puuid);
       if (detailsMap.size > 0) {
         profile = enrichProfileWithMatchDetails(profile, detailsMap);
       }
-      res.json({ profile });
+      await summonerStatsStore.saveAccountProfileSnapshot(profile);
+      await savedAccountStore.syncMetricsFromProfile(profile);
+      res.json({ profile, accounts: savedAccountStore.getAll() });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       res.status(500).json({ error: `查询玩家战绩失败: ${message}` });
@@ -1415,19 +1566,20 @@ export async function startHexWingServer(
         const tierCn = slot.isSelf
           ? (prof.mmrEstimate?.equivalentTier ?? mapMmrToTier(mmr).label)
           : (scout?.tierCn ?? mapMmrToTier(mmr).label);
+        const selfHex = prof.hextech;
         const wr = slot.isSelf
-          ? (prof.aram.games > 0 ? prof.aram.winRate : prof.overall.winRate)
+          ? (selfHex && selfHex.games > 0 ? selfHex.winRate : undefined)
           : scout?.winRate;
         const games = slot.isSelf
-          ? (prof.aram.games > 0 ? prof.aram.games : prof.overall.games)
+          ? (selfHex && selfHex.games > 0 ? selfHex.games : undefined)
           : scout?.games;
         const avgScore = slot.isSelf
           ? (prof.performanceAverages?.avgPerformanceScoreDecimal ?? prof.mmrEstimate?.performanceScore100)
           : scout?.avgScoreDecimal;
-        const kda = slot.isSelf ? prof.overall.kdaRatio : scout?.kdaRatio;
+        const kda = slot.isSelf ? (selfHex && selfHex.games > 0 ? selfHex.kdaRatio : undefined) : scout?.kdaRatio;
         const streak = slot.isSelf
-          ? (prof.overall.streakCount >= 3
-              ? `${prof.overall.streakCount}${prof.overall.streakType === 'win' ? '连胜' : '连败'}`
+          ? (selfHex && selfHex.streakCount >= 3
+              ? `${selfHex.streakCount}${selfHex.streakType === 'win' ? '连胜' : '连败'}`
               : undefined)
           : scout?.streakText;
 

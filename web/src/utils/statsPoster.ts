@@ -182,7 +182,7 @@ function drawFeatheredSplash(
 
 function fallbackPersona(profile: SummonerProfilePayload): HextechPersona {
   if (profile.persona) return profile.persona;
-  const kda = profile.overall.kdaRatio;
+  const kda = profile.hextech?.games ? profile.hextech.kdaRatio : profile.overall.kdaRatio;
   if (kda >= 4.2) {
     return {
       code: 'CUGK',
@@ -218,7 +218,8 @@ export async function renderStatsPosterCanvas(
 
   const isLight = theme === 'parchment';
   const SCALE = 2; // 2x Retina ultra-crisp output
-  const shownMatches = profile.recentMatches.slice(0, 5);
+  const hexOnlyMatches = profile.recentMatches.filter((m) => m.isHextechAram);
+  const shownMatches = (hexOnlyMatches.length > 0 ? hexOnlyMatches : profile.recentMatches).slice(0, 5);
   const W = 1020;
   const H = 610 + Math.max(1, shownMatches.length) * 98 + 84;
 
@@ -343,7 +344,13 @@ export async function renderStatsPosterCanvas(
   ctx.font = `700 28px ${fontSerif}`;
   ctx.fillText(profile.summoner.displayName, padX + 68, 68);
 
-  const primaryStats = profile.aram.games > 0 ? profile.aram : profile.overall;
+  const primaryStats =
+    profile.hextech && profile.hextech.games > 0
+      ? profile.hextech
+      : profile.aram.games > 0
+        ? profile.aram
+        : profile.overall;
+  const regionTag = profile.summoner.regionName ? `【${profile.summoner.regionName}】 · ` : '';
   const rankTag =
     profile.ranked && profile.ranked[0]
       ? `${profile.ranked[0].label} ${profile.ranked[0].tierCn}${profile.ranked[0].division ? ' ' + profile.ranked[0].division : ''} · `
@@ -351,7 +358,7 @@ export async function renderStatsPosterCanvas(
   ctx.fillStyle = palette.inkSub;
   ctx.font = `500 13.5px ${fontSans}`;
   ctx.fillText(
-    `${rankTag}近期海克斯/大乱斗 ${primaryStats.games} 局 · Lv. ${profile.summoner.summonerLevel}`,
+    `${regionTag}${rankTag}海克斯大乱斗 ${primaryStats.games} 局 · Lv. ${profile.summoner.summonerLevel}`,
     padX + 68,
     91,
   );

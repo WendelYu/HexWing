@@ -1,5 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  normalizePlatformId,
+  normalizeRiotIdQuery,
+  resolveRegionInfo,
+} from '../shared/regions.js';
 import type {
   AugmentRarity,
   HextechPersona,
@@ -31,6 +36,7 @@ export interface RawLcuSummoner {
   internalName?: string;
   summonerLevel?: number;
   profileIconId?: number;
+  platformId?: string;
 }
 
 export interface RawLcuRankedQueueEntry {
@@ -102,6 +108,7 @@ export interface RawLcuMatchIdentity {
 
 export interface RawLcuMatch {
   gameId?: number;
+  platformId?: string;
   queueId?: number;
   gameMode?: string;
   gameDuration?: number;
@@ -137,13 +144,19 @@ const RANKED_QUEUE_LABELS: Record<string, string> = {
   CHERRY: '斗魂竞技场',
 };
 
+export function isHextechAramGame(queueId?: number, gameMode?: string): boolean {
+  const qid = Number(queueId) || 0;
+  const mode = String(gameMode || '').trim().toUpperCase();
+  return qid === 2400 || mode === 'KIWI';
+}
+
 export function describeQueue(queueId: number, gameMode?: string): {
   label: string;
   isAram: boolean;
   isHextechAram: boolean;
 } {
   const mode = String(gameMode || '').toUpperCase();
-  if (queueId === 2400 || mode === 'KIWI') {
+  if (isHextechAramGame(queueId, mode)) {
     return { label: '海克斯大乱斗', isAram: true, isHextechAram: true };
   }
   if (queueId === 450 || mode === 'ARAM') {
@@ -179,6 +192,8 @@ export function createEmptySummonerProfile(): SummonerProfilePayload {
     summoner: null,
     overall: createEmptyAggregate(),
     aram: { ...createEmptyAggregate(), hextechGames: 0 },
+    hextech: { ...createEmptyAggregate(), hextechGames: 0 },
+    excludedNonHextechCount: 0,
     ranked: [],
     topChampions: [],
     recentMatches: [],
@@ -346,7 +361,9 @@ export function estimatePlayerMmrFromHistoryAndRank(
   streakText?: string;
 } {
   const rankEst = estimatePlayerMmrFromRanked(ranked);
-  const games = Array.isArray(rawMatches) ? rawMatches : [];
+  const allGames = Array.isArray(rawMatches) ? rawMatches : [];
+  // Strictly evaluate Hextech ARAM (queueId 2400 / mode KIWI) games only so Ranked/Normal/Arena/URF never skew Hextech MMR!
+  const games = allGames.filter((g) => isHextechAramGame(g.queueId, g.gameMode));
 
   let wins = 0;
   let valid = 0;
@@ -454,17 +471,39 @@ export function estimateHiddenMmr(
   aram: SummonerAggregateStats,
   overall: SummonerAggregateStats,
   options?: {
+    hextech?: SummonerAggregateStats;
+    strictHextechOnly?: boolean;
     avgPerformanceScore100?: number;
     lobby?: LobbyMmrStats;
   },
 ): HiddenMmrEstimate | undefined {
-  if (ranked.length === 0 && overall.games === 0) return undefined;
+  const strictHextech = Boolean(options?.strictHextechOnly);
+  if (strictHextech) {
+    const hex = options?.hextech;
+    if (!hex || hex.games <= 0) {
+      return undefined;
+    }
+  } else if (ranked.length === 0 && overall.games === 0) {
+    return undefined;
+  }
 
   const rankBest = estimatePlayerMmrFromRanked(ranked);
   const hasRankBase = Boolean(rankBest);
   const baseFromRank = rankBest?.mmr ?? 1500;
 
-  const focus = aram.games >= 4 ? aram : overall;
+  const focus = strictHextech
+    ? options!.hextech!
+    : options?.hextech && options.hextech.games > 0
+      ? options.hextech
+      : aram.games >= 4
+        ? aram
+        : overall;
+  const scope: HiddenMmrEstimate['scope'] =
+    strictHextech || (options?.hextech && options.hextech.games > 0)
+      ? 'hextech'
+      : aram.games >= 4
+        ? 'aram'
+        : 'overall';
   const sampleWeight = focus.games / (focus.games + 6);
   const winRateDelta = Math.round((focus.winRate - 0.5) * 620 * sampleWeight);
 
@@ -551,10 +590,10 @@ export function estimateHiddenMmr(
   };
 
   const summaryNote = hasStrongLobby
-    ? `结合近期同局 ${lobby!.totalSamples} 位玩家排位均分 (${lobby!.avgLobbyMmr}) 与近 ${focus.games} 场个人表现反推估算`
+    ? `仅统计海克斯大乱斗 · 结合同局 ${lobby!.totalSamples} 位玩家海斗均分 (${lobby!.avgLobbyMmr}) 与近 ${focus.games} 场个人表现反推估算`
     : hasRankBase
-      ? `基于排位基准 (${baseFromRank}) + 近 ${focus.games} 场胜率与 KDA/输出综合评估`
-      : `暂无排位段位，基于近 ${focus.games} 场大乱斗胜率与场均表现综合评估`;
+      ? `仅统计海克斯大乱斗 · 基于排位基准 (${baseFromRank}) + 近 ${focus.games} 场海斗胜率与 KDA/输出综合评估`
+      : `仅统计海克斯大乱斗 · 暂无排位段位，基于近 ${focus.games} 场海斗胜率与场均表现综合评估`;
 
   return {
     mmr,
@@ -577,6 +616,8 @@ export function estimateHiddenMmr(
     },
     radar,
     summaryNote,
+    scoredGames: focus.games,
+    scope,
   };
 }
 
@@ -668,6 +709,9 @@ export function buildSummonerProfile(
   const tagLine = rawSummoner.tagLine?.trim() || undefined;
   const displayName = tagLine ? `${gameName}#${tagLine}` : gameName;
 
+  const matchPlatformRaw = rawMatches.find((g) => typeof g?.platformId === 'string' && g.platformId.trim())?.platformId;
+  const regionInfo = resolveRegionInfo(rawSummoner.platformId || matchPlatformRaw);
+
   const summoner: SummonerIdentity = {
     puuid: rawSummoner.puuid,
     summonerId: rawSummoner.summonerId,
@@ -677,6 +721,8 @@ export function buildSummonerProfile(
     summonerLevel: Number(rawSummoner.summonerLevel) || 0,
     profileIconId,
     profileIconUrl: `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/profileicon/${profileIconId}.png`,
+    platformId: regionInfo?.platformId,
+    regionName: regionInfo?.regionName,
   };
 
   const recentMatches: SummonerRecentMatch[] = [];
@@ -736,14 +782,17 @@ export function buildSummonerProfile(
   }
 
   recentMatches.sort((a, b) => b.gameCreation - a.gameCreation);
-  const capped = recentMatches.slice(0, 20);
+  const capped = recentMatches.slice(0, 30);
   const aramMatches = capped.filter((m) => m.isAram);
+  const hextechMatches = capped.filter((m) => m.isHextechAram).slice(0, 20);
+  const excludedNonHextechCount = capped.filter((m) => !m.isHextechAram).length;
 
+  // Strictly count Hextech ARAM matches into frequent champions so Ranked/Normal/Arena never pollute Hextech profile!
   const champMap = new Map<
     number,
     { games: number; wins: number; k: number; d: number; a: number }
   >();
-  for (const m of capped) {
+  for (const m of hextechMatches) {
     const prev = champMap.get(m.championId) ?? { games: 0, wins: 0, k: 0, d: 0, a: 0 };
     prev.games += 1;
     if (m.win) prev.wins += 1;
@@ -771,14 +820,20 @@ export function buildSummonerProfile(
 
   const overall = summarizeMatches(capped, false);
   const aram = summarizeMatches(aramMatches, true);
+  const hextech = summarizeMatches(hextechMatches, true);
   const ranked = parseRankedStats(rawRanked);
-  const mmrEstimate = estimateHiddenMmr(ranked, aram, overall);
-  const persona = computeHextechPersona(undefined, aram.games > 0 ? aram : overall);
+  const mmrEstimate = estimateHiddenMmr(ranked, aram, overall, {
+    hextech,
+    strictHextechOnly: true,
+  });
+  const persona = hextech.games > 0 ? computeHextechPersona(undefined, hextech) : undefined;
 
   return {
     summoner,
     overall,
     aram,
+    hextech,
+    excludedNonHextechCount,
     ranked,
     mmrEstimate,
     persona,
@@ -1165,10 +1220,15 @@ export function enrichProfileWithMatchDetails(
       }
     }
 
-    for (const t of det.teams) {
-      for (const p of t.participants) {
-        if (!p.isLocal && typeof p.estimatedMmr === 'number' && p.estimatedMmr > 0) {
-          lobbySamples.push(p.estimatedMmr);
+    // Only count Hextech ARAM matches into lobby MMR samples, 8-stat averages, highlight, and side split!
+    const countsForHextechScore = Boolean(m.isHextechAram);
+
+    if (countsForHextechScore) {
+      for (const t of det.teams) {
+        for (const p of t.participants) {
+          if (!p.isLocal && typeof p.estimatedMmr === 'number' && p.estimatedMmr > 0) {
+            lobbySamples.push(p.estimatedMmr);
+          }
         }
       }
     }
@@ -1181,40 +1241,42 @@ export function enrichProfileWithMatchDetails(
         : (me.damageConversionRatio ?? 1.0);
     const scoreDec = me.performanceScoreDecimal ?? me.performanceScore100;
 
-    sampleCount += 1;
-    sumK += me.kills;
-    sumD += me.deaths;
-    sumA += me.assists;
-    sumKp += me.killParticipation;
-    sumDmgShare += me.damageShare;
-    sumTankShare += me.damageTakenShare;
-    sumGoldShare += me.goldShare ?? 0.2;
-    sumCsShare += me.csShare ?? 0.2;
-    sumDmgConv += me.damageConversion;
-    sumDmgConvRatio += convRatio;
-    sumDur += det.gameDuration || m.gameDuration;
-    sumPerf100 += me.performanceScore100;
-    sumPerfDec += scoreDec;
-    perMatchScores.push(scoreDec);
+    if (countsForHextechScore) {
+      sampleCount += 1;
+      sumK += me.kills;
+      sumD += me.deaths;
+      sumA += me.assists;
+      sumKp += me.killParticipation;
+      sumDmgShare += me.damageShare;
+      sumTankShare += me.damageTakenShare;
+      sumGoldShare += me.goldShare ?? 0.2;
+      sumCsShare += me.csShare ?? 0.2;
+      sumDmgConv += me.damageConversion;
+      sumDmgConvRatio += convRatio;
+      sumDur += det.gameDuration || m.gameDuration;
+      sumPerf100 += me.performanceScore100;
+      sumPerfDec += scoreDec;
+      perMatchScores.push(scoreDec);
 
-    if (!bestHighlight || scoreDec > bestHighlight.scoreDecimal) {
-      bestHighlight = {
-        gameId: m.gameId,
-        championId: me.championId || m.championId,
-        scoreDecimal: scoreDec,
-        kills: me.kills,
-        deaths: me.deaths,
-        assists: me.assists,
-        win: me.win,
-      };
-    }
+      if (!bestHighlight || scoreDec > bestHighlight.scoreDecimal) {
+        bestHighlight = {
+          gameId: m.gameId,
+          championId: me.championId || m.championId,
+          scoreDecimal: scoreDec,
+          kills: me.kills,
+          deaths: me.deaths,
+          assists: me.assists,
+          win: me.win,
+        };
+      }
 
-    if (me.teamId === 100) {
-      blueGames += 1;
-      if (me.win) blueWins += 1;
-    } else {
-      redGames += 1;
-      if (me.win) redWins += 1;
+      if (me.teamId === 100) {
+        blueGames += 1;
+        if (me.win) blueWins += 1;
+      } else {
+        redGames += 1;
+        if (me.win) redWins += 1;
+      }
     }
 
     const myTeamAvgMmr = me.teamId === 100 ? blueTeam?.avgMmr : redTeam?.avgMmr;
@@ -1331,11 +1393,21 @@ export function enrichProfileWithMatchDetails(
     };
   }
 
+  const hextechStats =
+    profile.hextech ??
+    summarizeMatches(
+      enrichedMatches.filter((m) => m.isHextechAram).slice(0, 20),
+      true,
+    );
+  const excludedNonHextechCount = enrichedMatches.filter((m) => !m.isHextechAram).length;
+
   const mmrEstimate = estimateHiddenMmr(
     profile.ranked ?? [],
     profile.aram,
     profile.overall,
     {
+      hextech: hextechStats,
+      strictHextechOnly: true,
       avgPerformanceScore100: performanceAverages?.avgPerformanceScore,
       lobby,
     },
@@ -1346,19 +1418,19 @@ export function enrichProfileWithMatchDetails(
     mmrEstimate.lobby.myRankInSamples = higherCount + 1;
   }
 
-  const persona = computeHextechPersona(
-    performanceAverages,
-    profile.aram.games > 0 ? profile.aram : profile.overall,
-  );
+  const persona =
+    hextechStats.games > 0 ? computeHextechPersona(performanceAverages, hextechStats) : undefined;
 
   return {
     ...profile,
+    hextech: hextechStats,
+    excludedNonHextechCount,
     recentMatches: enrichedMatches,
-    performanceAverages,
+    performanceAverages: hextechStats.games > 0 ? performanceAverages : undefined,
     persona,
-    highlightMatch: bestHighlight ?? profile.highlightMatch,
-    sideSplit,
-    mmrEstimate: mmrEstimate ?? profile.mmrEstimate,
+    highlightMatch: hextechStats.games > 0 ? (bestHighlight ?? profile.highlightMatch) : undefined,
+    sideSplit: hextechStats.games > 0 ? sideSplit : undefined,
+    mmrEstimate,
   };
 }
 
@@ -1468,6 +1540,7 @@ export function buildRecentLiveBattleFromDetail(
 export class SummonerStatsStore {
   private readonly cachePath: string;
   private readonly matchesCacheDir: string;
+  private readonly profilesCacheDir: string;
   private readonly cacheDir: string;
   private profile: SummonerProfilePayload = createEmptySummonerProfile();
   private listeners = new Set<(profile: SummonerProfilePayload) => void>();
@@ -1481,6 +1554,39 @@ export class SummonerStatsStore {
     this.cacheDir = path.join(resolvedDir, 'cache');
     this.cachePath = path.join(this.cacheDir, 'summoner-profile.json');
     this.matchesCacheDir = path.join(this.cacheDir, 'matches');
+    this.profilesCacheDir = path.join(this.cacheDir, 'profiles');
+  }
+
+  private normalizeLoadedProfile(parsed: SummonerProfilePayload): SummonerProfilePayload {
+    const matches = Array.isArray(parsed.recentMatches) ? parsed.recentMatches : [];
+    const hexMatches = matches.filter((m) => m.isHextechAram).slice(0, 20);
+    const hextech = parsed.hextech ?? summarizeMatches(hexMatches, true);
+    const excludedNonHextechCount =
+      typeof parsed.excludedNonHextechCount === 'number'
+        ? parsed.excludedNonHextechCount
+        : matches.filter((m) => !m.isHextechAram).length;
+    const region = parsed.summoner?.platformId
+      ? resolveRegionInfo(parsed.summoner.platformId)
+      : null;
+    const summoner = parsed.summoner
+      ? {
+          ...parsed.summoner,
+          platformId: region?.platformId ?? parsed.summoner.platformId,
+          regionName: region?.regionName ?? parsed.summoner.regionName,
+        }
+      : null;
+    return {
+      ...parsed,
+      summoner,
+      hextech,
+      excludedNonHextechCount,
+      mmrEstimate: hextech.games > 0 ? parsed.mmrEstimate : undefined,
+      persona: hextech.games > 0 ? parsed.persona : undefined,
+      performanceAverages: hextech.games > 0 ? parsed.performanceAverages : undefined,
+      sideSplit: hextech.games > 0 ? parsed.sideSplit : undefined,
+      highlightMatch: hextech.games > 0 ? parsed.highlightMatch : undefined,
+      source: 'cache',
+    };
   }
 
   async init(): Promise<void> {
@@ -1488,11 +1594,93 @@ export class SummonerStatsStore {
       const raw = await readFile(this.cachePath, 'utf8');
       const parsed = JSON.parse(raw) as SummonerProfilePayload;
       if (parsed && parsed.summoner) {
-        this.profile = { ...parsed, source: 'cache' };
+        this.profile = this.normalizeLoadedProfile(parsed);
       }
     } catch {
       // No cached profile yet.
     }
+  }
+
+  private profileSnapshotFilename(platformId: string | undefined, puuid: string | undefined, query: string): string {
+    const shard = (normalizePlatformId(platformId) || 'UNBOUND').replace(/[^A-Z0-9_-]/g, '');
+    const keySource = puuid?.trim() || normalizeRiotIdQuery(query).toLowerCase();
+    const safeKey = Buffer.from(keySource, 'utf8').toString('base64url').slice(0, 64);
+    return `${shard}__${safeKey}.json`;
+  }
+
+  async saveAccountProfileSnapshot(profile: SummonerProfilePayload): Promise<void> {
+    if (!profile.summoner) return;
+    try {
+      await mkdir(this.profilesCacheDir, { recursive: true });
+      const plat = normalizePlatformId(profile.summoner.platformId);
+      const payload = JSON.stringify(profile);
+      const writes: Array<Promise<void>> = [];
+      if (profile.summoner.puuid) {
+        const f1 = this.profileSnapshotFilename(plat, profile.summoner.puuid, profile.summoner.displayName);
+        writes.push(writeFile(path.join(this.profilesCacheDir, f1), payload, 'utf8'));
+      }
+      if (profile.summoner.displayName) {
+        const f2 = this.profileSnapshotFilename(plat, undefined, profile.summoner.displayName);
+        writes.push(writeFile(path.join(this.profilesCacheDir, f2), payload, 'utf8'));
+      }
+      await Promise.all(writes);
+    } catch {
+      // Non-fatal snapshot persistence error.
+    }
+  }
+
+  async getCachedAccountProfile(opts: {
+    puuid?: string;
+    query?: string;
+    platformId?: string;
+  }): Promise<SummonerProfilePayload | null> {
+    const plat = normalizePlatformId(opts.platformId);
+    const candidates: string[] = [];
+    if (opts.puuid?.trim()) {
+      candidates.push(this.profileSnapshotFilename(plat, opts.puuid.trim(), opts.query || ''));
+    }
+    if (opts.query?.trim()) {
+      candidates.push(this.profileSnapshotFilename(plat, undefined, opts.query.trim()));
+    }
+    for (const file of candidates) {
+      try {
+        const raw = await readFile(path.join(this.profilesCacheDir, file), 'utf8');
+        const parsed = JSON.parse(raw) as SummonerProfilePayload;
+        if (parsed && parsed.summoner) {
+          return this.normalizeLoadedProfile(parsed);
+        }
+      } catch {
+        // Try next candidate.
+      }
+    }
+
+    // Fallback scan if platformId was omitted (e.g. legacy unbound account)
+    if (!plat && (opts.puuid || opts.query)) {
+      try {
+        const files = await readdir(this.profilesCacheDir);
+        const targetPuuid = opts.puuid?.trim().toLowerCase();
+        const targetQuery = opts.query ? normalizeRiotIdQuery(opts.query).toLowerCase() : '';
+        for (const f of files) {
+          if (!f.endsWith('.json')) continue;
+          try {
+            const raw = await readFile(path.join(this.profilesCacheDir, f), 'utf8');
+            const parsed = JSON.parse(raw) as SummonerProfilePayload;
+            if (!parsed?.summoner) continue;
+            if (
+              (targetPuuid && parsed.summoner.puuid?.toLowerCase() === targetPuuid) ||
+              (targetQuery && normalizeRiotIdQuery(parsed.summoner.displayName).toLowerCase() === targetQuery)
+            ) {
+              return this.normalizeLoadedProfile(parsed);
+            }
+          } catch {
+            // Skip unreadable entry.
+          }
+        }
+      } catch {
+        // Profiles dir may not exist yet.
+      }
+    }
+    return null;
   }
 
   getProfile(): SummonerProfilePayload {
@@ -1534,6 +1722,7 @@ export class SummonerStatsStore {
     } catch {
       // Non-fatal cache write failure.
     }
+    await this.saveAccountProfileSnapshot(next);
     this.notify();
     return next;
   }

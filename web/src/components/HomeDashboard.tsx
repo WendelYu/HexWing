@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -12,19 +13,29 @@ import {
   Database,
   ExternalLink,
   Gauge,
+  Globe,
   HelpCircle,
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Swords,
   Trash2,
   WifiOff,
   X,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  isSameRegion,
+  LOL_REGIONS,
+  normalizePlatformId,
+  normalizeRiotIdQuery,
+  resolveRegionName,
+} from '../../../shared/regions';
 import { describeSummonerSpell } from '../../../shared/summonerSpells';
 import type {
   AugmentRarity,
@@ -34,6 +45,7 @@ import type {
   LocalDataStatus,
   MatchDetailParticipant,
   MatchDetailPayload,
+  SavedAccountItem,
   SummonerProfilePayload,
   SummonerRecentMatch,
 } from '../../../shared/types';
@@ -46,37 +58,83 @@ import { emitToast } from './ToastHost';
 
 type MatchFilter = 'all' | 'hextech' | 'aram' | 'other';
 
-interface SavedAccountItem {
+interface RecentSearchItem {
   label: string;
   query: string;
   puuid?: string;
+  platformId?: string;
+  regionName?: string;
 }
 
 const RECENT_SEARCH_KEY = 'hexwing.recentPlayerSearches';
 const FAVORITE_ACCOUNTS_KEY = 'hexwing.favoriteAccounts';
-const MAX_RECENT_SEARCHES = 6;
-const MAX_FAVORITES = 20;
+const MAX_RECENT_SEARCHES = 8;
+const MAX_FAVORITES = 30;
 
-function readSavedList(key: string, max: number): SavedAccountItem[] {
+function readRecentList(): RecentSearchItem[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(RECENT_SEARCH_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x) => x && typeof x.label === 'string' && typeof x.query === 'string')
-      .slice(0, max);
+      .slice(0, MAX_RECENT_SEARCHES);
   } catch {
     return [];
   }
 }
 
-function writeSavedList(key: string, items: SavedAccountItem[], max: number): void {
+function writeRecentList(items: RecentSearchItem[]): void {
   try {
-    localStorage.setItem(key, JSON.stringify(items.slice(0, max)));
+    localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)));
   } catch {
     // Ignore storage quota errors.
   }
+}
+
+function readLegacyFavoriteList(): Array<Partial<SavedAccountItem>> {
+  try {
+    const raw = localStorage.getItem(FAVORITE_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x) => x && typeof x.label === 'string' && typeof x.query === 'string');
+  } catch {
+    return [];
+  }
+}
+
+const CN_CROSS_REGIONS = LOL_REGIONS.filter((r) => r.group === 'cn-cross');
+const CN_CLASSIC_REGIONS = LOL_REGIONS.filter((r) => r.group === 'cn-classic');
+const GLOBAL_REGIONS = LOL_REGIONS.filter((r) => r.group === 'global');
+
+function renderRegionOptGroups() {
+  return (
+    <>
+      <optgroup label="国服热门 / 联盟跨区大区">
+        {CN_CROSS_REGIONS.map((r) => (
+          <option key={r.platformId} value={r.platformId}>
+            {r.regionName} ({r.platformId})
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="国服经典电信 / 网通大区">
+        {CN_CLASSIC_REGIONS.map((r) => (
+          <option key={r.platformId} value={r.platformId}>
+            {r.regionName} ({r.platformId})
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="外服大区">
+        {GLOBAL_REGIONS.map((r) => (
+          <option key={r.platformId} value={r.platformId}>
+            {r.regionName}
+          </option>
+        ))}
+      </optgroup>
+    </>
+  );
 }
 
 interface HomeDashboardProps {
@@ -160,24 +218,29 @@ export function HomeDashboard({
   onOpenDownloads,
 }: HomeDashboardProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
+  const [matchFilter, setMatchFilter] = useState<MatchFilter>('hextech');
   const [modalMatch, setModalMatch] = useState<SummonerRecentMatch | null>(null);
   const [showPosterModal, setShowPosterModal] = useState(false);
   const [quickCopyingPoster, setQuickCopyingPoster] = useState(false);
   const [showMmrExplain, setShowMmrExplain] = useState(false);
 
-  // Any-player search & Favorite accounts (0/20)
+  // Any-player search & Region-bound Saved Accounts (0/30)
   const [searchInput, setSearchInput] = useState('');
+  const [searchRegionId, setSearchRegionId] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchedProfile, setSearchedProfile] = useState<SummonerProfilePayload | null>(null);
-  const [recentSearches, setRecentSearches] = useState<SavedAccountItem[]>(() =>
-    readSavedList(RECENT_SEARCH_KEY, MAX_RECENT_SEARCHES),
-  );
-  const [favorites, setFavorites] = useState<SavedAccountItem[]>(() =>
-    readSavedList(FAVORITE_ACCOUNTS_KEY, MAX_FAVORITES),
-  );
+  const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>(() => readRecentList());
+  const [favorites, setFavorites] = useState<SavedAccountItem[]>([]);
+  const [favRegionFilter, setFavRegionFilter] = useState<'all' | 'current'>('all');
   const [showFavDropdown, setShowFavDropdown] = useState(false);
+  const [showAddAccountForm, setShowAddAccountForm] = useState(false);
+  const [addAccountQuery, setAddAccountQuery] = useState('');
+  const [addAccountRegionId, setAddAccountRegionId] = useState('');
+  const [addAccountNote, setAddAccountNote] = useState('');
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
+  const lastProfileKeyRef = useRef<string>('');
 
   // Inline match accordion expansion + cached 10-player details
   const [expandedGameIds, setExpandedGameIds] = useState<Record<number, boolean>>({});
@@ -190,8 +253,8 @@ export function HomeDashboard({
   const activeProfile = searchedProfile ?? summonerProfile;
   const isViewingOther = searchedProfile !== null;
   const summoner = activeProfile?.summoner ?? null;
-  const overall = activeProfile?.overall;
-  const aram = activeProfile?.aram;
+  const hextech = activeProfile?.hextech;
+  const excludedNonHextechCount = activeProfile?.excludedNonHextechCount ?? 0;
   const ranked = activeProfile?.ranked ?? [];
   const mmr = activeProfile?.mmrEstimate;
   const perfAvg = activeProfile?.performanceAverages;
@@ -202,27 +265,99 @@ export function HomeDashboard({
   const matches = activeProfile?.recentMatches ?? [];
   const version = ddragonVersion || '16.23.1';
 
-  const recordSearchHistory = useCallback((item: SavedAccountItem) => {
+  const currentClientPlatformId =
+    normalizePlatformId(state.lcuPlatformId) ||
+    normalizePlatformId(summonerProfile?.summoner?.platformId) ||
+    undefined;
+  const currentClientRegionName =
+    state.lcuRegionName ||
+    (currentClientPlatformId ? resolveRegionName(currentClientPlatformId) : undefined) ||
+    summonerProfile?.summoner?.regionName ||
+    undefined;
+
+  // Load saved accounts from backend & migrate any legacy localStorage favorites once
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const legacy = readLegacyFavoriteList();
+        const res = legacy.length
+          ? await fetch('/api/accounts/migrate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ items: legacy }),
+            })
+          : await fetch('/api/accounts');
+        if (!res.ok) return;
+        const data = (await res.json()) as { accounts?: SavedAccountItem[] };
+        if (!cancelled && Array.isArray(data.accounts)) {
+          setFavorites(data.accounts);
+          if (legacy.length > 0) {
+            try {
+              localStorage.removeItem(FAVORITE_ACCOUNTS_KEY);
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      } catch {
+        // Ignore network errors on initial load.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-select detected client region as default in Add Account selector
+  useEffect(() => {
+    if (currentClientPlatformId && !addAccountRegionId) {
+      setAddAccountRegionId(currentClientPlatformId);
+    }
+  }, [currentClientPlatformId, addAccountRegionId]);
+
+  // Default match filter to 'hextech' whenever switching profiles (fall back to 'all' if 0 Hextech games)
+  useEffect(() => {
+    const key = `${summoner?.platformId ?? ''}:${summoner?.puuid ?? summoner?.displayName ?? ''}:${matches.length}`;
+    if (key === lastProfileKeyRef.current) return;
+    lastProfileKeyRef.current = key;
+    const hasHex = matches.some((m) => m.isHextechAram);
+    setMatchFilter(hasHex ? 'hextech' : 'all');
+  }, [summoner?.platformId, summoner?.puuid, summoner?.displayName, matches]);
+
+  const recordSearchHistory = useCallback((item: RecentSearchItem) => {
     setRecentSearches((prev) => {
       const next = [
         item,
-        ...prev.filter((x) => x.label !== item.label && (!item.puuid || x.puuid !== item.puuid)),
+        ...prev.filter(
+          (x) =>
+            !(
+              (item.puuid && x.puuid === item.puuid && (!item.platformId || x.platformId === item.platformId)) ||
+              (x.label.toLowerCase() === item.label.toLowerCase() &&
+                (!item.platformId || !x.platformId || x.platformId === item.platformId))
+            ),
+        ),
       ].slice(0, MAX_RECENT_SEARCHES);
-      writeSavedList(RECENT_SEARCH_KEY, next, MAX_RECENT_SEARCHES);
+      writeRecentList(next);
       return next;
     });
   }, []);
 
   const executePlayerSearch = useCallback(
-    async (opts: { q?: string; puuid?: string; labelHint?: string }) => {
-      const q = (opts.q || '').trim();
+    async (opts: { q?: string; puuid?: string; labelHint?: string; platformId?: string }) => {
+      const q = opts.q ? normalizeRiotIdQuery(opts.q) : '';
       const puuid = (opts.puuid || '').trim();
+      const targetPlatformId = normalizePlatformId(opts.platformId);
       if (!q && !puuid) return;
 
+      const selfSum = summonerProfile?.summoner;
+      const isSelfRegionMatch =
+        !targetPlatformId || !selfSum?.platformId || isSameRegion(targetPlatformId, selfSum.platformId);
       if (
-        summonerProfile?.summoner &&
-        ((puuid && summonerProfile.summoner.puuid === puuid) ||
-          (q && summonerProfile.summoner.displayName.toLowerCase() === q.toLowerCase()))
+        selfSum &&
+        isSelfRegionMatch &&
+        ((puuid && selfSum.puuid === puuid) ||
+          (q && selfSum.displayName.toLowerCase() === q.toLowerCase()))
       ) {
         setSearchedProfile(null);
         setSearchError('');
@@ -233,31 +368,53 @@ export function HomeDashboard({
       setSearching(true);
       setSearchError('');
       try {
-        const qs = puuid
-          ? `puuid=${encodeURIComponent(puuid)}`
-          : `q=${encodeURIComponent(q)}`;
-        const res = await fetch(`/api/summoner/search?${qs}`);
-        const data = (await res.json()) as { profile?: SummonerProfilePayload; error?: string };
+        const params = new URLSearchParams();
+        if (puuid) params.set('puuid', puuid);
+        if (q) params.set('q', q);
+        if (targetPlatformId) params.set('platformId', targetPlatformId);
+
+        const res = await fetch(`/api/summoner/search?${params.toString()}`);
+        const data = (await res.json()) as {
+          profile?: SummonerProfilePayload;
+          accounts?: SavedAccountItem[];
+          crossRegionCached?: boolean;
+          offlineCached?: boolean;
+          error?: string;
+        };
         if (!res.ok || !data.profile || !data.profile.summoner) {
-          setSearchError(data.error || '未找到该玩家，请确认 游戏名称#编号 拼写正确且客户端已登录');
+          setSearchError(data.error || '未找到该玩家，请确认 游戏名称#编号 拼写正确且客户端已登录对应大区');
           return;
         }
         setSearchedProfile(data.profile);
         setExpandedGameIds({});
+        if (Array.isArray(data.accounts)) {
+          setFavorites(data.accounts);
+        }
         const displayName = data.profile.summoner.displayName || opts.labelHint || q;
+        const resolvedPlat =
+          normalizePlatformId(data.profile.summoner.platformId) || targetPlatformId || currentClientPlatformId;
+        const resolvedRegionName =
+          data.profile.summoner.regionName || (resolvedPlat ? resolveRegionName(resolvedPlat) : undefined);
         setSearchInput(displayName);
         recordSearchHistory({
           label: displayName,
           query: displayName,
           puuid: data.profile.summoner.puuid,
+          platformId: resolvedPlat,
+          regionName: resolvedRegionName,
         });
+        if (data.crossRegionCached) {
+          emitToast(`已加载【${resolvedRegionName || '跨区'}】历史缓存战绩`, 'gold');
+        } else if (data.offlineCached) {
+          emitToast('离线模式：已加载本地缓存战绩快照', 'info');
+        }
       } catch {
-        setSearchError('查询请求失败，请确认英雄联盟客户端已运行');
+        setSearchError('查询请求失败，请确认 HexWing 服务运行正常');
       } finally {
         setSearching(false);
       }
     },
-    [recordSearchHistory, summonerProfile],
+    [recordSearchHistory, summonerProfile, currentClientPlatformId],
   );
 
   // Handle jump-to-inspect requests from LiveBattleView
@@ -267,53 +424,174 @@ export function HomeDashboard({
       puuid: pendingInspectPlayer.puuid,
       q: pendingInspectPlayer.name,
       labelHint: pendingInspectPlayer.name,
+      platformId: currentClientPlatformId,
     });
-  }, [pendingInspectPlayer, executePlayerSearch]);
+  }, [pendingInspectPlayer, executePlayerSearch, currentClientPlatformId]);
 
-  const isCurrentFavorited = useMemo(() => {
-    if (!summoner) return false;
-    return favorites.some(
-      (f) =>
-        (summoner.puuid && f.puuid === summoner.puuid) ||
-        f.label.toLowerCase() === summoner.displayName.toLowerCase(),
+  const currentAccountFavMatch = useMemo(() => {
+    if (!summoner) return null;
+    const curPlat = normalizePlatformId(summoner.platformId) || currentClientPlatformId;
+    return (
+      favorites.find((f) => {
+        const fPlat = normalizePlatformId(f.platformId);
+        const regionCompat = !curPlat || !fPlat || fPlat === curPlat;
+        if (!regionCompat) return false;
+        return (
+          (Boolean(summoner.puuid) && f.puuid === summoner.puuid) ||
+          f.label.toLowerCase() === summoner.displayName.toLowerCase()
+        );
+      }) ?? null
     );
-  }, [favorites, summoner]);
+  }, [favorites, summoner, currentClientPlatformId]);
 
-  const toggleFavoriteCurrent = () => {
+  const isCurrentFavorited = currentAccountFavMatch !== null;
+
+  const toggleFavoriteCurrent = async () => {
     if (!summoner) return;
-    if (isCurrentFavorited) {
-      const next = favorites.filter(
-        (f) =>
-          !(summoner.puuid && f.puuid === summoner.puuid) &&
-          f.label.toLowerCase() !== summoner.displayName.toLowerCase(),
-      );
-      setFavorites(next);
-      writeSavedList(FAVORITE_ACCOUNTS_KEY, next, MAX_FAVORITES);
-      emitToast(`已取消收藏：${summoner.displayName}`, 'info');
+    if (currentAccountFavMatch) {
+      try {
+        const res = await fetch(`/api/accounts/${encodeURIComponent(currentAccountFavMatch.id)}`, {
+          method: 'DELETE',
+        });
+        const data = (await res.json()) as { accounts?: SavedAccountItem[] };
+        if (Array.isArray(data.accounts)) setFavorites(data.accounts);
+        emitToast(`已取消收藏：${summoner.displayName}`, 'info');
+      } catch {
+        emitToast('移除收藏失败', 'gold');
+      }
     } else {
       if (favorites.length >= MAX_FAVORITES) {
         emitToast(`最多收藏 ${MAX_FAVORITES} 个账号，请先移除旧收藏`, 'gold');
         return;
       }
-      const next: SavedAccountItem[] = [
-        { label: summoner.displayName, query: summoner.displayName, puuid: summoner.puuid },
-        ...favorites,
-      ];
-      setFavorites(next);
-      writeSavedList(FAVORITE_ACCOUNTS_KEY, next, MAX_FAVORITES);
-      emitToast(`已收藏账号：${summoner.displayName}`, 'success');
+      const plat = normalizePlatformId(summoner.platformId) || currentClientPlatformId;
+      const regName = summoner.regionName || (plat ? resolveRegionName(plat) : undefined);
+      try {
+        const res = await fetch('/api/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            label: summoner.displayName,
+            query: summoner.displayName,
+            puuid: summoner.puuid,
+            platformId: plat,
+            regionName: regName,
+            profileIconId: summoner.profileIconId,
+            profileIconUrl: summoner.profileIconUrl,
+            lastMmr: mmr?.mmr,
+            lastTierCn: mmr?.equivalentTier,
+            hextechGames: hextech?.games,
+            hextechWinRate: hextech && hextech.games > 0 ? hextech.winRate : undefined,
+          }),
+        });
+        const data = (await res.json()) as { accounts?: SavedAccountItem[]; error?: string };
+        if (!res.ok || !Array.isArray(data.accounts)) {
+          emitToast(data.error || '收藏失败', 'gold');
+          return;
+        }
+        setFavorites(data.accounts);
+        emitToast(
+          `已收藏账号：${summoner.displayName}${regName ? ` · 绑定【${regName}】` : ''}`,
+          'success',
+        );
+      } catch {
+        emitToast('收藏账号失败', 'gold');
+      }
     }
   };
 
-  const removeFavoriteItem = (label: string) => {
-    const next = favorites.filter((x) => x.label !== label);
-    setFavorites(next);
-    writeSavedList(FAVORITE_ACCOUNTS_KEY, next, MAX_FAVORITES);
+  const handleAddAccountSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanQuery = normalizeRiotIdQuery(addAccountQuery);
+    if (!cleanQuery) return;
+    if (!cleanQuery.includes('#')) {
+      emitToast('请按「游戏名称#编号」格式填写（如 无风无月也无你#82968）', 'gold');
+      return;
+    }
+    const chosenPlat = normalizePlatformId(addAccountRegionId || currentClientPlatformId);
+    if (!chosenPlat) {
+      emitToast('请先选择该账号对应的服务器大区', 'gold');
+      return;
+    }
+    setAddingAccount(true);
+    try {
+      const res = await fetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: cleanQuery,
+          query: cleanQuery,
+          platformId: chosenPlat,
+          note: addAccountNote.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as { accounts?: SavedAccountItem[]; error?: string };
+      if (!res.ok || !Array.isArray(data.accounts)) {
+        emitToast(data.error || '添加账号失败', 'gold');
+        return;
+      }
+      setFavorites(data.accounts);
+      const regName = resolveRegionName(chosenPlat) || chosenPlat;
+      emitToast(`已添加账号「${cleanQuery}」并绑定大区【${regName}】`, 'success');
+      setAddAccountQuery('');
+      setAddAccountNote('');
+      setShowAddAccountForm(false);
+
+      // If the added account is on the currently logged-in shard, immediately query its stats!
+      if (state.lcuConnected && currentClientPlatformId && isSameRegion(chosenPlat, currentClientPlatformId)) {
+        void executePlayerSearch({ q: cleanQuery, platformId: chosenPlat });
+      }
+    } catch {
+      emitToast('添加账号请求失败', 'gold');
+    } finally {
+      setAddingAccount(false);
+    }
+  };
+
+  const handleUpdateAccountRegion = async (accountId: string, newPlatformId: string) => {
+    const plat = normalizePlatformId(newPlatformId);
+    if (!plat) return;
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platformId: plat }),
+      });
+      const data = (await res.json()) as { accounts?: SavedAccountItem[]; error?: string };
+      if (res.ok && Array.isArray(data.accounts)) {
+        setFavorites(data.accounts);
+        setEditingRegionId(null);
+        emitToast(`已将账号绑定大区更新为【${resolveRegionName(plat) || plat}】`, 'success');
+      }
+    } catch {
+      emitToast('更新绑定大区失败', 'gold');
+    }
+  };
+
+  const removeFavoriteItem = async (id: string) => {
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = (await res.json()) as { accounts?: SavedAccountItem[] };
+      if (Array.isArray(data.accounts)) {
+        setFavorites(data.accounts);
+      }
+    } catch {
+      // Ignore
+    }
   };
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void executePlayerSearch({ q: searchInput });
+    const clean = normalizeRiotIdQuery(searchInput);
+    if (!clean) return;
+    if (!clean.includes('#')) {
+      setSearchError('请输入完整的「游戏名称#编号」（包含 # 号及后面的数字编号，例如 无风无月也无你#82968）');
+      return;
+    }
+    void executePlayerSearch({
+      q: clean,
+      platformId: searchRegionId || currentClientPlatformId,
+    });
   };
 
   const handleReturnSelf = () => {
@@ -325,15 +603,29 @@ export function HomeDashboard({
   const removeHistoryItem = (label: string) => {
     setRecentSearches((prev) => {
       const next = prev.filter((x) => x.label !== label);
-      writeSavedList(RECENT_SEARCH_KEY, next, MAX_RECENT_SEARCHES);
+      writeRecentList(next);
       return next;
     });
   };
 
   const clearHistory = () => {
     setRecentSearches([]);
-    writeSavedList(RECENT_SEARCH_KEY, [], MAX_RECENT_SEARCHES);
+    writeRecentList([]);
   };
+
+  const visibleFavorites = useMemo(() => {
+    if (favRegionFilter === 'current' && currentClientPlatformId) {
+      return favorites.filter(
+        (f) => f.platformId && isSameRegion(f.platformId, currentClientPlatformId),
+      );
+    }
+    return favorites;
+  }, [favorites, favRegionFilter, currentClientPlatformId]);
+
+  const unboundFavoritesCount = useMemo(
+    () => favorites.filter((f) => !f.platformId).length,
+    [favorites],
+  );
 
   const toggleMatchExpand = useCallback(
     async (gameId: number) => {
@@ -378,6 +670,7 @@ export function HomeDashboard({
           puuid: summoner.puuid,
           q: summoner.displayName,
           labelHint: summoner.displayName,
+          platformId: summoner.platformId,
         });
       } else {
         await onRefreshSummoner();
@@ -445,11 +738,12 @@ export function HomeDashboard({
     return { wins: w, losses: filteredMatches.length - w, pct: (w / filteredMatches.length) * 100 };
   }, [filteredMatches]);
 
-  const primaryStats = aram && aram.games > 0 ? aram : overall;
+  const primaryStats = hextech;
   const primaryWrPct = Math.round((primaryStats?.winRate ?? 0) * 1000) / 10;
   const cachedHeroes = localData?.cchappyCachedCount ?? 0;
   const totalHeroes = localData?.cchappyTotalCount || localData?.championsCount || 173;
-  const recentForm = matches.slice(0, 10);
+  const hextechMatchesOnly = useMemo(() => matches.filter((m) => m.isHextechAram), [matches]);
+  const recentForm = hextechMatchesOnly.slice(0, 10);
 
   const histBins = mmr?.histogramBins ?? [];
   const histMax = Math.max(1, ...histBins);
@@ -508,6 +802,7 @@ export function HomeDashboard({
                     puuid: p.puuid,
                     q: p.summonerName,
                     labelHint: p.summonerName,
+                    platformId: summoner?.platformId || currentClientPlatformId,
                   })
                 }
               >
@@ -607,15 +902,39 @@ export function HomeDashboard({
           </button>
         )}
 
-        {/* Top Player Search & Favorites Bar (Screenshot 1 Editorial Search + Favorites 0/20) */}
+        {/* Top Player Search & Region-Bound Saved Accounts Bar */}
         <section className="home-card hm-search-card">
           <div className="hm-search-head">
             <div className="hm-search-title-group">
               <Gauge size={17} color="#c8aa6e" />
               <div>
-                <h2>海斗查分 · 隐藏分与战绩中心</h2>
+                <div className="hm-search-title-line">
+                  <h2>海斗查分 · 隐藏分与战绩中心</h2>
+                  {state.lcuConnected && currentClientRegionName ? (
+                    <span
+                      className="hm-client-region-pill connected"
+                      title={`当前英雄联盟客户端登录大区：${currentClientRegionName} (${currentClientPlatformId || ''})`}
+                    >
+                      <Globe size={11} />
+                      当前大区：{currentClientRegionName}
+                    </span>
+                  ) : (
+                    <span className="hm-client-region-pill offline">
+                      <WifiOff size={11} />
+                      客户端未连接（可查历史缓存）
+                    </span>
+                  )}
+                  <span
+                    className="hm-hex-scope-pill"
+                    title="所有隐藏分、8项均值、海斗人格、阵营胜率与同局均分均严格只统计海克斯大乱斗，自动过滤排位/匹配/斗魂/无限火力/普通大乱斗"
+                  >
+                    <ShieldCheck size={11} />
+                    仅计海克斯大乱斗
+                    {excludedNonHextechCount > 0 && ` · 已排除 ${excludedNonHextechCount} 场其他模式`}
+                  </span>
+                </div>
                 <span>
-                  基于海克斯大乱斗匹配关系估算全员海斗分、16型海斗人格、8项均值与全场 10 人评分明细
+                  每个收藏账号独立绑定大区并自动缓存战绩，跨区或离线也能一键回看，非海克斯模式绝不计入海斗分
                 </span>
               </div>
             </div>
@@ -625,58 +944,170 @@ export function HomeDashboard({
                 <button
                   type="button"
                   className={`mini-btn ${isCurrentFavorited ? 'active' : ''}`}
-                  onClick={toggleFavoriteCurrent}
-                  title={isCurrentFavorited ? '从收藏账号中移除' : '收藏当前账号，下次一键直查'}
+                  onClick={() => void toggleFavoriteCurrent()}
+                  title={isCurrentFavorited ? '从收藏账号中移除' : '收藏当前账号并自动绑定对应大区'}
                 >
                   {isCurrentFavorited ? <BookmarkCheck size={12} /> : <Bookmark size={12} />}
-                  {isCurrentFavorited ? '已收藏账号' : '+ 收藏账号'}
+                  {isCurrentFavorited ? '已收藏' : '+ 收藏当前'}
                 </button>
               )}
+
+              <button
+                type="button"
+                className={`mini-btn ${showAddAccountForm ? 'active' : ''}`}
+                onClick={() => {
+                  setShowAddAccountForm((v) => !v);
+                  setShowFavDropdown(false);
+                }}
+                title="手动添加账号并绑定其所属服务器大区"
+              >
+                <Plus size={12} />
+                添加账号
+              </button>
 
               <div className="hm-fav-drop-wrap">
                 <button
                   type="button"
                   className={`mini-btn ${showFavDropdown ? 'active' : ''}`}
-                  onClick={() => setShowFavDropdown((v) => !v)}
+                  onClick={() => {
+                    setShowFavDropdown((v) => !v);
+                    setShowAddAccountForm(false);
+                  }}
                 >
                   <Bookmark size={12} />
-                  收藏账号 {favorites.length}/{MAX_FAVORITES}
+                  账号管理 {favorites.length}/{MAX_FAVORITES}
+                  {unboundFavoritesCount > 0 && (
+                    <span className="hm-unbound-dot" title={`${unboundFavoritesCount} 个旧收藏待绑定大区`} />
+                  )}
                   <ChevronDown size={12} />
                 </button>
                 {showFavDropdown && (
-                  <div className="hm-fav-popover">
-                    {favorites.length === 0 ? (
-                      <div className="hm-fav-empty">
-                        暂无收藏账号，查询好友或自己后点「+ 收藏账号」即可一键秒查
-                      </div>
-                    ) : (
-                      favorites.map((fav) => (
-                        <div key={fav.label} className="hm-fav-item">
+                  <div className="hm-fav-popover wide">
+                    <div className="hm-fav-pop-head">
+                      <span>已绑定大区账号 ({visibleFavorites.length})</span>
+                      {currentClientPlatformId && favorites.length > 0 && (
+                        <div className="hm-fav-filter-pills">
                           <button
                             type="button"
-                            className="hm-fav-pick"
-                            disabled={!state.lcuConnected}
-                            onClick={() => {
-                              setShowFavDropdown(false);
-                              void executePlayerSearch({
-                                puuid: fav.puuid,
-                                q: fav.query,
-                                labelHint: fav.label,
-                              });
-                            }}
+                            className={favRegionFilter === 'all' ? 'active' : ''}
+                            onClick={() => setFavRegionFilter('all')}
                           >
-                            {fav.label}
+                            全部
                           </button>
                           <button
                             type="button"
-                            className="hm-fav-del"
-                            onClick={() => removeFavoriteItem(fav.label)}
-                            aria-label="移除收藏"
+                            className={favRegionFilter === 'current' ? 'active' : ''}
+                            onClick={() => setFavRegionFilter('current')}
                           >
-                            <X size={12} />
+                            仅{currentClientRegionName || '本区'}
                           </button>
                         </div>
-                      ))
+                      )}
+                    </div>
+
+                    {visibleFavorites.length === 0 ? (
+                      <div className="hm-fav-empty">
+                        {favorites.length === 0
+                          ? '暂无收藏账号，可点「+ 添加账号」手动绑定大区，或查询玩家后点「+ 收藏当前」'
+                          : `当前大区【${currentClientRegionName}】暂无收藏账号，切换「全部」可查看其他大区账号`}
+                      </div>
+                    ) : (
+                      visibleFavorites.map((fav) => {
+                        const favRegionLabel =
+                          fav.regionName || (fav.platformId ? resolveRegionName(fav.platformId) : undefined);
+                        const sameAsClient =
+                          Boolean(fav.platformId && currentClientPlatformId) &&
+                          isSameRegion(fav.platformId, currentClientPlatformId);
+                        const isEditing = editingRegionId === fav.id;
+
+                        return (
+                          <div key={fav.id} className="hm-fav-item rich">
+                            <button
+                              type="button"
+                              className="hm-fav-pick-rich"
+                              onClick={() => {
+                                setShowFavDropdown(false);
+                                void executePlayerSearch({
+                                  puuid: fav.puuid,
+                                  q: fav.query,
+                                  labelHint: fav.label,
+                                  platformId: fav.platformId,
+                                });
+                              }}
+                              title={
+                                favRegionLabel
+                                  ? sameAsClient
+                                    ? `同区实时查询：${fav.label}（${favRegionLabel}）`
+                                    : `跨区查看缓存：${fav.label}（绑定在 ${favRegionLabel}）`
+                                  : `未绑定大区：${fav.label}（点击右侧按钮绑定对应大区）`
+                              }
+                            >
+                              <div className="hm-fav-main-row">
+                                <strong className="hm-fav-name">{fav.label}</strong>
+                                {fav.note && <span className="hm-fav-note-tag">{fav.note}</span>}
+                              </div>
+                              <div className="hm-fav-sub-row">
+                                {favRegionLabel ? (
+                                  <span
+                                    className={`hm-region-badge ${sameAsClient ? 'same' : 'other'}`}
+                                  >
+                                    <i />
+                                    {favRegionLabel}
+                                  </span>
+                                ) : (
+                                  <span className="hm-region-badge unbound">未绑定大区</span>
+                                )}
+                                {typeof fav.lastMmr === 'number' && (
+                                  <span className="hm-fav-mmr-mini">
+                                    {fav.lastMmr}分
+                                    {typeof fav.hextechWinRate === 'number' &&
+                                      ` · ${(fav.hextechWinRate * 100).toFixed(0)}%`}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+
+                            <div className="hm-fav-row-ops">
+                              {isEditing ? (
+                                <select
+                                  className="hm-inline-region-select"
+                                  value={fav.platformId || ''}
+                                  autoFocus
+                                  onBlur={() => setEditingRegionId(null)}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      void handleUpdateAccountRegion(fav.id, e.target.value);
+                                    }
+                                  }}
+                                >
+                                  <option value="" disabled>
+                                    选择大区
+                                  </option>
+                                  {renderRegionOptGroups()}
+                                </select>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={`hm-fav-region-edit ${!favRegionLabel ? 'warn' : ''}`}
+                                  onClick={() => setEditingRegionId(fav.id)}
+                                  title={favRegionLabel ? '修改该账号绑定大区' : '立即为该账号绑定对应大区'}
+                                >
+                                  <Globe size={11} />
+                                  {!favRegionLabel && <span>绑定</span>}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="hm-fav-del"
+                                onClick={() => void removeFavoriteItem(fav.id)}
+                                aria-label="移除收藏"
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -691,7 +1122,69 @@ export function HomeDashboard({
             </div>
           </div>
 
+          {showAddAccountForm && (
+            <form className="hm-add-acct-panel" onSubmit={(e) => void handleAddAccountSubmit(e)}>
+              <div className="hm-add-acct-grid">
+                <input
+                  type="text"
+                  className="hm-add-input"
+                  value={addAccountQuery}
+                  onChange={(e) => setAddAccountQuery(e.target.value)}
+                  placeholder="游戏名称#编号（如 无风无月也无你#82968）"
+                  required
+                />
+                <select
+                  className="hm-region-select"
+                  value={addAccountRegionId}
+                  onChange={(e) => setAddAccountRegionId(e.target.value)}
+                  required
+                  aria-label="选择绑定大区"
+                >
+                  <option value="" disabled>
+                    选择对应大区（必选）
+                  </option>
+                  {renderRegionOptGroups()}
+                </select>
+                <input
+                  type="text"
+                  className="hm-add-input note"
+                  value={addAccountNote}
+                  onChange={(e) => setAddAccountNote(e.target.value)}
+                  placeholder="备注（可选：大号/小号/好友）"
+                  maxLength={24}
+                />
+                <button type="submit" className="hm-add-confirm-btn" disabled={addingAccount}>
+                  {addingAccount ? <Loader2 size={13} className="spin" /> : <Check size={13} />}
+                  保存并绑定
+                </button>
+                <button
+                  type="button"
+                  className="hm-add-cancel-btn"
+                  onClick={() => setShowAddAccountForm(false)}
+                  aria-label="关闭"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div className="hm-add-acct-hint">
+                提示：添加同区账号将立即自动查分；添加其他大区账号会先绑定大区保存，切到该大区登录查询一次后即可跨区随时查看缓存战绩。
+              </div>
+            </form>
+          )}
+
           <form className="hm-search-form" onSubmit={handleSearchSubmit}>
+            <select
+              className="hm-region-select search"
+              value={searchRegionId}
+              onChange={(e) => setSearchRegionId(e.target.value)}
+              title="选择查询目标所属大区（默认使用当前登录客户端大区；选其他大区时可回看本地缓存战绩）"
+              aria-label="查询目标大区"
+            >
+              <option value="">
+                {currentClientRegionName ? `当前大区 (${currentClientRegionName})` : '自动匹配大区'}
+              </option>
+              {renderRegionOptGroups()}
+            </select>
             <div className="hm-search-input-wrap">
               <Search size={15} className="hm-search-ico" />
               <input
@@ -699,7 +1192,7 @@ export function HomeDashboard({
                 className="hm-search-input"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="输入 游戏名称#编号 查分（例如 无风无月也无你#82968），或点击任意对局里的队友/对手名字直查"
+                placeholder="输入 游戏名称#编号 查分（如 无风无月也无你#82968），或点击任意对局里的队友/对手直查"
                 disabled={searching}
               />
               {searchInput && (
@@ -716,8 +1209,12 @@ export function HomeDashboard({
             <button
               type="submit"
               className="hm-search-submit"
-              disabled={searching || !searchInput.trim() || !state.lcuConnected}
-              title={state.lcuConnected ? '立即查询海斗隐藏分与近期战绩' : '需启动英雄联盟客户端后才可查其他玩家'}
+              disabled={searching || !searchInput.trim()}
+              title={
+                state.lcuConnected
+                  ? '立即查询海克斯大乱斗隐藏分与近期战绩'
+                  : '当前未连接客户端，将自动尝试加载本地缓存战绩'
+              }
             >
               {searching ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
               {searching ? '查分中' : '查分'}
@@ -730,19 +1227,26 @@ export function HomeDashboard({
                 <div className="hm-recent-bar">
                   <span className="hm-recent-label">最近查询：</span>
                   {recentSearches.map((item) => (
-                    <span key={item.label} className="hm-recent-chip">
+                    <span
+                      key={`${item.platformId || 'any'}-${item.label}`}
+                      className="hm-recent-chip"
+                    >
                       <button
                         type="button"
                         className="hm-recent-chip-btn"
-                        disabled={searching || !state.lcuConnected}
+                        disabled={searching}
                         onClick={() =>
                           void executePlayerSearch({
                             puuid: item.puuid,
                             q: item.query,
                             labelHint: item.label,
+                            platformId: item.platformId,
                           })
                         }
                       >
+                        {item.regionName && (
+                          <em className="hm-recent-region">{item.regionName}</em>
+                        )}
                         {item.label}
                       </button>
                       <button
@@ -762,6 +1266,13 @@ export function HomeDashboard({
                 </div>
               )}
               {searchError && <div className="hm-search-err">{searchError}</div>}
+            </div>
+          )}
+
+          {activeProfile?.cacheNotice && (
+            <div className="hm-cache-notice-banner">
+              <AlertCircle size={14} />
+              <span>{activeProfile.cacheNotice}</span>
             </div>
           )}
         </section>
@@ -801,11 +1312,19 @@ export function HomeDashboard({
                     )}
                   </div>
                   <div className="hm-id-tags">
+                    {summoner?.regionName && (
+                      <span className="home-region-pill" title={`绑定大区：${summoner.regionName} (${summoner.platformId || ''})`}>
+                        <Globe size={10} />
+                        {summoner.regionName}
+                      </span>
+                    )}
                     {summoner && summoner.summonerLevel > 0 && (
                       <span className="home-lv-pill">Lv.{summoner.summonerLevel}</span>
                     )}
                     {isViewingOther ? (
-                      <span className="home-src-pill searched">玩家查分</span>
+                      <span className="home-src-pill searched">
+                        {activeProfile?.source === 'cache' ? '缓存战绩' : '玩家查分'}
+                      </span>
                     ) : activeProfile?.source === 'lcu' ? (
                       <span className="home-src-pill live">客户端实时</span>
                     ) : activeProfile?.source === 'cache' ? (
@@ -851,12 +1370,13 @@ export function HomeDashboard({
             </section>
 
             {/* Editorial Hidden MMR + Hextech Persona + Poster Generator Card */}
-            {mmr && (
+            {mmr ? (
               <section className="home-card hm-mmr-hero">
                 <div className="hm-mmr-top">
                   <span className="hm-mmr-dot-title">
                     <span className="hm-live-dot" />
                     预估海斗隐藏分
+                    {mmr.scoredGames ? <small className="hm-mmr-scope-cnt">（近 {mmr.scoredGames} 场海克斯）</small> : null}
                   </span>
                   <span className="home-mmr-conf">{CONFIDENCE_LABEL[mmr.confidence]}</span>
                 </div>
@@ -953,13 +1473,27 @@ export function HomeDashboard({
                   </button>
                 </div>
               </section>
-            )}
+            ) : summoner ? (
+              <section className="home-card hm-mmr-empty-hex">
+                <div className="hm-mmr-top">
+                  <span className="hm-mmr-dot-title">
+                    <ShieldCheck size={13} color="#34d399" />
+                    暂无海克斯大乱斗算分对局
+                  </span>
+                </div>
+                <p>
+                  {excludedNonHextechCount > 0
+                    ? `近期仅检测到 ${excludedNonHextechCount} 场其他模式（排位/匹配/斗魂/普通大乱斗等），系统已自动排除不计入海斗分。完成至少 1 场海克斯大乱斗后将立即生成专属隐藏分与海斗人格。`
+                    : '完成至少 1 场海克斯大乱斗后点击「刷新查分」，将自动估算海斗隐藏分与 16 型海斗人格。'}
+                </p>
+              </section>
+            ) : null}
 
-            {/* Recent WinRate + Blue/Red Side Split */}
+            {/* Recent WinRate + Blue/Red Side Split (Pure Hextech ARAM Only!) */}
             {summoner && primaryStats && primaryStats.games > 0 && (
               <section className="home-card hm-side-card">
                 <div className="hm-wr-head">
-                  <span>近期战绩 · 近 {primaryStats.games} 场</span>
+                  <span>海克斯大乱斗 · 近 {primaryStats.games} 场</span>
                   <span className="hm-wr-wl">
                     <b className="pos">{primaryStats.wins}胜</b> · <b className="neg">{primaryStats.losses}负</b>
                   </span>
@@ -969,11 +1503,11 @@ export function HomeDashboard({
                   <strong className={primaryWrPct >= 50 ? 'pos' : 'neg'}>
                     <AnimatedNumber value={primaryWrPct} decimals={1} suffix="%" />
                   </strong>
-                  <span>胜率</span>
-                  {overall && overall.streakCount >= 2 && (
-                    <span className={`hm-streak-chip ${overall.streakType}`}>
-                      {overall.streakCount}
-                      {overall.streakType === 'win' ? '连胜' : '连败'}
+                  <span>海斗胜率</span>
+                  {primaryStats.streakCount >= 2 && (
+                    <span className={`hm-streak-chip ${primaryStats.streakType}`}>
+                      {primaryStats.streakCount}
+                      {primaryStats.streakType === 'win' ? '连胜' : '连败'}
                     </span>
                   )}
                 </div>
@@ -986,7 +1520,7 @@ export function HomeDashboard({
                 </div>
 
                 {recentForm.length > 0 && (
-                  <div className="home-form-dots" title="最近 10 场胜负走势（从左到右为最近到更早）">
+                  <div className="home-form-dots" title="最近 10 场海克斯大乱斗胜负走势（不含其他模式）">
                     {recentForm.map((m) => (
                       <span
                         key={m.gameId}
@@ -1088,18 +1622,18 @@ export function HomeDashboard({
               />
             )}
 
-            {/* 8-Stat Editorial Performance Averages Strip (Screenshot 2 Exact Metrics!) */}
-            {summoner && (perfAvg || (overall && overall.games > 0)) && (
+            {/* 8-Stat Editorial Performance Averages Strip (Pure Hextech ARAM Only!) */}
+            {summoner && (perfAvg || (primaryStats && primaryStats.games > 0)) && (
               <section className="home-card hm-stats-card">
                 <div className="hm-sec-top">
                   <span className="home-sec-title">
-                    近期局内表现均值（综合评分{' '}
+                    海克斯大乱斗局内表现均值（综合评分{' '}
                     <b style={{ color: '#fde047' }}>{perfScoreDec.toFixed(1)}</b> / 100）
                   </span>
                   <span className="hm-sec-note">
                     {perfAvg
-                      ? `近 ${perfAvg.sampleCount} 场全量 10 人样本 · 伤害转化 = 伤害占比 ÷ 经济占比`
-                      : `近 ${overall?.games ?? 0} 场场均`}
+                      ? `仅统计近 ${perfAvg.sampleCount} 场海克斯 10 人样本 · 伤害转化 = 伤害占比 ÷ 经济占比`
+                      : `仅统计近 ${primaryStats?.games ?? 0} 场海克斯场均`}
                   </span>
                 </div>
                 <div className="hm-stat8-grid">
@@ -1127,11 +1661,11 @@ export function HomeDashboard({
                   </div>
                   <div className="hm-stat-box">
                     <span>场均 KDA</span>
-                    <strong>{(perfAvg?.avgKdaRatio ?? overall?.kdaRatio ?? 0).toFixed(2)}</strong>
+                    <strong>{(perfAvg?.avgKdaRatio ?? primaryStats?.kdaRatio ?? 0).toFixed(2)}</strong>
                     <em>
-                      {perfAvg?.avgKills ?? overall?.avgKills ?? 0}/
-                      {perfAvg?.avgDeaths ?? overall?.avgDeaths ?? 0}/
-                      {perfAvg?.avgAssists ?? overall?.avgAssists ?? 0}
+                      {perfAvg?.avgKills ?? primaryStats?.avgKills ?? 0}/
+                      {perfAvg?.avgDeaths ?? primaryStats?.avgDeaths ?? 0}/
+                      {perfAvg?.avgAssists ?? primaryStats?.avgAssists ?? 0}
                     </em>
                   </div>
                   <div className="hm-stat-box">
@@ -1211,7 +1745,7 @@ export function HomeDashboard({
                       同局位置 <b>第 {mmr.lobby.myRankInSamples} / {mmr.lobby.totalSamples}</b>
                     </span>
                     <span className="hm-lobby-med">
-                      最近 {matches.length} 场 · 不含你本人的同局玩家样本
+                      最近 {hextechMatchesOnly.length} 场海克斯 · 不含你本人的同局玩家样本
                     </span>
                   </div>
                 </div>
@@ -1397,6 +1931,10 @@ export function HomeDashboard({
                                 )}
                               </div>
                               <div className="hx-m-time-line">
+                                <span className={`hx-queue-pill ${m.isHextechAram ? 'hex' : 'other'}`}>
+                                  {m.queueLabel}
+                                  {!m.isHextechAram && ' · 不计分'}
+                                </span>
                                 {m.gameCreation > 0 && (
                                   <span>{formatDateTimeShort(m.gameCreation)}</span>
                                 )}
@@ -1670,7 +2208,12 @@ export function HomeDashboard({
             state.lcuConnected
               ? (puuid, name) => {
                   setModalMatch(null);
-                  void executePlayerSearch({ puuid, q: name, labelHint: name });
+                  void executePlayerSearch({
+                    puuid,
+                    q: name,
+                    labelHint: name,
+                    platformId: summoner?.platformId || currentClientPlatformId,
+                  });
                 }
               : undefined
           }

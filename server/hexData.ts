@@ -16,7 +16,7 @@ import { fetchAramHexJson, fetchJsonWithTimeout } from './aramhexFetch.js';
 import type { RawCherryAugment } from './lol/lcu.js';
 
 const HEXDATA_TTL_MS = 6 * 60 * 60 * 1000;
-const CACHE_SCHEMA_VERSION = 5;
+const CACHE_SCHEMA_VERSION = 6;
 const CDRAGON_CHERRY_AUGMENTS_URLS = [
   'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/zh_cn/v1/cherry-augments.json',
   'https://cdn.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/zh_cn/v1/cherry-augments.json',
@@ -304,20 +304,78 @@ export class HexDataStore {
     return undefined;
   }
 
+  private normalizeAugmentKey(name: string): string {
+    return String(name || '')
+      .normalize('NFKC')
+      .trim()
+      .replace(/[\s·•:：\-—_.,，。!！?？'"“”‘’()（）[\]【】/\\|<>《》「」『』+*=~`0-9]+/g, '')
+      .toLowerCase();
+  }
+
+  private getHeroStatAugmentIdSet(): Set<string> {
+    const set = new Set<string>();
+    for (const heroMap of Object.values(this.heroAugments)) {
+      if (!heroMap || typeof heroMap !== 'object') continue;
+      for (const augId of Object.keys(heroMap)) {
+        set.add(augId);
+      }
+    }
+    return set;
+  }
+
+  private pruneLegacyArenaAugments(): number {
+    const heroStatIds = this.getHeroStatAugmentIdSet();
+    let removed = 0;
+    for (const id of Object.keys(this.augments)) {
+      const idNum = Number(id);
+      if (Number.isFinite(idNum) && idNum > 0 && idNum < 1000 && !heroStatIds.has(id)) {
+        delete this.augments[id];
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   mergeCherryAugments(items: RawCherryAugment[]): number {
     if (!Array.isArray(items) || items.length === 0) return 0;
+
+    // CommunityDragon cherry-augments.json mixes Arena IDs (< 1000) and Hextech ARAM / KIWI IDs (>= 1000).
+    // Index icon assets by normalized Chinese name as fallback, while ONLY storing Hextech ARAM IDs (>= 1000)
+    // or IDs already present in AramHex datasets so Arena IDs NEVER shadow Hextech ARAM win rates during OCR!
+    const fallbackIconByNorm = new Map<string, { iconUrl?: string; lcuAssetPath?: string }>();
+    for (const raw of items) {
+      const name = String(raw?.nameTRA || '').trim();
+      if (!name) continue;
+      const key = this.normalizeAugmentKey(name);
+      if (!key) continue;
+      const lcuAssetPath =
+        (raw.augmentSmallIconPath || raw.augmentLargeIconPath || '').trim() || undefined;
+      const iconUrl = buildCommunityDragonAugmentIconUrl(lcuAssetPath);
+      if (iconUrl || lcuAssetPath) {
+        const prev = fallbackIconByNorm.get(key);
+        if (!prev || Number(raw.id) >= 1000) {
+          fallbackIconByNorm.set(key, { iconUrl, lcuAssetPath });
+        }
+      }
+    }
+
     let updated = 0;
     for (const raw of items) {
       const idNum = Number(raw?.id);
       if (!Number.isFinite(idNum) || idNum <= 0) continue;
       const id = String(Math.floor(idNum));
+      const existing = this.augments[id];
+      if (idNum < 1000 && !existing) {
+        continue;
+      }
       const name = String(raw.nameTRA || '').trim();
       if (!name) continue;
       const rarity = mapCherryRarity(raw.rarity);
+      const normKey = this.normalizeAugmentKey(name);
+      const fb = normKey ? fallbackIconByNorm.get(normKey) : undefined;
       const lcuAssetPath =
-        (raw.augmentSmallIconPath || raw.augmentLargeIconPath || '').trim() || undefined;
-      const iconUrl = buildCommunityDragonAugmentIconUrl(lcuAssetPath);
-      const existing = this.augments[id];
+        (raw.augmentSmallIconPath || raw.augmentLargeIconPath || '').trim() || fb?.lcuAssetPath || undefined;
+      const iconUrl = buildCommunityDragonAugmentIconUrl(lcuAssetPath) ?? fb?.iconUrl;
       if (
         !existing ||
         existing.name !== name ||
@@ -334,7 +392,8 @@ export class HexDataStore {
         updated += 1;
       }
     }
-    if (updated > 0) {
+    const pruned = this.pruneLegacyArenaAugments();
+    if (updated > 0 || pruned > 0) {
       this.rebuildLcuAssetIndex();
     }
     return updated;
@@ -415,7 +474,11 @@ export class HexDataStore {
         this.heroBoots = parsed.heroBoots || {};
         this.heroStarters = parsed.heroStarters || {};
         this.heroAugmentItems = parsed.heroAugmentItems || {};
+        const prunedLegacy = this.pruneLegacyArenaAugments();
         this.rebuildLcuAssetIndex();
+        if (prunedLegacy > 0) {
+          void this.persistCache();
+        }
         const withIcons = Object.values(this.augments).filter((a) => Boolean(a.iconUrl)).length;
         const hasBoots = Object.keys(this.heroBoots).length >= 50;
         loadedFresh =
@@ -543,6 +606,10 @@ export class HexDataStore {
     const prevAugments = this.augments;
     const mergedAugments: Record<string, AugmentMetaRaw> = {};
     for (const [id, prev] of Object.entries(prevAugments)) {
+      const idNum = Number(id);
+      if (Number.isFinite(idNum) && idNum > 0 && idNum < 1000 && !augments[id]) {
+        continue;
+      }
       mergedAugments[id] = { ...prev };
     }
     for (const [id, meta] of Object.entries(augments)) {
@@ -553,14 +620,14 @@ export class HexDataStore {
       };
     }
     this.augments = mergedAugments;
+    this.heroAugments = heroAugments;
     const cherryList = await this.fetchOnlineCherryAugments();
     if (cherryList) {
       this.mergeCherryAugments(cherryList);
     } else {
+      this.pruneLegacyArenaAugments();
       this.rebuildLcuAssetIndex();
     }
-
-    this.heroAugments = heroAugments;
     this.coreBuilds = coreBuilds;
     this.itemMetadata = itemMetadata;
     this.heroSpells = heroSpells;
@@ -618,12 +685,31 @@ export class HexDataStore {
     iconUrl?: string;
     lcuAssetPath?: string;
   }> {
-    return Object.entries(this.augments).map(([id, meta]) => ({
+    const heroStatIds = this.getHeroStatAugmentIdSet();
+    const list = Object.entries(this.augments)
+      .filter(([id]) => {
+        const n = Number(id);
+        return !Number.isFinite(n) || n >= 1000 || heroStatIds.has(id);
+      })
+      .map(([id, meta]) => ({
+        id,
+        name: meta.name,
+        rarity: meta.rarity,
+        iconUrl: meta.iconUrl,
+        lcuAssetPath: meta.lcuAssetPath,
+        _hasStats: heroStatIds.has(id) ? 1 : 0,
+        _numId: Number(id) || 0,
+      }));
+    list.sort((a, b) => {
+      if (b._hasStats !== a._hasStats) return b._hasStats - a._hasStats;
+      return b._numId - a._numId;
+    });
+    return list.map(({ id, name, rarity, iconUrl, lcuAssetPath }) => ({
       id,
-      name: meta.name,
-      rarity: meta.rarity,
-      iconUrl: meta.iconUrl,
-      lcuAssetPath: meta.lcuAssetPath,
+      name,
+      rarity,
+      iconUrl,
+      lcuAssetPath,
     }));
   }
 

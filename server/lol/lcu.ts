@@ -5,8 +5,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import type { ChampSelectTeamSlot } from '../../shared/types.js';
+import { resolveRegionInfo } from '../../shared/regions.js';
 import { diagLogger } from '../logger.js';
-import type { RawLcuMatch, RawLcuRankedStats, RawLcuSummoner } from '../summonerStats.js';
+import { isHextechAramGame, type RawLcuMatch, type RawLcuRankedStats, type RawLcuSummoner } from '../summonerStats.js';
 import { localHttpsGetBuffer, localHttpsGetJson } from './localHttps.js';
 
 export interface RawCherryAugment {
@@ -38,6 +39,8 @@ export interface LcuRosterMember {
 
 export interface LcuSnapshot {
   connected: boolean;
+  platformId?: string | null;
+  regionName?: string | null;
   gameflowPhase: string | null;
   queueId: number | null;
   currentChampionId: number | null;
@@ -164,8 +167,11 @@ export class LcuWatcher extends EventEmitter {
   private warnedAdminHint = false;
   private lastProcessQueryAt = 0;
   private discoveredLockfiles = new Set<string>();
+  private cachedRegion: { platformId: string; regionName: string } | null = null;
   private lastSnapshot: LcuSnapshot = {
     connected: false,
+    platformId: null,
+    regionName: null,
     gameflowPhase: null,
     queueId: null,
     currentChampionId: null,
@@ -174,6 +180,79 @@ export class LcuWatcher extends EventEmitter {
     myTeamSlots: [],
     equippedSpellIds: [],
   };
+
+  getCurrentRegion(): { platformId: string; regionName: string } | null {
+    return this.cachedRegion ? { ...this.cachedRegion } : null;
+  }
+
+  private setDetectedRegion(rawPlatformId?: string | null): { platformId: string; regionName: string } | null {
+    const info = resolveRegionInfo(rawPlatformId);
+    if (!info) return this.cachedRegion;
+    const changed =
+      !this.cachedRegion ||
+      this.cachedRegion.platformId !== info.platformId ||
+      this.cachedRegion.regionName !== info.regionName;
+    this.cachedRegion = info;
+    if (changed && this.lastSnapshot.connected) {
+      this.emitSnapshot({
+        ...this.lastSnapshot,
+        platformId: info.platformId,
+        regionName: info.regionName,
+      });
+    }
+    return info;
+  }
+
+  private async detectRegionFromLcu(creds: LcuCredentials): Promise<{ platformId: string; regionName: string } | null> {
+    if (this.cachedRegion) return this.cachedRegion;
+    const headers = this.authHeader(creds);
+
+    // 1. Gold-standard LCU shard endpoint on Tencent CN & Riot clients (e.g. HN1, TJ100, NJ100, BGP2, KR, NA1)
+    try {
+      const env = await localHttpsGetJson<{ environment?: string; serverName?: string }>(
+        `https://127.0.0.1:${creds.port}/riotclient/v1/crash-reporting/environment`,
+        headers,
+        1800,
+      );
+      const resolved = this.setDetectedRegion(env?.environment || env?.serverName);
+      if (resolved) return resolved;
+    } catch {
+      // Fallback below.
+    }
+
+    // 2. Chat identity endpoint often includes platformId or pid "...@hn1.pvp.net"
+    try {
+      const me = await localHttpsGetJson<{ platformId?: string; pid?: string }>(
+        `https://127.0.0.1:${creds.port}/lol-chat/v1/me`,
+        headers,
+        1800,
+      );
+      let candidate = me?.platformId;
+      if (!candidate && typeof me?.pid === 'string') {
+        const m = me.pid.match(/@([a-z0-9_]+)\.pvp\.net/i);
+        if (m?.[1]) candidate = m[1];
+      }
+      const resolved = this.setDetectedRegion(candidate);
+      if (resolved) return resolved;
+    } catch {
+      // Fallback below.
+    }
+
+    // 3. Riot region-locale (works well on global Riot servers; CN may return generic "TENCENT" which is ignored)
+    try {
+      const rl = await localHttpsGetJson<{ webRegion?: string; region?: string }>(
+        `https://127.0.0.1:${creds.port}/riotclient/region-locale`,
+        headers,
+        1800,
+      );
+      const resolved = this.setDetectedRegion(rl?.webRegion || rl?.region);
+      if (resolved) return resolved;
+    } catch {
+      // Fallback to match history platformId later.
+    }
+
+    return this.cachedRegion;
+  }
 
   start(): void {
     this.stopped = false;
@@ -509,8 +588,11 @@ export class LcuWatcher extends EventEmitter {
       diagLogger.info('LCU', '客户端 WebSocket 已断开');
       this.ws = null;
       this.credentials = null;
+      this.cachedRegion = null;
       this.emitSnapshot({
         connected: false,
+        platformId: null,
+        regionName: null,
         gameflowPhase: null,
         queueId: null,
         currentChampionId: null,
@@ -575,11 +657,14 @@ export class LcuWatcher extends EventEmitter {
   private async syncFromRest(creds: LcuCredentials): Promise<void> {
     const headers = this.authHeader(creds);
     try {
-      const phase = await localHttpsGetJson<string>(
-        `https://127.0.0.1:${creds.port}/lol-gameflow/v1/gameflow-phase`,
-        headers,
-        2000,
-      );
+      const [phase, region] = await Promise.all([
+        localHttpsGetJson<string>(
+          `https://127.0.0.1:${creds.port}/lol-gameflow/v1/gameflow-phase`,
+          headers,
+          2000,
+        ),
+        this.detectRegionFromLcu(creds),
+      ]);
 
       let flowSession: GameflowSession | null = null;
       let queueId: number | null = this.lastSnapshot.queueId;
@@ -606,6 +691,8 @@ export class LcuWatcher extends EventEmitter {
         const rosterMembers = await this.extractGameflowRoster(creds, flowSession);
         this.emitSnapshot({
           connected: true,
+          platformId: region?.platformId ?? this.cachedRegion?.platformId ?? null,
+          regionName: region?.regionName ?? this.cachedRegion?.regionName ?? null,
           gameflowPhase: phase,
           queueId,
           currentChampionId: champId,
@@ -618,6 +705,8 @@ export class LcuWatcher extends EventEmitter {
       } else {
         this.emitSnapshot({
           connected: true,
+          platformId: region?.platformId ?? this.cachedRegion?.platformId ?? null,
+          regionName: region?.regionName ?? this.cachedRegion?.regionName ?? null,
           gameflowPhase: phase,
           queueId,
           currentChampionId: null,
@@ -692,6 +781,8 @@ export class LcuWatcher extends EventEmitter {
 
     this.emitSnapshot({
       connected: true,
+      platformId: this.cachedRegion?.platformId ?? null,
+      regionName: this.cachedRegion?.regionName ?? null,
       gameflowPhase: 'ChampSelect',
       queueId,
       currentChampionId,
@@ -768,6 +859,52 @@ export class LcuWatcher extends EventEmitter {
     return [...mapSide(t1, 100), ...mapSide(t2, 200)];
   }
 
+  private async fetchPagedMatchHistory(
+    creds: LcuCredentials,
+    pathPrefix: string,
+    headers: Record<string, string>,
+  ): Promise<RawLcuMatch[]> {
+    const extractGames = (payload: unknown): RawLcuMatch[] => {
+      if (!payload) return [];
+      if (Array.isArray(payload)) return payload as RawLcuMatch[];
+      const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
+      if (Array.isArray(obj.games)) return obj.games;
+      if (obj.games && Array.isArray(obj.games.games)) return obj.games.games;
+      return [];
+    };
+
+    const page1Payload = await localHttpsGetJson<unknown>(
+      `https://127.0.0.1:${creds.port}${pathPrefix}?begIndex=0&endIndex=19`,
+      headers,
+      4500,
+    );
+    const page1 = extractGames(page1Payload);
+    const hexCount = page1.filter((g) => isHextechAramGame(g.queueId, g.gameMode)).length;
+
+    // If player recently played other modes (Ranked/Normal/Arena/URF), pull a second page (20..39)
+    // so we still capture a rich sample of pure Hextech ARAM games!
+    if (page1.length >= 18 && hexCount < 15) {
+      try {
+        const page2Payload = await localHttpsGetJson<unknown>(
+          `https://127.0.0.1:${creds.port}${pathPrefix}?begIndex=20&endIndex=39`,
+          headers,
+          4500,
+        );
+        const page2 = extractGames(page2Payload);
+        const seen = new Set(page1.map((g) => Number(g.gameId) || 0).filter((id) => id > 0));
+        for (const g of page2) {
+          const gid = Number(g.gameId) || 0;
+          if (gid > 0 && seen.has(gid)) continue;
+          if (gid > 0) seen.add(gid);
+          page1.push(g);
+        }
+      } catch {
+        // Page 2 is best-effort.
+      }
+    }
+    return page1;
+  }
+
   async fetchSummonerAndMatches(): Promise<{
     summoner: RawLcuSummoner;
     matches: RawLcuMatch[];
@@ -777,7 +914,7 @@ export class LcuWatcher extends EventEmitter {
     if (!creds) return null;
     const headers = this.authHeader(creds);
     try {
-      const [summoner, ranked] = await Promise.all([
+      const [summoner, ranked, detectedRegion] = await Promise.all([
         localHttpsGetJson<RawLcuSummoner>(
           `https://127.0.0.1:${creds.port}/lol-summoner/v1/current-summoner`,
           headers,
@@ -788,44 +925,41 @@ export class LcuWatcher extends EventEmitter {
           headers,
           3000,
         ).catch(() => null),
+        this.detectRegionFromLcu(creds),
       ]);
       if (!summoner) return null;
 
       let matches: RawLcuMatch[] = [];
-      const extractGames = (payload: unknown): RawLcuMatch[] => {
-        if (!payload) return [];
-        if (Array.isArray(payload)) return payload as RawLcuMatch[];
-        const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
-        if (Array.isArray(obj.games)) return obj.games;
-        if (obj.games && Array.isArray(obj.games.games)) return obj.games.games;
-        return [];
-      };
-
       try {
-        const res = await localHttpsGetJson<unknown>(
-          `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19`,
+        matches = await this.fetchPagedMatchHistory(
+          creds,
+          '/lol-match-history/v1/products/lol/current-summoner/matches',
           headers,
-          4500,
         );
-        matches = extractGames(res);
       } catch {
         // Fallback to puuid endpoint below.
       }
 
       if (matches.length === 0 && summoner.puuid) {
         try {
-          const res = await localHttpsGetJson<unknown>(
-            `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches?begIndex=0&endIndex=19`,
+          matches = await this.fetchPagedMatchHistory(
+            creds,
+            `/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches`,
             headers,
-            4500,
           );
-          matches = extractGames(res);
         } catch {
           // Ignore if match history service is temporarily unavailable.
         }
       }
 
-      return { summoner, matches, ranked };
+      const matchPlat = matches.find((m) => m.platformId)?.platformId;
+      const finalRegion = detectedRegion ?? (matchPlat ? this.setDetectedRegion(matchPlat) : null);
+      const enrichedSummoner: RawLcuSummoner = {
+        ...summoner,
+        platformId: summoner.platformId || finalRegion?.platformId || matchPlat,
+      };
+
+      return { summoner: enrichedSummoner, matches, ranked };
     } catch {
       return null;
     }
@@ -844,7 +978,7 @@ export class LcuWatcher extends EventEmitter {
     const headers = this.authHeader(creds);
     try {
       const payload = await localHttpsGetJson<unknown>(
-        `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(puuid)}/matches?begIndex=0&endIndex=14`,
+        `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(puuid)}/matches?begIndex=0&endIndex=19`,
         headers,
         3500,
       );
@@ -948,27 +1082,25 @@ export class LcuWatcher extends EventEmitter {
     if (!creds || !summoner.puuid) return null;
     const headers = this.authHeader(creds);
 
-    const extractGames = (payload: unknown): RawLcuMatch[] => {
-      if (!payload) return [];
-      if (Array.isArray(payload)) return payload as RawLcuMatch[];
-      const obj = payload as { games?: { games?: RawLcuMatch[] } | RawLcuMatch[] };
-      if (Array.isArray(obj.games)) return obj.games;
-      if (obj.games && Array.isArray(obj.games.games)) return obj.games.games;
-      return [];
-    };
-
-    const [matchPayload, ranked] = await Promise.all([
-      localHttpsGetJson<unknown>(
-        `https://127.0.0.1:${creds.port}/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches?begIndex=0&endIndex=19`,
+    const [matches, ranked, detectedRegion] = await Promise.all([
+      this.fetchPagedMatchHistory(
+        creds,
+        `/lol-match-history/v1/products/lol/${encodeURIComponent(summoner.puuid)}/matches`,
         headers,
-        5000,
-      ).catch(() => null),
+      ).catch(() => [] as RawLcuMatch[]),
       this.fetchRankedStatsByPuuid(summoner.puuid),
+      this.detectRegionFromLcu(creds),
     ]);
 
+    const matchPlat = matches.find((m) => m.platformId)?.platformId;
+    const finalRegion = detectedRegion ?? (matchPlat ? this.setDetectedRegion(matchPlat) : null);
+
     return {
-      summoner,
-      matches: extractGames(matchPayload),
+      summoner: {
+        ...summoner,
+        platformId: summoner.platformId || finalRegion?.platformId || matchPlat,
+      },
+      matches,
       ranked,
     };
   }

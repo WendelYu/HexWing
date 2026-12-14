@@ -113,6 +113,8 @@ export class LiveStateManager {
     ) as AugmentStage;
     const base = {
       lcuConnected: this.lcu.connected,
+      lcuPlatformId: this.lcu.platformId ?? null,
+      lcuRegionName: this.lcu.regionName ?? null,
       liveClientConnected: this.liveClient.connected,
       queueId: this.lcu.queueId,
       playerLevel,

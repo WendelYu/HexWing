@@ -115,6 +115,8 @@ export interface LiveState {
   phase: GamePhase;
   source: 'none' | 'lcu' | 'liveclient';
   lcuConnected: boolean;
+  lcuPlatformId?: string | null;
+  lcuRegionName?: string | null;
   liveClientConnected: boolean;
   currentChampionId: number | null;
   playerLevel: number | null;
@@ -557,6 +559,25 @@ export interface SummonerIdentity {
   summonerLevel: number;
   profileIconId: number;
   profileIconUrl: string;
+  platformId?: string;
+  regionName?: string;
+}
+
+export interface SavedAccountItem {
+  id: string;
+  label: string;
+  query: string;
+  puuid?: string;
+  platformId?: string;
+  regionName?: string;
+  note?: string;
+  profileIconId?: number;
+  profileIconUrl?: string;
+  lastMmr?: number;
+  lastTierCn?: string;
+  hextechGames?: number;
+  hextechWinRate?: number;
+  updatedAt?: number;
 }
 
 export interface SummonerAggregateStats {
@@ -677,6 +698,8 @@ export interface HiddenMmrEstimate {
     momentum: number;
   };
   summaryNote: string;
+  scoredGames?: number;
+  scope?: 'hextech' | 'aram' | 'overall';
 }
 
 export interface SummonerTopChampion {
@@ -805,6 +828,8 @@ export interface SummonerProfilePayload {
   summoner: SummonerIdentity | null;
   overall: SummonerAggregateStats;
   aram: SummonerAggregateStats;
+  hextech?: SummonerAggregateStats;
+  excludedNonHextechCount?: number;
   ranked?: RankedQueueSummary[];
   mmrEstimate?: HiddenMmrEstimate;
   performanceAverages?: MatchPerformanceAverages;
@@ -816,6 +841,7 @@ export interface SummonerProfilePayload {
   source: 'lcu' | 'cache' | 'none';
   updatedAt: number | null;
   isSelf?: boolean;
+  cacheNotice?: string;
   error?: string;
 }
 

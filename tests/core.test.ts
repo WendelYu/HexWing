@@ -30,6 +30,12 @@ import {
   selectFatedWeaponRecommendations,
 } from '../shared/buildGuides.js';
 import { evaluateSummonerSpellReminder } from '../shared/summonerSpells.js';
+import {
+  isSameRegion,
+  normalizePlatformId,
+  normalizeRiotIdQuery,
+  resolveRegionInfo,
+} from '../shared/regions.js';
 import { buildSiteUrl, toKebabSlug, validateUrlTemplate } from '../shared/urlBuilder.js';
 import {
   buildAutoOcrWorkerScript,
@@ -64,6 +70,7 @@ import { LocalDataManager } from '../server/localData.js';
 import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
 import { parseOpggAramPayload } from '../server/opgg.js';
+import { SavedAccountStore } from '../server/savedAccounts.js';
 import { parseRichGuideNote } from '../web/src/components/RichGuideNote.js';
 import {
   buildMatchDetail,
@@ -73,7 +80,9 @@ import {
   enrichProfileWithMatchDetails,
   estimateHiddenMmr,
   estimatePlayerMmrFromHistoryAndRank,
+  isHextechAramGame,
   parseRankedStats,
+  SummonerStatsStore,
 } from '../server/summonerStats.js';
 import { classifyAugmentScreenColors, rgbToHsv } from '../server/rarityClassifier.js';
 import { LiveStateManager } from '../server/state.js';
@@ -2936,6 +2945,393 @@ test('Server /api/heroes/:id/modules returns unified playstyles and /api/local-d
     assert.equal(typeof stJson.status.opggCachedCount, 'number');
   } finally {
     await srv.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('HexDataStore.mergeCherryAugments ignores Arena (<1000) IDs and matchAugmentChoices preserves hero winRates & fuzzy/desc recovery', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-aug-dedup-'));
+  try {
+    const store = new HexDataStore(tmpDir);
+    store.setOfflineMode(true);
+    await store.init();
+
+    // Feed mixed CommunityDragon payload containing both Arena (<1000) and Hextech ARAM (>=1000) entries
+    store.mergeCherryAugments([
+      {
+        id: 46,
+        nameTRA: '炼狱龙魂',
+        rarity: 'kSilver',
+        augmentSmallIconPath: '/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/InfernalSoul_small.png',
+      },
+      {
+        id: 1046,
+        nameTRA: '炼狱龙魂',
+        rarity: 'kSilver',
+      },
+      {
+        id: 205,
+        nameTRA: '物理转魔法',
+        rarity: 'kSilver',
+      },
+      {
+        id: 1205,
+        nameTRA: '物理转魔法',
+        rarity: 'kSilver',
+      },
+    ]);
+
+    const allMeta = store.getAllAugmentMeta();
+    assert.equal(allMeta.some((a) => a.id === '46'), false);
+    assert.equal(allMeta.some((a) => a.id === '205'), false);
+    const infernal = allMeta.find((a) => a.id === '1046');
+    assert.ok(infernal);
+    // Borrowed fallback icon from Arena counterpart cleanly!
+    assert.ok(infernal.iconUrl?.includes('infernalsoul_small.png'));
+
+    // Even if legacy global list still contains Arena IDs (<1000) AND same-name variants (1322 vs 3004),
+    // matchAugmentChoices MUST pick the hero's canonical AramHex entry with real winRate and NEVER drop fuzzy matches!
+    const maokaiDetail: HeroHexDetail = {
+      championId: 57,
+      patch: '16.24',
+      heroWinRate: 0.495,
+      augments: {
+        prismatic: [],
+        gold: [
+          {
+            id: '1180',
+            name: '超强大脑',
+            rarity: 'gold',
+            winRate: 0.469,
+            delta: -0.026,
+            games: 4200,
+            lowSample: false,
+            tier: 'C',
+            isMustPick: false,
+            isTrap: true,
+          },
+          {
+            id: '1072',
+            name: '炽烈黎明',
+            rarity: 'gold',
+            winRate: 0.4835,
+            delta: -0.0115,
+            games: 5100,
+            lowSample: false,
+            tier: 'B',
+            isMustPick: false,
+            isTrap: false,
+          },
+          {
+            id: '3004',
+            name: '罪恶快感！',
+            rarity: 'gold',
+            winRate: 0.4856,
+            delta: -0.0094,
+            games: 6300,
+            lowSample: false,
+            tier: 'B',
+            isMustPick: false,
+            isTrap: false,
+          },
+          {
+            id: '2114',
+            name: '鲨鱼诱饵',
+            rarity: 'gold',
+            winRate: 0.471,
+            delta: -0.024,
+            games: 3100,
+            lowSample: false,
+            tier: 'B',
+            isMustPick: false,
+            isTrap: false,
+          },
+          {
+            id: '3055',
+            name: '鼓声暴起 低音轰鸣',
+            rarity: 'gold',
+            winRate: 0.503,
+            delta: 0.008,
+            games: 7500,
+            lowSample: false,
+            tier: 'A',
+            isMustPick: false,
+            isTrap: false,
+          },
+        ],
+        silver: [
+          {
+            id: '1205',
+            name: '物理转魔法',
+            rarity: 'silver',
+            winRate: 0.471,
+            delta: -0.024,
+            games: 4000,
+            lowSample: false,
+            tier: 'B',
+            isMustPick: false,
+            isTrap: false,
+          },
+          {
+            id: '1046',
+            name: '炼狱龙魂',
+            rarity: 'silver',
+            winRate: 0.4868,
+            delta: -0.0082,
+            games: 8000,
+            lowSample: false,
+            tier: 'B',
+            isMustPick: false,
+            isTrap: false,
+          },
+        ],
+      },
+      coreBuilds: [],
+      spells: [],
+      topItems: [],
+    };
+
+    const pollutedGlobal = [
+      { id: '180', name: '超强大脑', rarity: 'gold' as const },
+      { id: '1180', name: '超强大脑', rarity: 'gold' as const },
+      { id: '72', name: '炽烈黎明', rarity: 'gold' as const },
+      { id: '1072', name: '炽烈黎明', rarity: 'gold' as const },
+      { id: '1322', name: '罪恶快感', rarity: 'gold' as const },
+      { id: '3004', name: '罪恶快感！', rarity: 'gold' as const },
+      { id: '46', name: '炼狱龙魂', rarity: 'silver' as const },
+      { id: '1046', name: '炼狱龙魂', rarity: 'silver' as const },
+      { id: '205', name: '物理转魔法', rarity: 'silver' as const },
+      { id: '1205', name: '物理转魔法', rarity: 'silver' as const },
+    ];
+
+    // Real 4-card log scenario from 2560x1600 (16:10): slot 0 had garbled "罪 恶 快 ， ！" + clean description!
+    const res4 = matchAugmentChoices(
+      [
+        { text: '罪 恶 快 ， ！', cx: 0.179, cy: 0.25, dxH: -0.513, slotHint: 0, layoutHint: 4 },
+        { text: '将 一 个 召 唤 师 技 能 替 换 为 罪 恶 快 感 ！', cx: 0.179, cy: 0.72, dxH: -0.513, slotHint: 0, layoutHint: 4 },
+        { text: '鲨 鱼 诱 饵', cx: 0.393, cy: 0.25, dxH: -0.171, slotHint: 1, layoutHint: 4 },
+        { text: '鼓 声 暴 起 低 音 轰 鸣', cx: 0.607, cy: 0.25, dxH: 0.171, slotHint: 2, layoutHint: 4 },
+        { text: '炽 烈 黎 明', cx: 0.821, cy: 0.25, dxH: 0.513, slotHint: 3, layoutHint: 4 },
+      ],
+      maokaiDetail,
+      null,
+      { minConfidence: 0.58, allAugments: pollutedGlobal, windowRect: { x: 0, y: 0, w: 2560, h: 1600 } },
+    );
+
+    assert.equal(res4.cardCount, 4);
+    assert.equal(res4.choices.length, 4);
+    assert.equal(res4.choices[0].augmentId, '3004');
+    assert.equal(res4.choices[0].winRate, 0.4856);
+    assert.equal(res4.choices[3].augmentId, '1072');
+    assert.equal(res4.choices[3].winRate, 0.4835);
+    assert.equal(res4.choices[2].recommended, true);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Hextech-only scoring strictly excludes Ranked/Normal/Arena/Classic ARAM from MMR, averages, side split, and scouting', () => {
+  assert.equal(isHextechAramGame(2400, 'KIWI'), true);
+  assert.equal(isHextechAramGame(450, 'ARAM'), false);
+  assert.equal(isHextechAramGame(420, 'CLASSIC'), false);
+  assert.equal(isHextechAramGame(1700, 'CHERRY'), false);
+
+  // Player with ONLY Ranked + Classic ARAM + Arena (0 Hextech ARAM games) must NOT get a fabricated Hextech MMR!
+  const nonHexOnly = buildSummonerProfile(
+    { puuid: 'nonhex-1', gameName: '排位专精', tagLine: '1111', platformId: 'HN1' },
+    [
+      {
+        gameId: 9101,
+        platformId: 'HN1',
+        queueId: 420,
+        gameMode: 'CLASSIC',
+        gameDuration: 1800,
+        gameCreation: 5000,
+        participants: [{ championId: 157, stats: { win: true, kills: 15, deaths: 2, assists: 10 } }],
+      },
+      {
+        gameId: 9102,
+        platformId: 'HN1',
+        queueId: 450,
+        gameMode: 'ARAM',
+        gameDuration: 1100,
+        gameCreation: 4000,
+        participants: [{ championId: 81, stats: { win: true, kills: 14, deaths: 3, assists: 20 } }],
+      },
+      {
+        gameId: 9103,
+        platformId: 'HN1',
+        queueId: 1700,
+        gameMode: 'CHERRY',
+        gameDuration: 900,
+        gameCreation: 3000,
+        participants: [{ championId: 24, stats: { win: true, kills: 10, deaths: 2, assists: 6 } }],
+      },
+    ],
+    '16.24.1',
+    { queues: [{ queueType: 'RANKED_SOLO_5x5', tier: 'DIAMOND', division: 'II', leaguePoints: 50, wins: 40, losses: 30 }] },
+  );
+
+  assert.equal(nonHexOnly.summoner?.platformId, 'HN1');
+  assert.equal(nonHexOnly.summoner?.regionName, '艾欧尼亚');
+  assert.equal(nonHexOnly.hextech?.games, 0);
+  assert.equal(nonHexOnly.excludedNonHextechCount, 3);
+  assert.equal(nonHexOnly.mmrEstimate, undefined);
+  assert.equal(nonHexOnly.persona, undefined);
+  assert.equal(nonHexOnly.topChampions.length, 0);
+
+  // Mixed profile: 1 Hextech ARAM game + 2 Ranked/Classic ARAM games -> enrichProfileWithMatchDetails MUST ONLY count the 1 Hextech game!
+  const mixedBase = buildSummonerProfile(
+    { puuid: 'mix-1', gameName: '混合玩家', tagLine: '2222', platformId: 'TJ100' },
+    [
+      {
+        gameId: 9201,
+        platformId: 'TJ100',
+        queueId: 2400,
+        gameMode: 'KIWI',
+        gameDuration: 900,
+        gameCreation: 6000,
+        participants: [{ championId: 57, teamId: 100, stats: { win: true, kills: 8, deaths: 4, assists: 20 } }],
+      },
+      {
+        gameId: 9202,
+        platformId: 'TJ100',
+        queueId: 420,
+        gameMode: 'CLASSIC',
+        gameDuration: 2100,
+        gameCreation: 5000,
+        participants: [{ championId: 11, teamId: 200, stats: { win: false, kills: 1, deaths: 12, assists: 2 } }],
+      },
+      {
+        gameId: 9203,
+        platformId: 'TJ100',
+        queueId: 450,
+        gameMode: 'ARAM',
+        gameDuration: 1000,
+        gameCreation: 4000,
+        participants: [{ championId: 81, teamId: 200, stats: { win: false, kills: 2, deaths: 10, assists: 5 } }],
+      },
+    ],
+    '16.24.1',
+  );
+  assert.equal(mixedBase.summoner?.regionName, '联盟一区');
+  assert.equal(mixedBase.hextech?.games, 1);
+  assert.equal(mixedBase.hextech?.wins, 1);
+  assert.equal(mixedBase.excludedNonHextechCount, 2);
+  assert.equal(mixedBase.topChampions.length, 1);
+  assert.equal(mixedBase.topChampions[0].championId, 57);
+
+  const mkDet = (gid: number, qid: number, teamId: 100 | 200, champId: number, win: boolean) =>
+    buildMatchDetail(
+      {
+        gameId: gid,
+        queueId: qid,
+        gameDuration: 900,
+        gameCreation: 6000,
+        participants: [
+          {
+            participantId: 1,
+            teamId,
+            championId: champId,
+            stats: { win, kills: win ? 10 : 1, deaths: win ? 3 : 12, assists: win ? 20 : 1, totalDamageDealtToChampions: win ? 40000 : 8000, totalDamageTaken: 20000, goldEarned: 15000 },
+          },
+          {
+            participantId: 6,
+            teamId: teamId === 100 ? 200 : 100,
+            championId: 62,
+            stats: { win: !win, kills: 5, deaths: 5, assists: 5, totalDamageDealtToChampions: 20000, totalDamageTaken: 20000, goldEarned: 14000 },
+          },
+        ],
+        participantIdentities: [
+          { participantId: 1, player: { gameName: '混合玩家', tagLine: '2222', puuid: 'mix-1' } },
+          { participantId: 6, player: { gameName: '对手', tagLine: '9999', puuid: 'opp-1' } },
+        ],
+      },
+      { puuid: 'mix-1' },
+      undefined,
+      new Map([['opp-1', { mmr: qid === 2400 ? 2100 : 900, tierCn: '钻石 IV' }]]),
+    )!;
+
+  const enriched = enrichProfileWithMatchDetails(
+    mixedBase,
+    new Map([
+      [9201, mkDet(9201, 2400, 100, 57, true)],
+      [9202, mkDet(9202, 420, 200, 11, false)],
+      [9203, mkDet(9203, 450, 200, 81, false)],
+    ]),
+  );
+
+  assert.equal(enriched.performanceAverages?.sampleCount, 1);
+  assert.equal(enriched.sideSplit?.blue.games, 1);
+  assert.equal(enriched.sideSplit?.red.games, 0);
+  assert.equal(enriched.highlightMatch?.gameId, 9201);
+  assert.equal(enriched.mmrEstimate?.scoredGames, 1);
+
+  // Scouting estimation must ignore non-Hextech games (420/450/1700)
+  const scoutEst = estimatePlayerMmrFromHistoryAndRank(
+    [],
+    [
+      { gameId: 1, queueId: 420, gameDuration: 1800, participants: [{ championId: 11, stats: { win: false, kills: 0, deaths: 15, assists: 0 } }] },
+      { gameId: 2, queueId: 450, gameDuration: 1000, participants: [{ championId: 81, stats: { win: false, kills: 1, deaths: 12, assists: 2 } }] },
+    ],
+    undefined,
+    1800,
+  );
+  assert.equal(scoutEst.games, undefined);
+  assert.equal(scoutEst.mmr, 1800);
+});
+
+test('Region registry, SavedAccountStore multi-region binding, and cross-region cached profiles work end-to-end', async () => {
+  assert.equal(normalizePlatformId('HN1_NEW'), 'HN1');
+  assert.equal(resolveRegionInfo('HN1')?.regionName, '艾欧尼亚');
+  assert.equal(resolveRegionInfo('TJ100')?.regionName, '联盟一区');
+  assert.equal(resolveRegionInfo('BGP2')?.regionName, '峡谷之巅');
+  assert.equal(resolveRegionInfo('TENCENT'), null);
+  assert.equal(isSameRegion('hn1', 'HN1_NEW'), true);
+  assert.equal(isSameRegion('HN1', 'TJ100'), false);
+  assert.equal(normalizeRiotIdQuery('无风无月 ＃ 82968 '), '无风无月#82968');
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-accounts-'));
+  try {
+    const store = new SavedAccountStore(tmpDir);
+    await store.init();
+
+    // Same Riot ID on TWO different servers MUST coexist without overwriting each other!
+    await store.upsert({ label: '测试号#1234', query: '测试号#1234', platformId: 'HN1', note: '电一大号' });
+    const list = await store.upsert({ label: '测试号#1234', query: '测试号#1234', platformId: 'TJ100', note: '联一小号' });
+    assert.equal(list.length, 2);
+    assert.ok(list.some((a) => a.platformId === 'HN1' && a.regionName === '艾欧尼亚'));
+    assert.ok(list.some((a) => a.platformId === 'TJ100' && a.regionName === '联盟一区'));
+
+    // Migrate legacy unbound account & bind its region
+    const afterMig = await store.migrateLegacy([{ label: '老收藏#9999', query: '老收藏#9999' }]);
+    const legacyAcc = afterMig.find((a) => a.label === '老收藏#9999');
+    assert.ok(legacyAcc);
+    assert.equal(legacyAcc.platformId, undefined);
+    const afterBind = await store.updateAccount(legacyAcc.id, { platformId: 'BGP2' });
+    assert.equal(afterBind.find((a) => a.label === '老收藏#9999')?.regionName, '峡谷之巅');
+
+    // Per-region profile cache isolation in SummonerStatsStore
+    const statsStore = new SummonerStatsStore(tmpDir);
+    await statsStore.init();
+    const profHn1 = buildSummonerProfile(
+      { puuid: 'p-hn1', gameName: '测试号', tagLine: '1234', platformId: 'HN1' },
+      [{ gameId: 1, platformId: 'HN1', queueId: 2400, gameDuration: 900, gameCreation: 1000, participants: [{ championId: 57, stats: { win: true, kills: 10, deaths: 3, assists: 15 } }] }],
+    );
+    const profTj100 = buildSummonerProfile(
+      { puuid: 'p-tj100', gameName: '测试号', tagLine: '1234', platformId: 'TJ100' },
+      [{ gameId: 2, platformId: 'TJ100', queueId: 2400, gameDuration: 900, gameCreation: 1000, participants: [{ championId: 40, stats: { win: false, kills: 2, deaths: 9, assists: 10 } }] }],
+    );
+    await statsStore.saveAccountProfileSnapshot(profHn1);
+    await statsStore.saveAccountProfileSnapshot(profTj100);
+
+    const hitHn1 = await statsStore.getCachedAccountProfile({ query: '测试号#1234', platformId: 'HN1' });
+    const hitTj100 = await statsStore.getCachedAccountProfile({ query: '测试号#1234', platformId: 'TJ100' });
+    assert.equal(hitHn1?.summoner?.regionName, '艾欧尼亚');
+    assert.equal(hitHn1?.hextech?.wins, 1);
+    assert.equal(hitTj100?.summoner?.regionName, '联盟一区');
+    assert.equal(hitTj100?.hextech?.wins, 0);
+  } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });

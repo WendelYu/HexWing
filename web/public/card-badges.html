@@ -365,6 +365,10 @@
         return list;
       }
 
+      function normName(str) {
+        return String(str || '').replace(/[\s·•:：\-—_.,，。!！?？'"“”‘’()（）[\]【】]+/g, '').toLowerCase();
+      }
+
       function resolveReroll(choices, aram, activeRar) {
         if (!choices || !choices.length) return null;
         var rarity = choices[0].rarity || activeRar || 'prismatic';
@@ -375,8 +379,9 @@
           var ch = choices[i];
           var rk = typeof ch.rankInRarity === 'number' ? ch.rankInRarity : 9999;
           if (rk === 9999 && pool.length > 0) {
+            var chNorm = normName(ch.name);
             for (var j = 0; j < pool.length; j++) {
-              if (String(pool[j].id) === String(ch.augmentId)) {
+              if (String(pool[j].id) === String(ch.augmentId) || (chNorm && normName(pool[j].name) === chNorm)) {
                 rk = j + 1;
                 break;
               }
@@ -397,8 +402,9 @@
       function renderBadge(ch) {
         if (!ch) return '';
         var cls = 'badge-card' + (ch.recommended ? ' best' : '') + (ch.isTrap ? ' trap' : '');
-        var verdict = ch.recommended ? '★ 推荐首选' : (ch.isTrap ? '⚠ 避坑' : '备选');
-        var wrStr = typeof ch.winRate === 'number' ? ((ch.winRate * 100).toFixed(1) + '%') : '--';
+        var hasWr = typeof ch.winRate === 'number';
+        var verdict = ch.recommended ? '★ 推荐首选' : (ch.isTrap ? '⚠ 避坑' : (hasWr ? '备选' : '已识别'));
+        var wrStr = hasWr ? ((ch.winRate * 100).toFixed(1) + '%') : (ch.name ? String(ch.name).slice(0, 6) : '暂无胜率');
         var deltaCls = 'delta';
         var deltaStr = '';
         if (typeof ch.delta === 'number') {
@@ -457,7 +463,12 @@
         var html = '';
         if (top20List.length > 0) {
           var offeredMap = {};
-          for (var oc = 0; oc < choices.length; oc++) offeredMap[String(choices[oc].augmentId)] = true;
+          var offeredNormMap = {};
+          for (var oc = 0; oc < choices.length; oc++) {
+            offeredMap[String(choices[oc].augmentId)] = true;
+            var on = normName(choices[oc].name);
+            if (on) offeredNormMap[on] = true;
+          }
           var pickedMap = {};
           var pickedIds = state.pickedAugmentIds || [];
           for (var pk = 0; pk < pickedIds.length; pk++) pickedMap[String(pickedIds[pk])] = true;
@@ -472,7 +483,7 @@
 
           for (var t = 0; t < top20List.length; t++) {
             var item = top20List[t];
-            var isOff = Boolean(offeredMap[String(item.id)]);
+            var isOff = Boolean(offeredMap[String(item.id)] || offeredNormMap[normName(item.name)]);
             var isPkd = Boolean(pickedMap[String(item.id)]);
             var tCls = 'top20-cell'
               + (t < 3 ? ' top3' : '')
