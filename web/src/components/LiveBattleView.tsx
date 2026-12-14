@@ -199,12 +199,11 @@ export function LiveBattleView({
               <button
                 type="button"
                 className="lb-pc-name-btn"
-                disabled={!state.lcuConnected}
                 onClick={() => onInspectPlayer(p.puuid, p.summonerName)}
                 title={
                   state.lcuConnected
-                    ? `点击深度查询 ${p.summonerName} 的近期 20 场战绩与海斗人格`
-                    : '启动英雄联盟客户端后可点击穿透查分'
+                    ? `点击深度查询 ${p.summonerName} 的近期 20 场海斗战绩与海斗人格`
+                    : `点击查看 ${p.summonerName} 的本地缓存海斗战绩`
                 }
               >
                 <strong>{namePart}</strong>

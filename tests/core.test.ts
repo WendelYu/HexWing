@@ -3289,7 +3289,7 @@ test('Region registry, SavedAccountStore multi-region binding, and cross-region 
   assert.equal(resolveRegionInfo('TENCENT'), null);
   assert.equal(isSameRegion('hn1', 'HN1_NEW'), true);
   assert.equal(isSameRegion('HN1', 'TJ100'), false);
-  assert.equal(normalizeRiotIdQuery('无风无月 ＃ 82968 '), '无风无月#82968');
+  assert.equal(normalizeRiotIdQuery('提莫 ＃ 12345 '), '提莫#12345');
 
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-accounts-'));
   try {
@@ -3331,6 +3331,87 @@ test('Region registry, SavedAccountStore multi-region binding, and cross-region 
     assert.equal(hitHn1?.hextech?.wins, 1);
     assert.equal(hitTj100?.summoner?.regionName, '联盟一区');
     assert.equal(hitTj100?.hextech?.wins, 0);
+
+    // Offline lookup MUST synthesize a teammate's profile from cached 10-player match details even when LCU is closed!
+    const cachedDet = buildMatchDetail(
+      {
+        gameId: 88991,
+        queueId: 2400,
+        gameMode: 'KIWI',
+        gameDuration: 960,
+        gameCreation: 1734100000000,
+        participants: [
+          {
+            participantId: 1,
+            teamId: 100,
+            championId: 17,
+            stats: {
+              win: true,
+              kills: 14,
+              deaths: 4,
+              assists: 18,
+              totalDamageDealtToChampions: 42000,
+              totalDamageTaken: 16000,
+              goldEarned: 16500,
+              playerAugment1: 1048,
+            },
+          },
+          {
+            participantId: 6,
+            teamId: 200,
+            championId: 81,
+            stats: {
+              win: false,
+              kills: 6,
+              deaths: 10,
+              assists: 11,
+              totalDamageDealtToChampions: 24000,
+              totalDamageTaken: 21000,
+              goldEarned: 13500,
+            },
+          },
+        ],
+        participantIdentities: [
+          { participantId: 1, player: { gameName: '提莫', tagLine: '12345', puuid: 'teemo-puuid' } },
+          { participantId: 6, player: { gameName: '对手示例', tagLine: '54321', puuid: 'opp-puuid' } },
+        ],
+      },
+      { puuid: 'opp-puuid' },
+      new Map([['1048', { name: '珠光护手', rarity: 'prismatic', iconUrl: '/api/ddragon-img?url=test' }]]),
+      new Map([
+        ['teemo-puuid', { mmr: 1960, tierCn: '翡翠 I' }],
+        ['opp-puuid', { mmr: 1820, tierCn: '翡翠 III' }],
+      ]),
+    )!;
+    await statsStore.saveMatchDetail(cachedDet);
+
+    const offlineTeemo = await statsStore.getCachedAccountProfile({
+      query: '提莫#12345',
+      platformId: 'HN1',
+      ddragonVersion: '16.24.1',
+    });
+    assert.ok(offlineTeemo);
+    assert.equal(offlineTeemo.summoner?.displayName, '提莫#12345');
+    assert.equal(offlineTeemo.summoner?.regionName, '艾欧尼亚');
+    assert.equal(offlineTeemo.hextech?.games, 1);
+    assert.equal(offlineTeemo.recentMatches[0]?.augments?.[0]?.iconUrl, '/api/ddragon-img?url=test');
+
+    // Recover real Riot ID from match participantIdentities if CN LCU returns blank name fields
+    const recoveredNameProfile = buildSummonerProfile(
+      { puuid: 'teemo-puuid', platformId: 'HN1' },
+      [
+        {
+          gameId: 88992,
+          platformId: 'HN1',
+          queueId: 2400,
+          gameDuration: 900,
+          gameCreation: 2000,
+          participants: [{ participantId: 1, championId: 17, stats: { win: true, kills: 10, deaths: 3, assists: 12 } }],
+          participantIdentities: [{ participantId: 1, player: { puuid: 'teemo-puuid', gameName: '提莫', tagLine: '12345' } }],
+        },
+      ],
+    );
+    assert.equal(recoveredNameProfile.summoner?.displayName, '提莫#12345');
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

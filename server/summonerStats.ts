@@ -701,12 +701,46 @@ export function buildSummonerProfile(
   }
 
   const profileIconId = Number(rawSummoner.profileIconId) || 29;
-  const gameName =
+  let resolvedGameName =
     rawSummoner.gameName?.trim() ||
     rawSummoner.displayName?.trim() ||
     rawSummoner.internalName?.trim() ||
-    '召唤师';
-  const tagLine = rawSummoner.tagLine?.trim() || undefined;
+    '';
+  let resolvedTagLine = rawSummoner.tagLine?.trim() || undefined;
+
+  // Recover real Riot ID from match participantIdentities if CN LCU returned blank name fields
+  if (!resolvedGameName && Array.isArray(rawMatches)) {
+    for (const g of rawMatches) {
+      for (const ident of g.participantIdentities ?? []) {
+        const p = ident.player;
+        if (!p) continue;
+        const matched =
+          (rawSummoner.puuid && p.puuid && p.puuid === rawSummoner.puuid) ||
+          (rawSummoner.summonerId && p.summonerId && p.summonerId === rawSummoner.summonerId);
+        if (!matched) continue;
+        if (p.gameName?.trim()) {
+          resolvedGameName = p.gameName.trim();
+          resolvedTagLine = p.tagLine?.trim() || resolvedTagLine;
+          break;
+        }
+        if (p.summonerName?.trim()) {
+          const sn = p.summonerName.trim();
+          const hIdx = sn.indexOf('#');
+          if (hIdx > 0 && hIdx < sn.length - 1) {
+            resolvedGameName = sn.slice(0, hIdx).trim();
+            resolvedTagLine = sn.slice(hIdx + 1).trim();
+          } else {
+            resolvedGameName = sn;
+          }
+          break;
+        }
+      }
+      if (resolvedGameName) break;
+    }
+  }
+
+  const gameName = resolvedGameName || '召唤师';
+  const tagLine = resolvedTagLine;
   const displayName = tagLine ? `${gameName}#${tagLine}` : gameName;
 
   const matchPlatformRaw = rawMatches.find((g) => typeof g?.platformId === 'string' && g.platformId.trim())?.platformId;
@@ -847,7 +881,7 @@ export function buildSummonerProfile(
 export function buildMatchDetail(
   raw: RawLcuMatch,
   localIdentity?: { puuid?: string; summonerId?: number } | null,
-  augmentLookup?: Map<string, { name: string; rarity: AugmentRarity }>,
+  augmentLookup?: Map<string, { name: string; rarity: AugmentRarity; iconUrl?: string }>,
   puuidMmrMap?: Map<string, { mmr: number; tierCn: string }>,
 ): MatchDetailPayload | null {
   const participants = Array.isArray(raw.participants) ? raw.participants : [];
@@ -958,11 +992,16 @@ export function buildMatchDetail(
         .map((x) => Number(x) || 0)
         .filter((x) => x > 0);
 
-      const augments: Array<{ id: string; name: string; rarity?: AugmentRarity }> = [];
+      const augments: Array<{ id: string; name: string; rarity?: AugmentRarity; iconUrl?: string }> = [];
       for (const aid of rawAugIds) {
         const meta = augmentLookup?.get(String(aid));
         if (meta) {
-          augments.push({ id: String(aid), name: meta.name, rarity: meta.rarity });
+          augments.push({
+            id: String(aid),
+            name: meta.name,
+            rarity: meta.rarity,
+            iconUrl: meta.iconUrl,
+          });
         }
       }
 
@@ -1633,44 +1672,93 @@ export class SummonerStatsStore {
     puuid?: string;
     query?: string;
     platformId?: string;
+    ddragonVersion?: string;
   }): Promise<SummonerProfilePayload | null> {
     const plat = normalizePlatformId(opts.platformId);
+    const targetPuuid = opts.puuid?.trim().toLowerCase() || '';
+    const targetQuery = opts.query ? normalizeRiotIdQuery(opts.query).toLowerCase() : '';
+    const targetBaseName = targetQuery.includes('#')
+      ? targetQuery.slice(0, targetQuery.indexOf('#'))
+      : targetQuery;
+
+    const annotateRegion = (prof: SummonerProfilePayload): SummonerProfilePayload => {
+      if (plat && prof.summoner && !prof.summoner.platformId) {
+        const reg = resolveRegionInfo(plat);
+        if (reg) {
+          return {
+            ...prof,
+            summoner: {
+              ...prof.summoner,
+              platformId: reg.platformId,
+              regionName: reg.regionName,
+            },
+          };
+        }
+      }
+      return prof;
+    };
+
+    const matchesIdentity = (s: SummonerIdentity | null): boolean => {
+      if (!s) return false;
+      if (targetPuuid && s.puuid && s.puuid.toLowerCase() === targetPuuid) return true;
+      const dn = normalizeRiotIdQuery(s.displayName || '').toLowerCase();
+      if (targetQuery && dn === targetQuery) return true;
+      if (targetQuery && !targetQuery.includes('#') && s.gameName.toLowerCase() === targetBaseName) {
+        return true;
+      }
+      return false;
+    };
+
+    // 1. Direct region-scoped profile cache files
     const candidates: string[] = [];
     if (opts.puuid?.trim()) {
       candidates.push(this.profileSnapshotFilename(plat, opts.puuid.trim(), opts.query || ''));
+      if (plat) {
+        candidates.push(this.profileSnapshotFilename(undefined, opts.puuid.trim(), opts.query || ''));
+      }
     }
     if (opts.query?.trim()) {
       candidates.push(this.profileSnapshotFilename(plat, undefined, opts.query.trim()));
+      if (plat) {
+        candidates.push(this.profileSnapshotFilename(undefined, undefined, opts.query.trim()));
+      }
     }
     for (const file of candidates) {
       try {
         const raw = await readFile(path.join(this.profilesCacheDir, file), 'utf8');
         const parsed = JSON.parse(raw) as SummonerProfilePayload;
         if (parsed && parsed.summoner) {
-          return this.normalizeLoadedProfile(parsed);
+          const cachedPlat = normalizePlatformId(parsed.summoner.platformId);
+          if (!plat || !cachedPlat || cachedPlat === plat) {
+            return annotateRegion(this.normalizeLoadedProfile(parsed));
+          }
         }
       } catch {
         // Try next candidate.
       }
     }
 
-    // Fallback scan if platformId was omitted (e.g. legacy unbound account)
-    if (!plat && (opts.puuid || opts.query)) {
+    // 2. Check current main cached profile (summoner-profile.json, including legacy caches without platformId)
+    if (this.profile.summoner && matchesIdentity(this.profile.summoner)) {
+      const selfPlat = normalizePlatformId(this.profile.summoner.platformId);
+      if (!plat || !selfPlat || selfPlat === plat) {
+        return annotateRegion(this.normalizeLoadedProfile(this.profile));
+      }
+    }
+
+    // 3. Scan profiles/ directory for matching identity (same region or legacy unbound)
+    if (targetPuuid || targetQuery) {
       try {
         const files = await readdir(this.profilesCacheDir);
-        const targetPuuid = opts.puuid?.trim().toLowerCase();
-        const targetQuery = opts.query ? normalizeRiotIdQuery(opts.query).toLowerCase() : '';
         for (const f of files) {
           if (!f.endsWith('.json')) continue;
           try {
             const raw = await readFile(path.join(this.profilesCacheDir, f), 'utf8');
             const parsed = JSON.parse(raw) as SummonerProfilePayload;
-            if (!parsed?.summoner) continue;
-            if (
-              (targetPuuid && parsed.summoner.puuid?.toLowerCase() === targetPuuid) ||
-              (targetQuery && normalizeRiotIdQuery(parsed.summoner.displayName).toLowerCase() === targetQuery)
-            ) {
-              return this.normalizeLoadedProfile(parsed);
+            if (!parsed?.summoner || !matchesIdentity(parsed.summoner)) continue;
+            const cachedPlat = normalizePlatformId(parsed.summoner.platformId);
+            if (!plat || !cachedPlat || cachedPlat === plat) {
+              return annotateRegion(this.normalizeLoadedProfile(parsed));
             }
           } catch {
             // Skip unreadable entry.
@@ -1680,7 +1768,195 @@ export class SummonerStatsStore {
         // Profiles dir may not exist yet.
       }
     }
+
+    // 4. Synthesize an offline profile from cached 10-player match details (teammates & opponents!)
+    if (targetPuuid || targetQuery) {
+      const synthesized = await this.synthesizeProfileFromCachedMatches({
+        puuid: opts.puuid,
+        query: opts.query,
+        platformId: plat,
+        ddragonVersion: opts.ddragonVersion || '16.24.1',
+      });
+      if (synthesized) return synthesized;
+    }
+
     return null;
+  }
+
+  async synthesizeProfileFromCachedMatches(opts: {
+    puuid?: string;
+    query?: string;
+    platformId?: string;
+    ddragonVersion?: string;
+  }): Promise<SummonerProfilePayload | null> {
+    const targetPuuid = opts.puuid?.trim().toLowerCase() || '';
+    const targetQuery = opts.query ? normalizeRiotIdQuery(opts.query).toLowerCase() : '';
+    const targetBase = targetQuery.includes('#')
+      ? targetQuery.slice(0, targetQuery.indexOf('#'))
+      : targetQuery;
+    if (!targetPuuid && !targetQuery) return null;
+
+    let files: string[];
+    try {
+      files = (await readdir(this.matchesCacheDir)).filter((f) => f.endsWith('.json')).slice(0, 120);
+    } catch {
+      return null;
+    }
+
+    const foundEntries: Array<{
+      detail: MatchDetailPayload;
+      part: MatchDetailParticipant;
+      blueAvg?: number;
+      redAvg?: number;
+      blueCnt?: number;
+      redCnt?: number;
+    }> = [];
+
+    for (const file of files) {
+      try {
+        const raw = await readFile(path.join(this.matchesCacheDir, file), 'utf8');
+        const det = JSON.parse(raw) as MatchDetailPayload;
+        if (!det || !Array.isArray(det.teams)) continue;
+        let hit: MatchDetailParticipant | undefined;
+        for (const t of det.teams) {
+          hit = t.participants.find((p) => {
+            if (targetPuuid && p.puuid && p.puuid.toLowerCase() === targetPuuid) return true;
+            const pn = normalizeRiotIdQuery(p.summonerName || '').toLowerCase();
+            if (targetQuery && pn === targetQuery) return true;
+            if (targetBase && !targetQuery.includes('#')) {
+              const pBase = pn.includes('#') ? pn.slice(0, pn.indexOf('#')) : pn;
+              if (pBase === targetBase) return true;
+            }
+            return false;
+          });
+          if (hit) break;
+        }
+        if (hit) {
+          const blue = det.teams.find((t) => t.teamId === 100);
+          const red = det.teams.find((t) => t.teamId === 200);
+          foundEntries.push({
+            detail: det,
+            part: hit,
+            blueAvg: blue?.avgMmr,
+            redAvg: red?.avgMmr,
+            blueCnt: blue?.rankedKnownCount ?? blue?.participants.length,
+            redCnt: red?.rankedKnownCount ?? red?.participants.length,
+          });
+        }
+      } catch {
+        // Ignore corrupt match file.
+      }
+    }
+
+    if (foundEntries.length === 0) return null;
+    foundEntries.sort((a, b) => (b.detail.gameCreation || 0) - (a.detail.gameCreation || 0));
+
+    const firstPart = foundEntries[0].part;
+    const rawDisplay = firstPart.summonerName || opts.query || '召唤师';
+    const hashIdx = rawDisplay.indexOf('#');
+    const gameName = hashIdx > 0 ? rawDisplay.slice(0, hashIdx).trim() : rawDisplay;
+    const tagLine = hashIdx > 0 ? rawDisplay.slice(hashIdx + 1).trim() : undefined;
+    const regInfo = resolveRegionInfo(opts.platformId || this.profile.summoner?.platformId);
+    const ver = opts.ddragonVersion || '16.24.1';
+
+    const summoner: SummonerIdentity = {
+      puuid: firstPart.puuid || opts.puuid,
+      gameName,
+      tagLine,
+      displayName: tagLine ? `${gameName}#${tagLine}` : gameName,
+      summonerLevel: 0,
+      profileIconId: 29,
+      profileIconUrl: `https://ddragon.leagueoflegends.com/cdn/${ver}/img/profileicon/29.png`,
+      platformId: regInfo?.platformId,
+      regionName: regInfo?.regionName,
+    };
+
+    const detailsMap = new Map<number, MatchDetailPayload>();
+    const recentMatches: SummonerRecentMatch[] = [];
+    for (const item of foundEntries.slice(0, 30)) {
+      const { detail, part } = item;
+      detailsMap.set(detail.gameId, detail);
+      recentMatches.push({
+        gameId: detail.gameId,
+        queueId: detail.queueId,
+        queueLabel: detail.queueLabel,
+        isAram: detail.isAram,
+        isHextechAram: detail.isHextechAram,
+        championId: part.championId,
+        teamId: part.teamId,
+        win: part.win,
+        kills: part.kills,
+        deaths: part.deaths,
+        assists: part.assists,
+        gameDuration: detail.gameDuration,
+        gameCreation: detail.gameCreation,
+        items: part.items,
+        augments: part.augments,
+        damageDealt: part.damageDealt,
+        damageTaken: part.damageTaken,
+        goldEarned: part.goldEarned,
+        killParticipation: part.killParticipation,
+        damageShare: part.damageShare,
+        damageTakenShare: part.damageTakenShare,
+        goldShare: part.goldShare,
+        damageConversion: part.damageConversion,
+        damageConversionRatio: part.damageConversionRatio,
+        performanceScore100: part.performanceScore100,
+        performanceScoreDecimal: part.performanceScoreDecimal,
+        blueAvgMmr: item.blueAvg,
+        redAvgMmr: item.redAvg,
+        blueKnownCount: item.blueCnt,
+        redKnownCount: item.redCnt,
+        detailCached: true,
+      });
+    }
+
+    const hexMatches = recentMatches.filter((m) => m.isHextechAram).slice(0, 20);
+    const aramMatches = recentMatches.filter((m) => m.isAram);
+    const overall = summarizeMatches(recentMatches, false);
+    const aram = summarizeMatches(aramMatches, true);
+    const hextech = summarizeMatches(hexMatches, true);
+    const excludedNonHextechCount = recentMatches.filter((m) => !m.isHextechAram).length;
+
+    const champMap = new Map<number, { games: number; wins: number; k: number; d: number; a: number }>();
+    for (const m of hexMatches) {
+      const prev = champMap.get(m.championId) ?? { games: 0, wins: 0, k: 0, d: 0, a: 0 };
+      prev.games += 1;
+      if (m.win) prev.wins += 1;
+      prev.k += m.kills;
+      prev.d += m.deaths;
+      prev.a += m.assists;
+      champMap.set(m.championId, prev);
+    }
+    const topChampions: SummonerTopChampion[] = Array.from(champMap.entries())
+      .map(([championId, agg]) => ({
+        championId,
+        games: agg.games,
+        wins: agg.wins,
+        winRate: agg.wins / agg.games,
+        avgKills: Number((agg.k / agg.games).toFixed(1)),
+        avgDeaths: Number((agg.d / agg.games).toFixed(1)),
+        avgAssists: Number((agg.a / agg.games).toFixed(1)),
+      }))
+      .sort((a, b) => b.games - a.games || b.winRate - a.winRate)
+      .slice(0, 5);
+
+    let profile: SummonerProfilePayload = {
+      summoner,
+      overall,
+      aram,
+      hextech,
+      excludedNonHextechCount,
+      ranked: [],
+      topChampions,
+      recentMatches,
+      source: 'cache',
+      updatedAt: foundEntries[0].detail.gameCreation || Date.now(),
+      cacheNotice: `离线本地同局缓存：已从本地 ${foundEntries.length} 场共同对局记录中还原该玩家战绩（连接英雄联盟客户端后点「刷新查分」可同步完整近 20 场数据）`,
+    };
+    profile = enrichProfileWithMatchDetails(profile, detailsMap);
+    profile.source = 'cache';
+    return profile;
   }
 
   getProfile(): SummonerProfilePayload {

@@ -268,6 +268,38 @@ export class LcuWatcher extends EventEmitter {
     void this.tick(true);
   }
 
+  async tryQuickReconnect(timeoutMs = 2000): Promise<boolean> {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.credentials) {
+      return true;
+    }
+    if (this.stopped) return false;
+    this.lastProcessQueryAt = 0;
+    await this.tick(true);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.credentials) {
+      return true;
+    }
+    if (!this.credentials) return false;
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.off('update', onUpdate);
+          resolve(Boolean(this.ws && this.ws.readyState === WebSocket.OPEN));
+        }
+      }, timeoutMs);
+      const onUpdate = (snap: LcuSnapshot) => {
+        if (!settled && snap.connected) {
+          settled = true;
+          clearTimeout(timer);
+          this.off('update', onUpdate);
+          resolve(true);
+        }
+      };
+      this.on('update', onUpdate);
+    });
+  }
+
   setPaused(paused: boolean): void {
     const wasPaused = this.paused;
     this.paused = paused;
@@ -1037,7 +1069,14 @@ export class LcuWatcher extends EventEmitter {
           headers,
           3500,
         );
-        if (res && (res.puuid || res.summonerId)) return res;
+        if (res && (res.puuid || res.summonerId)) {
+          return {
+            ...res,
+            gameName: res.gameName?.trim() || gameName,
+            tagLine: res.tagLine?.trim() || tagLine,
+            displayName: res.displayName?.trim() || `${gameName}#${tagLine}`,
+          };
+        }
       } catch {
         // Fallback below.
       }
@@ -1049,7 +1088,13 @@ export class LcuWatcher extends EventEmitter {
         headers,
         3500,
       );
-      if (res && (res.puuid || res.summonerId)) return res;
+      if (res && (res.puuid || res.summonerId)) {
+        return {
+          ...res,
+          gameName: res.gameName?.trim() || clean,
+          displayName: res.displayName?.trim() || clean,
+        };
+      }
     } catch {
       // Fallback below.
     }

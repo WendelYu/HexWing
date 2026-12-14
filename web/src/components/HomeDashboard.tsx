@@ -188,10 +188,24 @@ function perfScoreTone(score: number): 'god' | 'good' | 'mid' | 'low' {
   return 'low';
 }
 
-function rarityGlyph(r?: AugmentRarity): string {
-  if (r === 'prismatic') return '✦';
-  if (r === 'silver') return '◈';
-  return '❂';
+const RARITY_CN_LABEL: Record<AugmentRarity, string> = {
+  prismatic: '棱彩强化',
+  gold: '黄金强化',
+  silver: '白银强化',
+};
+
+interface AugmentMetaMapEntry {
+  name: string;
+  rarity: AugmentRarity;
+  iconUrl?: string;
+}
+
+interface OfflineSearchHint {
+  query: string;
+  platformId?: string;
+  regionName?: string;
+  offlineUncached?: boolean;
+  regionMismatch?: boolean;
 }
 
 const CONFIDENCE_LABEL = {
@@ -229,6 +243,8 @@ export function HomeDashboard({
   const [searchRegionId, setSearchRegionId] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [offlineHint, setOfflineHint] = useState<OfflineSearchHint | null>(null);
+  const [retryingConn, setRetryingConn] = useState(false);
   const [searchedProfile, setSearchedProfile] = useState<SummonerProfilePayload | null>(null);
   const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>(() => readRecentList());
   const [favorites, setFavorites] = useState<SavedAccountItem[]>([]);
@@ -240,7 +256,10 @@ export function HomeDashboard({
   const [addAccountNote, setAddAccountNote] = useState('');
   const [addingAccount, setAddingAccount] = useState(false);
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
+  const [augmentMetaMap, setAugmentMetaMap] = useState<Record<string, AugmentMetaMapEntry>>({});
+  const [jumpHighlightGameId, setJumpHighlightGameId] = useState<number | null>(null);
   const lastProfileKeyRef = useRef<string>('');
+  const dashWrapRef = useRef<HTMLDivElement | null>(null);
 
   // Inline match accordion expansion + cached 10-player details
   const [expandedGameIds, setExpandedGameIds] = useState<Record<number, boolean>>({});
@@ -309,6 +328,22 @@ export function HomeDashboard({
     };
   }, []);
 
+  // Load global Hextech augment metadata (real icons & rarity) once so every match row renders crisp augment artwork
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/augments/meta')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { augments?: Record<string, AugmentMetaMapEntry> } | null) => {
+        if (!cancelled && data?.augments) {
+          setAugmentMetaMap(data.augments);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Auto-select detected client region as default in Add Account selector
   useEffect(() => {
     if (currentClientPlatformId && !addAccountRegionId) {
@@ -367,6 +402,7 @@ export function HomeDashboard({
 
       setSearching(true);
       setSearchError('');
+      setOfflineHint(null);
       try {
         const params = new URLSearchParams();
         if (puuid) params.set('puuid', puuid);
@@ -379,14 +415,30 @@ export function HomeDashboard({
           accounts?: SavedAccountItem[];
           crossRegionCached?: boolean;
           offlineCached?: boolean;
+          offlineUncached?: boolean;
+          regionMismatch?: boolean;
+          targetPlatformId?: string;
+          targetRegionName?: string;
           error?: string;
         };
         if (!res.ok || !data.profile || !data.profile.summoner) {
           setSearchError(data.error || '未找到该玩家，请确认 游戏名称#编号 拼写正确且客户端已登录对应大区');
+          if (data.offlineUncached || data.regionMismatch) {
+            setOfflineHint({
+              query: q || opts.labelHint || '',
+              platformId: data.targetPlatformId || targetPlatformId,
+              regionName:
+                data.targetRegionName ||
+                (targetPlatformId ? resolveRegionName(targetPlatformId) : undefined),
+              offlineUncached: data.offlineUncached,
+              regionMismatch: data.regionMismatch,
+            });
+          }
           return;
         }
         setSearchedProfile(data.profile);
         setExpandedGameIds({});
+        dashWrapRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         if (Array.isArray(data.accounts)) {
           setFavorites(data.accounts);
         }
@@ -406,7 +458,7 @@ export function HomeDashboard({
         if (data.crossRegionCached) {
           emitToast(`已加载【${resolvedRegionName || '跨区'}】历史缓存战绩`, 'gold');
         } else if (data.offlineCached) {
-          emitToast('离线模式：已加载本地缓存战绩快照', 'info');
+          emitToast('已加载本地缓存战绩快照', 'info');
         }
       } catch {
         setSearchError('查询请求失败，请确认 HexWing 服务运行正常');
@@ -505,7 +557,7 @@ export function HomeDashboard({
     const cleanQuery = normalizeRiotIdQuery(addAccountQuery);
     if (!cleanQuery) return;
     if (!cleanQuery.includes('#')) {
-      emitToast('请按「游戏名称#编号」格式填写（如 无风无月也无你#82968）', 'gold');
+      emitToast('请按「游戏名称#编号」格式填写（如 提莫#12345）', 'gold');
       return;
     }
     const chosenPlat = normalizePlatformId(addAccountRegionId || currentClientPlatformId);
@@ -585,7 +637,7 @@ export function HomeDashboard({
     const clean = normalizeRiotIdQuery(searchInput);
     if (!clean) return;
     if (!clean.includes('#')) {
-      setSearchError('请输入完整的「游戏名称#编号」（包含 # 号及后面的数字编号，例如 无风无月也无你#82968）');
+      setSearchError('请输入完整的「游戏名称#编号」（包含 # 号及后面的数字编号，例如 提莫#12345）');
       return;
     }
     void executePlayerSearch({
@@ -628,9 +680,9 @@ export function HomeDashboard({
   );
 
   const toggleMatchExpand = useCallback(
-    async (gameId: number) => {
+    async (gameId: number, forceOpen = false) => {
       const currentlyOpen = Boolean(expandedGameIds[gameId]);
-      if (currentlyOpen) {
+      if (currentlyOpen && !forceOpen) {
         setExpandedGameIds((prev) => ({ ...prev, [gameId]: false }));
         return;
       }
@@ -662,9 +714,97 @@ export function HomeDashboard({
     [detailCache, detailLoading, expandedGameIds],
   );
 
+  const jumpToMatch = useCallback(
+    (gameId: number) => {
+      const target = matches.find((m) => m.gameId === gameId);
+      if (!target) return;
+      if (matchFilter === 'hextech' && !target.isHextechAram) {
+        setMatchFilter('all');
+      } else if (matchFilter === 'aram' && !target.isAram) {
+        setMatchFilter('all');
+      } else if (matchFilter === 'other' && target.isAram) {
+        setMatchFilter('all');
+      }
+      void toggleMatchExpand(gameId, true);
+      setJumpHighlightGameId(gameId);
+      window.setTimeout(() => {
+        const el = document.getElementById(`hx-match-${gameId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
+      window.setTimeout(() => {
+        setJumpHighlightGameId((cur) => (cur === gameId ? null : cur));
+      }, 1700);
+    },
+    [matches, matchFilter, toggleMatchExpand],
+  );
+
+  const handleReconnectAndRetry = async () => {
+    setRetryingConn(true);
+    try {
+      await fetch('/api/connection/refresh', { method: 'POST' });
+      await new Promise((r) => window.setTimeout(r, 900));
+      if (offlineHint?.query) {
+        await executePlayerSearch({
+          q: offlineHint.query,
+          platformId: offlineHint.platformId,
+        });
+      } else {
+        await onRefreshSummoner();
+      }
+    } finally {
+      setRetryingConn(false);
+    }
+  };
+
+  const handleQuickSaveFromOfflineHint = async () => {
+    if (!offlineHint?.query) return;
+    const plat = offlineHint.platformId || normalizePlatformId(searchRegionId);
+    if (!plat) {
+      setAddAccountQuery(offlineHint.query);
+      setShowAddAccountForm(true);
+      emitToast('请先在上方选择该账号对应的大区后点击保存', 'gold');
+      return;
+    }
+    try {
+      const res = await fetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: offlineHint.query,
+          query: offlineHint.query,
+          platformId: plat,
+        }),
+      });
+      const data = (await res.json()) as { accounts?: SavedAccountItem[]; error?: string };
+      if (res.ok && Array.isArray(data.accounts)) {
+        setFavorites(data.accounts);
+        emitToast(
+          `已将「${offlineHint.query}」绑定保存到【${resolveRegionName(plat) || plat}】`,
+          'success',
+        );
+      } else {
+        emitToast(data.error || '保存账号失败', 'gold');
+      }
+    } catch {
+      emitToast('保存账号失败', 'gold');
+    }
+  };
+
+  const handleOpenExternalLookup = () => {
+    const q = offlineHint?.query || searchInput.trim();
+    if (q) {
+      void navigator.clipboard?.writeText(q).catch(() => undefined);
+      emitToast(`已复制「${q}」，正在打开 Hexdata 网页端查分`, 'info');
+    }
+    window.open('https://hexdata.com.cn/', '_blank', 'noopener,noreferrer');
+  };
+
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
+      if (!state.lcuConnected) {
+        await fetch('/api/connection/refresh', { method: 'POST' }).catch(() => undefined);
+      }
       if (isViewingOther && summoner) {
         await executePlayerSearch({
           puuid: summoner.puuid,
@@ -675,7 +815,7 @@ export function HomeDashboard({
       } else {
         await onRefreshSummoner();
       }
-      emitToast('已同步最新海斗隐藏分与对局明细', 'success');
+      emitToast('已尝试同步最新海斗隐藏分与对局明细', 'success');
     } finally {
       setRefreshing(false);
     }
@@ -760,6 +900,60 @@ export function HomeDashboard({
       ? Number((perfAvg.avgDamageShare / perfAvg.avgGoldShare).toFixed(2))
       : undefined);
 
+  const resolveAugmentVisual = (a: {
+    id: string;
+    name: string;
+    rarity?: AugmentRarity;
+    iconUrl?: string;
+  }) => {
+    const meta = augmentMetaMap[String(a.id)];
+    const rarity: AugmentRarity = a.rarity || meta?.rarity || 'gold';
+    const rawIcon = a.iconUrl || meta?.iconUrl;
+    const iconUrl = rawIcon
+      ? rawIcon.startsWith('/api/')
+        ? rawIcon
+        : `/api/ddragon-img?url=${encodeURIComponent(rawIcon)}`
+      : undefined;
+    const name = a.name || meta?.name || `强化 #${a.id}`;
+    return { name, rarity, iconUrl };
+  };
+
+  const renderAugmentBadge = (
+    a: { id: string; name: string; rarity?: AugmentRarity; iconUrl?: string },
+    size: 'md' | 'sm' = 'md',
+  ) => {
+    const { name, rarity, iconUrl } = resolveAugmentVisual(a);
+    const shortMonogram = name.replace(/[:：\s！!]/g, '').slice(0, 2);
+    return (
+      <span
+        key={a.id}
+        className={`hx-aug-icon-tile ${size} ${rarity}`}
+        aria-label={`${RARITY_CN_LABEL[rarity]}：${name}`}
+      >
+        {iconUrl ? (
+          <img
+            src={iconUrl}
+            alt={name}
+            loading="lazy"
+            onError={(e) => {
+              const el = e.currentTarget;
+              el.style.display = 'none';
+              const fb = el.nextElementSibling as HTMLElement | null;
+              if (fb) fb.style.display = 'inline-flex';
+            }}
+          />
+        ) : null}
+        <span className="hx-aug-fb" style={{ display: iconUrl ? 'none' : 'inline-flex' }}>
+          {shortMonogram}
+        </span>
+        <span className="hx-aug-tip" role="tooltip">
+          <em className={`hx-aug-tip-r ${rarity}`}>{RARITY_CN_LABEL[rarity]}</em>
+          <strong>{name}</strong>
+        </span>
+      </span>
+    );
+  };
+
   const renderExpandedPlayerRow = (p: MatchDetailParticipant) => {
     const ch = championMap.get(p.championId);
     const isSubject = summoner?.puuid ? p.puuid === summoner.puuid : p.isLocal;
@@ -795,7 +989,6 @@ export function HomeDashboard({
               <button
                 type="button"
                 className="hx-exp-name-btn"
-                disabled={!state.lcuConnected}
                 title={`点击查询 ${p.summonerName} 的海斗隐藏分与战绩`}
                 onClick={() =>
                   void executePlayerSearch({
@@ -832,15 +1025,7 @@ export function HomeDashboard({
 
               {p.augments.length > 0 && (
                 <div className="hx-gear-augs">
-                  {p.augments.slice(0, 4).map((a) => (
-                    <span
-                      key={a.id}
-                      className={`hx-aug-tile sm ${a.rarity || 'gold'}`}
-                      title={`海克斯：${a.name}`}
-                    >
-                      <i>{rarityGlyph(a.rarity)}</i>
-                    </span>
-                  ))}
+                  {p.augments.slice(0, 4).map((a) => renderAugmentBadge(a, 'sm'))}
                 </div>
               )}
 
@@ -882,7 +1067,7 @@ export function HomeDashboard({
   };
 
   return (
-    <div className="home-dash-wrap">
+    <div className="home-dash-wrap" ref={dashWrapRef}>
       <div className="home-dash-inner pro">
         {/* Live Match Return Banner */}
         {liveChampion && (
@@ -1130,7 +1315,7 @@ export function HomeDashboard({
                   className="hm-add-input"
                   value={addAccountQuery}
                   onChange={(e) => setAddAccountQuery(e.target.value)}
-                  placeholder="游戏名称#编号（如 无风无月也无你#82968）"
+                  placeholder="游戏名称#编号（如 提莫#12345）"
                   required
                 />
                 <select
@@ -1192,7 +1377,7 @@ export function HomeDashboard({
                 className="hm-search-input"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="输入 游戏名称#编号 查分（如 无风无月也无你#82968），或点击任意对局里的队友/对手直查"
+                placeholder="输入 游戏名称#编号 查分（如 提莫#12345），或点击任意对局里的队友/对手直查"
                 disabled={searching}
               />
               {searchInput && (
@@ -1265,7 +1450,44 @@ export function HomeDashboard({
                   </button>
                 </div>
               )}
-              {searchError && <div className="hm-search-err">{searchError}</div>}
+              {searchError && (
+                <div className="hm-search-err-wrap">
+                  <div className="hm-search-err">{searchError}</div>
+                  {offlineHint && (
+                    <div className="hm-offline-actions">
+                      {offlineHint.offlineUncached && (
+                        <button
+                          type="button"
+                          className="mini-btn active"
+                          disabled={retryingConn}
+                          onClick={() => void handleReconnectAndRetry()}
+                        >
+                          <RefreshCw size={11} className={retryingConn ? 'spin' : ''} />
+                          {retryingConn ? '正在检测客户端...' : '重新检测客户端并重试'}
+                        </button>
+                      )}
+                      {offlineHint.query && (
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => void handleQuickSaveFromOfflineHint()}
+                        >
+                          <Bookmark size={11} />
+                          先保存到{offlineHint.regionName ? `【${offlineHint.regionName}】` : '账号库'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={handleOpenExternalLookup}
+                      >
+                        <ExternalLink size={11} />
+                        复制 ID 去 Hexdata 查分
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1351,11 +1573,16 @@ export function HomeDashboard({
                   type="button"
                   className="mini-btn active"
                   style={{ flex: 1, justifyContent: 'center' }}
-                  disabled={refreshing || !state.lcuConnected}
+                  disabled={refreshing}
                   onClick={() => void handleRefresh()}
+                  title={
+                    state.lcuConnected
+                      ? '立即同步最新海斗隐藏分与对局明细'
+                      : '重新检测英雄联盟客户端并尝试刷新'
+                  }
                 >
                   <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
-                  {refreshing ? '同步中' : '刷新查分'}
+                  {refreshing ? '同步中' : state.lcuConnected ? '刷新查分' : '重连并刷新'}
                 </button>
                 <button
                   type="button"
@@ -1435,15 +1662,21 @@ export function HomeDashboard({
                 )}
 
                 {highlight && highlightChamp && (
-                  <div className="hm-highlight-strip">
+                  <button
+                    type="button"
+                    className="hm-highlight-strip clickable"
+                    onClick={() => jumpToMatch(highlight.gameId)}
+                    title="点击直接定位并展开该场高光对局的 10 人详情"
+                  >
                     <img src={highlightChamp.iconUrl} alt={highlightChamp.zhName} />
-                    <div>
-                      <span>近期高光对局</span>
+                    <div className="hm-highlight-text">
+                      <span>近期高光对局 · 点击直达</span>
                       <strong>
                         {highlightChamp.zhName} · 单局评分 {highlight.scoreDecimal.toFixed(1)}
                       </strong>
                     </div>
-                  </div>
+                    <ArrowRight size={14} className="hm-highlight-arrow" />
+                  </button>
                 )}
 
                 {/* Dual Action Poster Buttons: 1-Click Direct Copy + Full Preview/Save Modal */}
@@ -1520,15 +1753,24 @@ export function HomeDashboard({
                 </div>
 
                 {recentForm.length > 0 && (
-                  <div className="home-form-dots" title="最近 10 场海克斯大乱斗胜负走势（不含其他模式）">
-                    {recentForm.map((m) => (
-                      <span
-                        key={m.gameId}
-                        className={`home-form-dot ${m.win ? 'win' : 'loss'}`}
-                      >
-                        {m.win ? 'W' : 'L'}
-                      </span>
-                    ))}
+                  <div className="home-form-dots" title="最近 10 场海克斯大乱斗胜负走势（点击圆点直达对应对局）">
+                    {recentForm.map((m) => {
+                      const dotChamp = championMap.get(m.championId);
+                      const dotScore = Math.round(
+                        m.performanceScoreDecimal ?? m.performanceScore100 ?? 60,
+                      );
+                      return (
+                        <button
+                          key={m.gameId}
+                          type="button"
+                          className={`home-form-dot ${m.win ? 'win' : 'loss'}`}
+                          title={`${dotChamp?.zhName || '海克斯对局'} · ${m.kills}/${m.deaths}/${m.assists} · 评分 ${dotScore}（点击直达本局）`}
+                          onClick={() => jumpToMatch(m.gameId)}
+                        >
+                          {m.win ? 'W' : 'L'}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1886,7 +2128,10 @@ export function HomeDashboard({
                     return (
                       <div
                         key={m.gameId}
-                        className={`hx-match-card ${m.win ? 'win' : 'loss'} ${isOpen ? 'open' : ''}`}
+                        id={`hx-match-${m.gameId}`}
+                        className={`hx-match-card ${m.win ? 'win' : 'loss'} ${isOpen ? 'open' : ''} ${
+                          jumpHighlightGameId === m.gameId ? 'jump-flash' : ''
+                        }`}
                       >
                         {/* Collapsed Summary Row (Screenshot 6 Clean 5-Zone Alignment!) */}
                         <div
@@ -1929,34 +2174,26 @@ export function HomeDashboard({
                                 {m.multikillLabel && (
                                   <span className="home-multi-tag">{m.multikillLabel}</span>
                                 )}
+                                {!m.isHextechAram && (
+                                  <span className="hx-queue-pill other">
+                                    {m.queueLabel}·不计分
+                                  </span>
+                                )}
                               </div>
                               <div className="hx-m-time-line">
-                                <span className={`hx-queue-pill ${m.isHextechAram ? 'hex' : 'other'}`}>
-                                  {m.queueLabel}
-                                  {!m.isHextechAram && ' · 不计分'}
-                                </span>
                                 {m.gameCreation > 0 && (
                                   <span>{formatDateTimeShort(m.gameCreation)}</span>
                                 )}
-                                <span>· 时长 {formatDuration(m.gameDuration)}</span>
+                                <span>· {formatDuration(m.gameDuration)}</span>
                               </div>
                             </div>
                           </div>
 
-                          {/* Zone 2: 4 Augment Rarity Square Tiles (+ fallback items if non-hextech) */}
+                          {/* Zone 2: 4 Real HD Hextech Augment Icon Badges (+ fallback items if non-hextech) */}
                           <div className="hx-m-augs-zone">
                             {m.augments && m.augments.length > 0 ? (
                               <div className="hx-aug-tiles-row">
-                                {m.augments.slice(0, 4).map((a) => (
-                                  <div
-                                    key={a.id}
-                                    className={`hx-aug-tile ${a.rarity || 'gold'}`}
-                                    title={`${a.name}`}
-                                  >
-                                    <i>{rarityGlyph(a.rarity)}</i>
-                                    <span>{a.name.slice(0, 4)}</span>
-                                  </div>
-                                ))}
+                                {m.augments.slice(0, 4).map((a) => renderAugmentBadge(a, 'md'))}
                               </div>
                             ) : (
                               <div className="hm-m-items">
@@ -2014,10 +2251,23 @@ export function HomeDashboard({
                             )}
                           </div>
 
-                          {/* Zone 6: Square Expand Chevron Button */}
-                          <span className={`hx-expand-sq ${isOpen ? 'open' : ''}`} aria-hidden="true">
-                            <ChevronDown size={15} />
-                          </span>
+                          {/* Zone 6: Quick Full-Modal Jump + Expand Chevron */}
+                          <div className="hx-row-actions">
+                            <button
+                              type="button"
+                              className="hx-modal-jump-btn"
+                              title="直接弹出全屏 10 人战绩与承伤详情"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setModalMatch(m);
+                              }}
+                            >
+                              <Maximize2 size={13} />
+                            </button>
+                            <span className={`hx-expand-sq ${isOpen ? 'open' : ''}`} aria-hidden="true">
+                              <ChevronDown size={15} />
+                            </span>
+                          </div>
                         </div>
 
                         {/* Inline 5v5 Side-by-Side Expanded Scoreboard (Screenshot 5 Flagship Layout!) */}
@@ -2204,19 +2454,15 @@ export function HomeDashboard({
           subjectPuuid={summoner?.puuid}
           onClose={() => setModalMatch(null)}
           onSelectChampionGuide={(id) => onSelectPreview(id)}
-          onSearchPlayer={
-            state.lcuConnected
-              ? (puuid, name) => {
-                  setModalMatch(null);
-                  void executePlayerSearch({
-                    puuid,
-                    q: name,
-                    labelHint: name,
-                    platformId: summoner?.platformId || currentClientPlatformId,
-                  });
-                }
-              : undefined
-          }
+          onSearchPlayer={(puuid, name) => {
+            setModalMatch(null);
+            void executePlayerSearch({
+              puuid,
+              q: name,
+              labelHint: name,
+              platformId: summoner?.platformId || currentClientPlatformId,
+            });
+          }}
         />
       )}
 

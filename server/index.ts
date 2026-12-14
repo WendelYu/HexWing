@@ -420,6 +420,18 @@ export async function startHexWingServer(
     res.json(registry.getPayload());
   });
 
+  app.get('/api/augments/meta', (_req, res) => {
+    const map: Record<string, { name: string; rarity: AugmentRarity; iconUrl?: string }> = {};
+    for (const a of hexDataStore.getAllAugmentMeta()) {
+      map[String(a.id)] = {
+        name: a.name,
+        rarity: a.rarity,
+        iconUrl: a.iconUrl ? `/api/ddragon-img?url=${encodeURIComponent(a.iconUrl)}` : undefined,
+      };
+    }
+    res.json({ augments: map });
+  });
+
   app.get('/api/heroes/:id/hexdata', (req, res) => {
     const id = Number(req.params.id);
     const champ = Number.isFinite(id) ? registry.getById(id) : undefined;
@@ -1053,7 +1065,14 @@ export async function startHexWingServer(
     if (!lcuWatcher || matches.length === 0) return detailsMap;
 
     const augLookup = new Map(
-      hexDataStore.getAllAugmentMeta().map((a) => [String(a.id), { name: a.name, rarity: a.rarity }]),
+      hexDataStore.getAllAugmentMeta().map((a) => [
+        String(a.id),
+        {
+          name: a.name,
+          rarity: a.rarity,
+          iconUrl: a.iconUrl ? `/api/ddragon-img?url=${encodeURIComponent(a.iconUrl)}` : undefined,
+        },
+      ]),
     );
     const rawByGameId = new Map<number, RawLcuMatch>();
     // Prioritize Hextech ARAM (queueId 2400 / mode KIWI) matches first; never waste lobby probes on non-Hextech games!
@@ -1319,11 +1338,14 @@ export async function startHexWingServer(
     const requestedRegion = requestedPlatformId ? resolveRegionInfo(requestedPlatformId) : null;
 
     if (!q && !puuid) {
-      res.status(400).json({ error: '请输入玩家名称#编号（例如 无风无月也无你#82968）' });
+      res.status(400).json({ error: '请输入玩家名称#编号（例如 提莫#12345）' });
       return;
     }
 
-    const lcuConnected = Boolean(lcuWatcher && stateManager.getState().lcuConnected);
+    let lcuConnected = Boolean(lcuWatcher && stateManager.getState().lcuConnected);
+    if (!lcuConnected && lcuWatcher) {
+      lcuConnected = await lcuWatcher.tryQuickReconnect(1800);
+    }
     const currentRegion = lcuWatcher?.getCurrentRegion() ?? null;
 
     // Cross-region protection: LCU can only live-query summoners on the currently logged-in shard.
@@ -1337,13 +1359,16 @@ export async function startHexWingServer(
         puuid,
         query: q,
         platformId: requestedRegion.platformId,
+        ddragonVersion: registry.getVersion(),
       });
       if (cached) {
         res.json({
           profile: {
             ...cached,
             source: 'cache',
-            cacheNotice: `该账号绑定在【${requestedRegion.regionName}】，当前客户端登录【${currentRegion.regionName}】· 已展示上次缓存战绩（切换客户端至【${requestedRegion.regionName}】后可实时刷新）`,
+            cacheNotice:
+              cached.cacheNotice ||
+              `该账号绑定在【${requestedRegion.regionName}】，当前客户端登录【${currentRegion.regionName}】· 已展示上次缓存战绩（切换客户端至【${requestedRegion.regionName}】后可实时刷新）`,
           },
           crossRegionCached: true,
         });
@@ -1352,38 +1377,56 @@ export async function startHexWingServer(
       res.status(409).json({
         error: `该账号绑定在【${requestedRegion.regionName}】，但当前客户端登录的是【${currentRegion.regionName}】。客户端接口仅支持实时查询当前大区玩家，请切换客户端至【${requestedRegion.regionName}】后再查询（查询成功后将自动缓存，后续跨区也可随时回看）。`,
         regionMismatch: true,
+        targetPlatformId: requestedRegion.platformId,
         targetRegionName: requestedRegion.regionName,
         currentRegionName: currentRegion.regionName,
       });
       return;
     }
 
-    // Offline fallback: if LCU isn't connected, still allow viewing cached snapshots of saved/recent accounts!
+    // Offline fallback: if LCU isn't connected, search local profile snapshots & cached 10-player matches!
     if (!lcuWatcher || !lcuConnected) {
       const cached = await summonerStatsStore.getCachedAccountProfile({
         puuid,
         query: q,
         platformId: requestedRegion?.platformId,
+        ddragonVersion: registry.getVersion(),
       });
       if (cached) {
         res.json({
           profile: {
             ...cached,
             source: 'cache',
-            cacheNotice: '当前未连接英雄联盟客户端，已为你展示上次缓存的海斗战绩快照',
+            cacheNotice:
+              cached.cacheNotice ||
+              '当前未检测到英雄联盟客户端，已为你展示本地缓存的海斗战绩快照',
           },
           offlineCached: true,
         });
         return;
       }
-      res.status(503).json({ error: '未连接英雄联盟客户端，且本地暂无该账号的历史缓存' });
+      const connHint = stateManager.getState().connectionHint;
+      const regionDesc = requestedRegion ? `【${requestedRegion.regionName}】` : '';
+      res.status(503).json({
+        error: connHint
+          ? `${connHint}；本地暂未缓存${regionDesc}「${q || puuid}」的历史战绩。请右键“以管理员身份运行”HexWing 后再查，或先绑定保存/前往网页端查看。`
+          : `当前未检测到英雄联盟客户端，且本地暂未缓存${regionDesc}「${q || puuid}」的历史战绩。国服实时查分依赖本地客户端接口，请先启动客户端登录${regionDesc || '对应大区'}，或点下方按钮保存账号 / 前往网页端查分。`,
+        offlineUncached: true,
+        query: q,
+        targetPlatformId: requestedRegion?.platformId,
+        targetRegionName: requestedRegion?.regionName,
+        connectionHint: connHint,
+      });
       return;
     }
 
     try {
-      const summoner = puuid
+      let summoner = puuid
         ? await lcuWatcher.fetchSummonerByPuuid(puuid)
         : await lcuWatcher.lookupSummoner(q);
+      if (!summoner && puuid && q) {
+        summoner = await lcuWatcher.lookupSummoner(q);
+      }
       if (!summoner) {
         const curName = currentRegion?.regionName;
         const regionHint = curName
@@ -1391,6 +1434,16 @@ export async function startHexWingServer(
           : `未在本区找到召唤师「${q || puuid}」（请确认 名称#编号 拼写正确，含 # 后数字编号）`;
         res.status(404).json({ error: regionHint });
         return;
+      }
+      // Preserve caller's Riot ID hint if CN LCU returned empty gameName/displayName
+      if (q && !summoner.gameName?.trim() && !summoner.displayName?.trim()) {
+        const hIdx = q.indexOf('#');
+        summoner = {
+          ...summoner,
+          gameName: hIdx > 0 ? q.slice(0, hIdx).trim() : q,
+          tagLine: hIdx > 0 ? q.slice(hIdx + 1).trim() : summoner.tagLine,
+          displayName: q,
+        };
       }
       const fetched = await lcuWatcher.fetchMatchesAndRankedForSummoner(summoner);
       if (!fetched) {
@@ -1446,7 +1499,14 @@ export async function startHexWingServer(
     }
 
     const augLookup = new Map(
-      hexDataStore.getAllAugmentMeta().map((a) => [String(a.id), { name: a.name, rarity: a.rarity }]),
+      hexDataStore.getAllAugmentMeta().map((a) => [
+        String(a.id),
+        {
+          name: a.name,
+          rarity: a.rarity,
+          iconUrl: a.iconUrl ? `/api/ddragon-img?url=${encodeURIComponent(a.iconUrl)}` : undefined,
+        },
+      ]),
     );
     const localSummoner = summonerStatsStore.getProfile().summoner;
     const detail = buildMatchDetail(raw, localSummoner, augLookup);
@@ -1772,27 +1832,47 @@ export async function startHexWingServer(
     }
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const timer = setTimeout(() => ctrl.abort(), 5000);
       const up = await fetch(rawUrl, { signal: ctrl.signal });
       clearTimeout(timer);
-      if (!up.ok) {
-        res.status(502).send('Upstream image error');
+      if (up.ok) {
+        const contentType = up.headers.get('content-type') || 'image/png';
+        const buf = Buffer.from(await up.arrayBuffer());
+        if (imgProxyCache.size >= 320) {
+          const firstKey = imgProxyCache.keys().next().value;
+          if (firstKey) imgProxyCache.delete(firstKey);
+        }
+        imgProxyCache.set(rawUrl, { contentType, buf });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.send(buf);
         return;
       }
-      const contentType = up.headers.get('content-type') || 'image/png';
-      const buf = Buffer.from(await up.arrayBuffer());
-      if (imgProxyCache.size >= 160) {
-        const firstKey = imgProxyCache.keys().next().value;
-        if (firstKey) imgProxyCache.delete(firstKey);
-      }
-      imgProxyCache.set(rawUrl, { contentType, buf });
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.send(buf);
     } catch {
-      res.status(504).send('Image fetch timeout');
+      // Fall through to local LCU game asset proxy below.
     }
+
+    // Fallback: serve CommunityDragon augment icons directly from local LoL client (fast & reliable in CN!)
+    if (rawUrl.startsWith('https://raw.communitydragon.org/') && lcuWatcher) {
+      const lcuPath = hexDataStore.findLcuAssetPathForCdragonUrl(rawUrl);
+      if (lcuPath) {
+        const asset = await lcuWatcher.fetchGameDataAsset(lcuPath);
+        if (asset) {
+          if (imgProxyCache.size >= 320) {
+            const firstKey = imgProxyCache.keys().next().value;
+            if (firstKey) imgProxyCache.delete(firstKey);
+          }
+          imgProxyCache.set(rawUrl, asset);
+          res.setHeader('Content-Type', asset.contentType);
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.send(asset.buf);
+          return;
+        }
+      }
+    }
+    res.status(502).send('Upstream image error');
   });
 
   app.get('/api/network', async (_req, res) => {
