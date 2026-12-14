@@ -28,6 +28,7 @@ import type {
 import { matchAugmentChoices, type OcrTextLine } from './augmentMatcher.js';
 import { ChampionRegistry } from './champions.js';
 import { CCHappyStore } from './cchappy.js';
+import { DDragonMetaStore } from './ddragonMeta.js';
 import { HexDataStore } from './hexData.js';
 import { HotkeyStore } from './hotkeys.js';
 import { LayoutStore } from './layouts.js';
@@ -36,6 +37,7 @@ import { diagLogger } from './logger.js';
 import { LiveClientWatcher, type LiveClientSnapshot } from './lol/liveClient.js';
 import { LcuWatcher, type LcuRosterMember, type LcuSnapshot } from './lol/lcu.js';
 import { getNetworkInfo, printTerminalQr } from './network.js';
+import { OpggBuildStore } from './opgg.js';
 import { SiteStore } from './sites.js';
 import { LiveStateManager } from './state.js';
 import {
@@ -189,7 +191,16 @@ export async function startHexWingServer(
   const registry = new ChampionRegistry({ dataDir: options.dataDir });
   const hexDataStore = new HexDataStore(options.dataDir);
   const cchappyStore = new CCHappyStore(options.dataDir);
-  const localDataManager = new LocalDataManager(registry, hexDataStore, cchappyStore, options.dataDir);
+  const opggStore = new OpggBuildStore(options.dataDir);
+  const ddragonMeta = new DDragonMetaStore(options.dataDir);
+  const AUTO_REFRESH_INTERVAL_MIN = 30;
+  let lastPatchCheckAt: number | null = null;
+  const localDataManager = new LocalDataManager(registry, hexDataStore, cchappyStore, options.dataDir, {
+    opggStore,
+    ddragonMeta,
+    getLastPatchCheckAt: () => lastPatchCheckAt,
+    autoRefreshIntervalMin: AUTO_REFRESH_INTERVAL_MIN,
+  });
   const summonerStatsStore = new SummonerStatsStore(options.dataDir);
   const siteStore = new SiteStore(options.dataDir);
   const layoutStore = new LayoutStore(options.dataDir);
@@ -204,6 +215,10 @@ export async function startHexWingServer(
     layoutStore.init(),
     hotkeyStore.init(),
   ]);
+  const initialPatch = hexDataStore.getPatch() || registry.getWinRatePatch() || registry.getVersion();
+  cchappyStore.setExpectedPatch(initialPatch);
+  opggStore.setExpectedPatch(initialPatch);
+  await ddragonMeta.init(registry.getVersion());
 
   const stateManager = new LiveStateManager(
     Boolean(options.rarityAutoDetectEnabled),
@@ -241,6 +256,64 @@ export async function startHexWingServer(
   const unsubscribeLocalData = localDataManager.subscribe((status) => {
     broadcast({ type: 'local_data', status });
   });
+
+  const notifyDataRefresh = (): void => {
+    const activePatch = hexDataStore.getPatch() || registry.getWinRatePatch() || registry.getVersion();
+    cchappyStore.setExpectedPatch(activePatch);
+    opggStore.setExpectedPatch(activePatch);
+    const ddVer = registry.getVersion();
+    if (ddVer && ddragonMeta.getItemsVersion() !== ddVer && !localDataManager.isOfflineMode()) {
+      void ddragonMeta.refreshItems(ddVer).catch(() => undefined);
+    }
+    broadcast({
+      type: 'champions_updated',
+      version: ddVer,
+      count: registry.getAll().length,
+      hasWinRates: registry.hasWinRates(),
+    });
+    void localDataManager.broadcastStatus();
+  };
+
+  const unsubscribeRegistry = registry.onUpdated(() => {
+    notifyDataRefresh();
+  });
+
+  const unsubscribeHexData = hexDataStore.onUpdated(() => {
+    notifyDataRefresh();
+  });
+
+  const runAutoPatchCheck = async (): Promise<{ updated: boolean }> => {
+    if (localDataManager.isOfflineMode()) return { updated: false };
+    lastPatchCheckAt = Date.now();
+    try {
+      const [regRes, hexRes] = await Promise.all([
+        registry.checkAndRefreshIfNewer(),
+        hexDataStore.checkAndRefreshIfNewer(),
+      ]);
+      const updated = regRes.championsUpdated || regRes.winRatesUpdated || hexRes.updated;
+      if (updated) {
+        diagLogger.info('AutoPatch', '检测到新游戏版本/数据快照，已自动同步', {
+          ddragonVersion: regRes.version,
+          winRatePatch: regRes.winRatePatch,
+          hexPatch: hexRes.patch,
+        });
+        notifyDataRefresh();
+      } else {
+        void localDataManager.broadcastStatus();
+      }
+      return { updated };
+    } catch {
+      return { updated: false };
+    }
+  };
+
+  let autoPatchTimer: NodeJS.Timeout | null = null;
+  if (!disableWatchers) {
+    autoPatchTimer = setInterval(() => {
+      void runAutoPatchCheck();
+    }, AUTO_REFRESH_INTERVAL_MIN * 60 * 1000);
+    autoPatchTimer.unref?.();
+  }
 
   const unsubscribeSummoner = summonerStatsStore.subscribe((profile) => {
     broadcast({ type: 'summoner', profile });
@@ -342,7 +415,11 @@ export async function startHexWingServer(
       res.status(404).json({ error: 'Champion not found' });
       return;
     }
-    const detail = hexDataStore.getHeroDetail(champ, registry.getVersion());
+    const detail = hexDataStore.getHeroDetail(
+      champ,
+      registry.getVersion(),
+      (itemId) => ddragonMeta.getItemMeta(itemId),
+    );
     res.json({ detail, patch: hexDataStore.getPatch() });
   });
 
@@ -353,12 +430,62 @@ export async function startHexWingServer(
       res.status(404).json({ error: 'Champion not found' });
       return;
     }
-    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
-    const cchappy = await cchappyStore.getHeroData(champ);
+    const ddragonVersion = registry.getVersion();
+    const aramhex = hexDataStore.getHeroDetail(
+      champ,
+      ddragonVersion,
+      (itemId) => ddragonMeta.getItemMeta(itemId),
+    );
+    const [cchappy, opgg, championSpells] = await Promise.all([
+      cchappyStore.getHeroData(champ),
+      opggStore.getHeroData(champ),
+      ddragonMeta.getChampionSpells(champ, ddragonVersion),
+    ]);
+
+    // Gather all referenced item IDs for compact rich tooltip metadata
+    const referencedItemIds: Array<string | number> = [];
+    if (aramhex) {
+      for (const cb of aramhex.coreBuilds) for (const it of cb.items) referencedItemIds.push(it.id);
+      for (const it of aramhex.topItems) referencedItemIds.push(it.id);
+      for (const it of aramhex.boots ?? []) referencedItemIds.push(it.id);
+      for (const it of aramhex.starterItems ?? []) referencedItemIds.push(it.id);
+      for (const it of aramhex.fatedWeaponItems ?? []) referencedItemIds.push(it.id);
+    }
+    if (cchappy) {
+      for (const g of cchappy.guides) {
+        for (const it of g.startingItems) referencedItemIds.push(it.id);
+        for (const it of g.coreItems) referencedItemIds.push(it.id);
+        for (const it of g.optionalItems) referencedItemIds.push(it.id);
+        for (const grp of g.itemGroups ?? []) {
+          for (const it of grp.items) referencedItemIds.push(it.id);
+          for (const it of grp.optionalItems) referencedItemIds.push(it.id);
+        }
+      }
+    }
+    if (opgg) {
+      for (const st of opgg.starterItems) for (const iid of st.ids) referencedItemIds.push(iid);
+      for (const bt of opgg.boots) referencedItemIds.push(bt.id);
+      for (const cb of opgg.coreItems) for (const iid of cb.ids) referencedItemIds.push(iid);
+      for (const li of opgg.lastItems) referencedItemIds.push(li.id);
+    }
+
+    const itemMeta = ddragonMeta.pickItemMetaMap(referencedItemIds);
+    const playstyles = buildPlaystyleOptions(aramhex, cchappy, opgg, itemMeta, {
+      preferDataFirst: true,
+      includeOpggReference: true,
+      championId: champ.id,
+      ddragonVersion,
+    });
+
     res.json({
       championId: champ.id,
+      ddragonVersion,
       aramhex,
       cchappy,
+      opgg,
+      championSpells,
+      itemMeta,
+      playstyles,
     });
   });
 
@@ -386,14 +513,15 @@ export async function startHexWingServer(
 
   app.post('/api/winrates/refresh', async (_req, res) => {
     try {
-      const [result] = await Promise.all([registry.refreshWinRates(), hexDataStore.refresh()]);
-      broadcast({
-        type: 'champions_updated',
-        version: registry.getVersion(),
-        count: registry.getAll().length,
-        hasWinRates: registry.hasWinRates(),
-      });
-      res.json({ ok: true, ...result, payload: registry.getPayload() });
+      const [, wrResult] = await Promise.all([
+        registry.refreshChampions().catch(() => null),
+        registry.refreshWinRates(),
+        hexDataStore.refresh(),
+      ]);
+      await ddragonMeta.refreshItems(registry.getVersion()).catch(() => undefined);
+      lastPatchCheckAt = Date.now();
+      notifyDataRefresh();
+      res.json({ ok: true, ...wrResult, payload: registry.getPayload() });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       res.status(502).json({ ok: false, error: message });
@@ -583,9 +711,22 @@ export async function startHexWingServer(
     if (!cur.currentChampionId) return cur;
     const champ = registry.getById(cur.currentChampionId);
     if (!champ) return cur;
-    const aramhex = hexDataStore.getHeroDetail(champ, registry.getVersion());
-    const cchappy = await cchappyStore.getHeroData(champ);
-    const playstyles = buildPlaystyleOptions(aramhex, cchappy);
+    const ddragonVersion = registry.getVersion();
+    const aramhex = hexDataStore.getHeroDetail(
+      champ,
+      ddragonVersion,
+      (itemId) => ddragonMeta.getItemMeta(itemId),
+    );
+    const [cchappy, opgg] = await Promise.all([
+      cchappyStore.getHeroData(champ),
+      opggStore.getHeroData(champ),
+    ]);
+    const playstyles = buildPlaystyleOptions(aramhex, cchappy, opgg, undefined, {
+      preferDataFirst: true,
+      includeOpggReference: true,
+      championId: champ.id,
+      ddragonVersion,
+    });
     if (playstyles.length <= 1) return cur;
     const currentIdx = resolveActivePlaystyleIndex(
       playstyles,
@@ -1616,6 +1757,10 @@ export async function startHexWingServer(
   }
 
   const close = async (): Promise<void> => {
+    if (autoPatchTimer) {
+      clearInterval(autoPatchTimer);
+      autoPatchTimer = null;
+    }
     if (summonerRefreshTimer) {
       clearTimeout(summonerRefreshTimer);
       summonerRefreshTimer = null;
@@ -1624,6 +1769,8 @@ export async function startHexWingServer(
     unsubscribeUpdater();
     unsubscribeLocalData();
     unsubscribeSummoner();
+    unsubscribeRegistry();
+    unsubscribeHexData();
     lcuWatcher?.stop();
     liveClientWatcher?.stop();
     for (const client of wss.clients) {

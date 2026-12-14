@@ -4,8 +4,17 @@ import type { LocalDataStatus, LocalDataSyncStage } from '../shared/types.js';
 import { formatFetchError } from './aramhexFetch.js';
 import type { ChampionRegistry } from './champions.js';
 import type { CCHappyStore } from './cchappy.js';
+import type { DDragonMetaStore } from './ddragonMeta.js';
 import type { HexDataStore } from './hexData.js';
 import { diagLogger } from './logger.js';
+import type { OpggBuildStore } from './opgg.js';
+
+export interface LocalDataManagerExtras {
+  opggStore?: OpggBuildStore;
+  ddragonMeta?: DDragonMetaStore;
+  getLastPatchCheckAt?: () => number | null;
+  autoRefreshIntervalMin?: number;
+}
 
 interface PersistedLocalDataConfig {
   offlineMode: boolean;
@@ -56,6 +65,7 @@ export class LocalDataManager {
     private readonly hexDataStore: HexDataStore,
     private readonly cchappyStore: CCHappyStore,
     dataDir?: string,
+    private readonly extras: LocalDataManagerExtras = {},
   ) {
     this.dataDir =
       dataDir ||
@@ -99,6 +109,8 @@ export class LocalDataManager {
     this.registry.setOfflineMode(this.offlineMode);
     this.hexDataStore.setOfflineMode(this.offlineMode);
     this.cchappyStore.setOfflineMode(this.offlineMode);
+    this.extras.opggStore?.setOfflineMode(this.offlineMode);
+    this.extras.ddragonMeta?.setOfflineMode(this.offlineMode);
   }
 
   private async persistConfig(): Promise<void> {
@@ -134,8 +146,9 @@ export class LocalDataManager {
   }
 
   async getStatus(): Promise<LocalDataStatus> {
-    const [cchappyCachedCount, totalSizeBytes] = await Promise.all([
+    const [cchappyCachedCount, opggCachedCount, totalSizeBytes] = await Promise.all([
       this.cchappyStore.getCachedCount(),
+      this.extras.opggStore ? this.extras.opggStore.getCachedCount() : Promise.resolve(0),
       computeDirSizeBytes(this.cacheDir),
     ]);
     return {
@@ -146,10 +159,16 @@ export class LocalDataManager {
       ddragonVersion: this.registry.getVersion(),
       winRatePatch: this.registry.getWinRatePatch(),
       aramhexPatch: this.hexDataStore.getPatch(),
+      aramhexSnapshotAt: this.hexDataStore.getSnapshotAt() || undefined,
+      aramhexMatches: this.hexDataStore.getTotalMatches() || undefined,
       aramhexAugmentCount: this.hexDataStore.getAugmentCount(),
       fatedWeaponHeroCount: this.hexDataStore.getFatedWeaponHeroCount(),
       cchappyCachedCount,
       cchappyTotalCount: this.registry.getAll().length,
+      opggCachedCount,
+      opggPatch: this.extras.opggStore?.getLatestPatch() || undefined,
+      lastPatchCheckAt: this.extras.getLastPatchCheckAt?.() ?? null,
+      autoRefreshIntervalMin: this.extras.autoRefreshIntervalMin ?? 30,
       totalSizeBytes,
       lastFullSyncAt: this.lastFullSyncAt,
       syncing: this.syncing,
@@ -160,6 +179,10 @@ export class LocalDataManager {
       syncError: this.syncError,
       syncWarning: this.syncWarning,
     };
+  }
+
+  async broadcastStatus(): Promise<LocalDataStatus> {
+    return this.notify();
   }
 
   cancelSync(): void {
@@ -205,6 +228,14 @@ export class LocalDataManager {
           diagLogger.warn('LocalData', '同步胜率榜失败，保留本地数据', { error: msg });
         }),
       ]);
+      if (this.extras.ddragonMeta) {
+        await this.extras.ddragonMeta.refreshItems(this.registry.getVersion()).catch((err) => {
+          diagLogger.warn('LocalData', '同步 DDragon 装备词条库失败', { error: formatFetchError(err) });
+        });
+      }
+      const activePatch = this.registry.getWinRatePatch() || this.registry.getVersion();
+      this.cchappyStore.setExpectedPatch(activePatch);
+      this.extras.opggStore?.setExpectedPatch(activePatch);
       onChampionsUpdated?.();
 
       if (this.cancelRequested) {
@@ -261,6 +292,42 @@ export class LocalDataManager {
       };
 
       await Promise.all(Array.from({ length: Math.min(concurrency, allChampions.length) }, () => worker()));
+
+      if (this.cancelRequested) {
+        this.syncStage = 'idle';
+        this.syncing = false;
+        diagLogger.info('LocalData', '用户取消了全量同步', {
+          done: this.syncDone,
+          total: this.syncTotal,
+        });
+        await this.notify();
+        return;
+      }
+
+      if (this.extras.opggStore) {
+        this.syncStage = 'opgg';
+        this.syncDone = 0;
+        this.syncTotal = allChampions.length;
+        await this.notify();
+
+        let opCursor = 0;
+        let lastOpNotifyAt = Date.now();
+        const opWorker = async () => {
+          while (opCursor < allChampions.length && !this.cancelRequested) {
+            const idx = opCursor++;
+            const champ = allChampions[idx];
+            if (!champ) break;
+            await this.extras.opggStore!.syncHero(champ);
+            this.syncDone += 1;
+            const now = Date.now();
+            if (now - lastOpNotifyAt >= 350 || this.syncDone === this.syncTotal) {
+              lastOpNotifyAt = now;
+              await this.notify();
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(6, allChampions.length) }, () => opWorker()));
+      }
 
       if (this.cancelRequested) {
         this.syncStage = 'idle';

@@ -60,10 +60,11 @@ function formatSyncTime(ts: number | null | undefined): string {
 
 const SYNC_STAGE_TEXT: Record<string, string> = {
   idle: '就绪',
-  champions: '阶段 1/3 · 正在下载全英雄基础头像与胜率数据...',
-  aramhex: '阶段 2/3 · 正在下载国服海克斯强化与命定武器全量包...',
-  cchappy: '阶段 3/3 · 正在批量下载全英雄深度出装与玩法攻略...',
-  done: '全量离线数据包下载完成',
+  champions: '阶段 1/4 · 正在同步 Data Dragon 英雄、装备词条与国服胜率...',
+  aramhex: '阶段 2/4 · 正在下载国服海克斯强化、鞋子与命定武器全量包...',
+  cchappy: '阶段 3/4 · 正在批量下载全英雄高玩流派攻略...',
+  opgg: '阶段 4/4 · 正在批量同步全英雄 OP.GG 实时加点与出装数据...',
+  done: '全量三核离线数据包下载完成',
   error: '同步遇到异常',
 };
 
@@ -328,21 +329,27 @@ export function DownloadCenterView({
                 <span className="local-stat-label">海克斯与命定武器</span>
                 <span className="local-stat-val">{localData?.aramhexAugmentCount ?? 0} 条</span>
                 <span className="local-stat-sub">
-                  {hasWinRates ? `版本 ${localData?.aramhexPatch || winRatePatch || '--'}` : '待同步'} · 命定{' '}
-                  {localData?.fatedWeaponHeroCount ?? 0} 英雄
+                  {hasWinRates ? `版本 ${localData?.aramhexPatch || winRatePatch || '--'}` : '待同步'}
+                  {localData?.aramhexMatches
+                    ? ` · ${(localData.aramhexMatches / 10000).toFixed(0)}万局`
+                    : ` · 命定 ${localData?.fatedWeaponHeroCount ?? 0} 英雄`}
                 </span>
               </div>
               <div className="local-stat-box">
-                <span className="local-stat-label">全英雄深度攻略</span>
+                <span className="local-stat-label">高玩攻略 / OP.GG 加点</span>
                 <span className="local-stat-val">
-                  {cachedHeroes} / {totalHeroes}
+                  {cachedHeroes} / {localData?.opggCachedCount ?? 0}
                 </span>
-                <span className="local-stat-sub">本地覆盖率 {coveragePct}%</span>
+                <span className="local-stat-sub">
+                  攻略 {coveragePct}% · OP.GG {localData?.opggPatch ? `v${localData.opggPatch}` : '按需同步'}
+                </span>
               </div>
               <div className="local-stat-box">
-                <span className="local-stat-label">本地缓存占用</span>
+                <span className="local-stat-label">本地占用 · 自动版本监测</span>
                 <span className="local-stat-val">{formatBytes(localData?.totalSizeBytes)}</span>
-                <span className="local-stat-sub">{formatSyncTime(localData?.lastFullSyncAt)}</span>
+                <span className="local-stat-sub">
+                  每 {localData?.autoRefreshIntervalMin ?? 30} 分钟自动检测新版本 · {formatSyncTime(localData?.lastFullSyncAt)}
+                </span>
               </div>
             </div>
 

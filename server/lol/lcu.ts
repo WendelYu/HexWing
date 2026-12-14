@@ -7,7 +7,16 @@ import WebSocket from 'ws';
 import type { ChampSelectTeamSlot } from '../../shared/types.js';
 import { diagLogger } from '../logger.js';
 import type { RawLcuMatch, RawLcuRankedStats, RawLcuSummoner } from '../summonerStats.js';
-import { localHttpsGetJson } from './localHttps.js';
+import { localHttpsGetBuffer, localHttpsGetJson } from './localHttps.js';
+
+export interface RawCherryAugment {
+  id: number;
+  augmentNameId?: string;
+  nameTRA?: string;
+  rarity?: string;
+  augmentSmallIconPath?: string;
+  augmentLargeIconPath?: string;
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -973,6 +982,41 @@ export class LcuWatcher extends EventEmitter {
         `https://127.0.0.1:${creds.port}/lol-match-history/v1/games/${Math.floor(gameId)}`,
         headers,
         4500,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchCherryAugments(): Promise<RawCherryAugment[] | null> {
+    const creds = this.credentials;
+    if (!creds) return null;
+    const headers = this.authHeader(creds);
+    try {
+      const data = await localHttpsGetJson<RawCherryAugment[]>(
+        `https://127.0.0.1:${creds.port}/lol-game-data/assets/v1/cherry-augments.json`,
+        headers,
+        3500,
+      );
+      return Array.isArray(data) && data.length > 0 ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchGameDataAsset(assetPath: string): Promise<{ buf: Buffer; contentType: string } | null> {
+    const creds = this.credentials;
+    if (!creds || !assetPath) return null;
+    const clean = assetPath.trim();
+    if (!clean.startsWith('/lol-game-data/assets/') || clean.includes('..')) {
+      return null;
+    }
+    const headers = this.authHeader(creds);
+    try {
+      return await localHttpsGetBuffer(
+        `https://127.0.0.1:${creds.port}${clean}`,
+        headers,
+        2500,
       );
     } catch {
       return null;

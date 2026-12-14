@@ -851,6 +851,7 @@
       var hud = document.getElementById('hud');
       var state = null;
       var championsMap = {};
+      var ddragonVersion = '16.24.1';
       var modulesCache = {};
       var lastClickable = false;
       var top20Open = false;
@@ -1113,6 +1114,9 @@
       }
 
       function buildOptions(mod) {
+        if (mod && Array.isArray(mod.playstyles) && mod.playstyles.length > 0) {
+          return mod.playstyles;
+        }
         var options = [];
         var cchappy = mod && mod.cchappy ? mod.cchappy : null;
         var aram = mod && mod.aramhex ? mod.aramhex : null;
@@ -1283,7 +1287,7 @@
         return {
           id: sid,
           name: (meta && meta.name) || nameOverride || ('技能' + sid),
-          iconUrl: iconOverride || (meta ? ('https://ddragon.leagueoflegends.com/cdn/16.23.1/img/spell/' + meta.key + '.png') : '')
+          iconUrl: iconOverride || (meta ? ('https://ddragon.leagueoflegends.com/cdn/' + ddragonVersion + '/img/spell/' + meta.key + '.png') : '')
         };
       }
 
@@ -1382,8 +1386,14 @@
         var active = options[activeIdx] || null;
 
         var guideName = active ? active.name : '最佳出装';
-        var skillText = active ? active.skillText : '';
+        var skillText = active ? (active.skillPriority && active.skillPriority.length ? active.skillPriority.join('▸') : active.skillText) : '';
+        var nextLvlSkill = '';
+        if (active && active.skillOrder && active.skillOrder.length && typeof state.playerLevel === 'number' && state.playerLevel > 0) {
+          var sIdx = Math.max(0, Math.min(active.skillOrder.length - 1, Math.floor(state.playerLevel) - 1));
+          nextLvlSkill = active.skillOrder[sIdx] || '';
+        }
         var spells = active ? active.spells : [];
+        var primaryBoot = active && active.boots && active.boots.length ? active.boots[0] : null;
         var items = active ? active.items : [];
 
         var hk = state.hotkeys || { scanAugments: 'Alt+Q', cycleBuild: 'Alt+E', toggleOverlay: 'Alt+H' };
@@ -1411,7 +1421,8 @@
           + '<img class="hero-icon" src="' + esc(champ.iconUrl) + '" />'
           + '<span class="hero-name" title="' + esc(champ.zhName) + '">' + esc(champ.zhName) + '</span>'
           + guideControl
-          + (skillText ? '<span class="skill-pill">' + esc(skillText) + '</span>' : '')
+          + (skillText ? '<span class="skill-pill" title="实测技能加点优先级">' + esc(skillText) + '</span>' : '')
+          + (nextLvlSkill ? '<span class="skill-pill" style="background:rgba(14,165,233,0.24);color:#7dd3fc" title="当前等级推荐升级">' + 'Lv.' + state.playerLevel + '升' + esc(nextLvlSkill) + '</span>' : '')
           + '</div>'
           + '<button type="button" class="dock-btn interactive-hit" data-action="toggle-dock" data-next-dock="' + nextDock + '" title="' + esc(dockTip) + '">' + dockText + '</button>'
           + '</div>';
@@ -1423,14 +1434,22 @@
           }
         }
         html += '</div><div class="items-row">';
+        if (primaryBoot && primaryBoot.iconUrl) {
+          html += '<img class="item-icon" style="border-color:rgba(250,204,21,0.55)" src="' + esc(primaryBoot.iconUrl) + '" title="推荐鞋子 · ' + esc(primaryBoot.name) + '" />';
+          html += '<span class="item-sep"></span>';
+        }
         var coreCutoff = active && typeof active.coreCount === 'number' ? active.coreCount : 0;
+        var shownCount = 0;
         for (var j = 0; j < items.length; j++) {
-          if (coreCutoff > 0 && j === coreCutoff) {
+          if (primaryBoot && String(items[j].id) === String(primaryBoot.id)) continue;
+          if (coreCutoff > 0 && shownCount === coreCutoff) {
             html += '<span class="item-sep" title="后3件为同英雄高胜率补装推荐"></span>';
           }
-          var isFollowup = coreCutoff > 0 && j >= coreCutoff;
+          var isFollowup = coreCutoff > 0 && shownCount >= coreCutoff;
           var itemTitle = isFollowup ? ('高胜率补装 · ' + items[j].name) : (coreCutoff > 0 ? ('核心3件 · ' + items[j].name) : items[j].name);
           html += '<img class="item-icon' + (isFollowup ? ' followup' : '') + '" src="' + esc(items[j].iconUrl) + '" title="' + esc(itemTitle) + '" />';
+          shownCount++;
+          if (shownCount >= 6) break;
         }
         html += '</div></div>';
 
@@ -1677,6 +1696,7 @@
       fetch('/api/champions')
         .then(function (r) { return r.json(); })
         .then(function (data) {
+          if (data && data.version) ddragonVersion = data.version;
           var list = data.champions || [];
           for (var i = 0; i < list.length; i++) {
             championsMap[list[i].id] = list[i];
@@ -1701,6 +1721,14 @@
         ws.onmessage = function (ev) {
           try {
             var msg = JSON.parse(ev.data);
+            if (msg.type === 'champions_updated') {
+              if (msg.version) ddragonVersion = msg.version;
+              modulesCache = {};
+              if (state && state.currentChampionId) {
+                ensureModules(state.currentChampionId);
+              }
+              return;
+            }
             if (msg.type === 'live_battle') {
               liveBattle = msg.battle;
               if (

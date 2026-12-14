@@ -53,3 +53,45 @@ export function localHttpsGetJson<T>(
     req.end();
   });
 }
+
+export function localHttpsGetBuffer(
+  urlString: string,
+  headers: Record<string, string> = {},
+  timeoutMs = 2500,
+): Promise<{ buf: Buffer; contentType: string }> {
+  const url = new URL(urlString);
+  if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') {
+    return Promise.reject(new Error(`Refusing insecure loopback request to non-local host: ${url.hostname}`));
+  }
+
+  return new Promise<{ buf: Buffer; contentType: string }>((resolve, reject) => {
+    const req = https.request(
+      url,
+      {
+        method: 'GET',
+        agent: loopbackAgent,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          if (status < 200 || status >= 300) {
+            reject(new Error(`HTTP ${status}`));
+            return;
+          }
+          const contentType = String(res.headers['content-type'] || 'image/png');
+          resolve({ buf: Buffer.concat(chunks), contentType });
+        });
+      },
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timeout after ${timeoutMs}ms`));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}

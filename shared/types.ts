@@ -167,6 +167,10 @@ export interface CoreBuildItem {
   id: string;
   name: string;
   iconUrl: string;
+  price?: number;
+  types?: string[];
+  description?: string;
+  tag?: string;
 }
 
 export interface CoreBuildStat {
@@ -195,6 +199,11 @@ export interface SingleItemStat {
   winRate: number;
   delta: number;
   games: number;
+  pickRate?: number;
+  score?: number;
+  price?: number;
+  types?: string[];
+  description?: string;
   lowSample: boolean;
 }
 
@@ -213,6 +222,9 @@ export interface FatedWeaponItemStat {
 export interface HeroHexDetail {
   championId: number;
   patch: string;
+  snapshotAt?: string;
+  totalMatches?: number;
+  equipGames?: number;
   heroWinRate?: number;
   heroRank?: number;
   heroGames?: number;
@@ -224,7 +236,150 @@ export interface HeroHexDetail {
   coreBuilds: CoreBuildStat[];
   spells: SpellComboStat[];
   topItems: SingleItemStat[];
+  boots?: SingleItemStat[];
+  starterItems?: SingleItemStat[];
   fatedWeaponItems?: FatedWeaponItemStat[];
+}
+
+export type SkillKey = 'Q' | 'W' | 'E' | 'R';
+
+export interface ChampionSpellMeta {
+  key: SkillKey;
+  id: string;
+  name: string;
+  iconUrl: string;
+  description?: string;
+  cooldown?: string;
+}
+
+export interface OpggSkillOrderEntry {
+  order: SkillKey[];
+  play: number;
+  win: number;
+  winRate: number;
+  pickRate: number;
+}
+
+export interface OpggSkillMasteryEntry {
+  ids: SkillKey[];
+  play: number;
+  win: number;
+  winRate: number;
+  pickRate: number;
+  builds: OpggSkillOrderEntry[];
+}
+
+export interface OpggItemComboEntry {
+  ids: string[];
+  play: number;
+  win: number;
+  winRate: number;
+  pickRate: number;
+}
+
+export interface OpggSingleItemEntry {
+  id: string;
+  play: number;
+  win: number;
+  winRate: number;
+  pickRate: number;
+}
+
+export interface OpggHeroBuildData {
+  championId: number;
+  patch: string;
+  cachedAt?: string;
+  sourceMode: 'aram';
+  skillMasteries: OpggSkillMasteryEntry[];
+  skillOrders: OpggSkillOrderEntry[];
+  skillEvolves?: Array<{
+    ids: SkillKey[];
+    play: number;
+    win: number;
+    winRate: number;
+    pickRate: number;
+  }>;
+  starterItems: OpggItemComboEntry[];
+  boots: OpggSingleItemEntry[];
+  coreItems: OpggItemComboEntry[];
+  lastItems: OpggSingleItemEntry[];
+  summonerSpells: OpggItemComboEntry[];
+}
+
+export interface RichItemMeta {
+  id: string;
+  name: string;
+  iconUrl: string;
+  price?: number;
+  types?: string[];
+  statsText?: string;
+  description?: string;
+}
+
+export interface PlaystyleOptionPayload {
+  id: string;
+  name: string;
+  source: 'aramhex' | 'cchappy' | 'opgg';
+  sourceLabel: string;
+  badgeText?: string;
+  winRate?: number;
+  pickRate?: number;
+  games?: number;
+  skillText: string;
+  skillPriority?: SkillKey[];
+  skillOrder?: SkillKey[];
+  skillWinRate?: number;
+  skillPickRate?: number;
+  skillSource?: 'opgg' | 'cchappy' | 'merged';
+  skillEvolve?: SkillKey[];
+  skillCorrectionNote?: string;
+  pentakillText?: string;
+  enhanceFirstSkill?: string;
+  enhanceSecondSkill?: string;
+  enhanceFromFallback?: boolean;
+  startingTip?: string;
+  notes?: string;
+  groupTitle?: string;
+  coreCount?: number;
+  spells: Array<{ id: string | number; name: string; iconUrl: string }>;
+  boots?: Array<{
+    id: string | number;
+    name: string;
+    iconUrl: string;
+    winRate?: number;
+    pickRate?: number;
+    games?: number;
+    price?: number;
+    description?: string;
+  }>;
+  items: Array<{
+    id: string | number;
+    name: string;
+    iconUrl: string;
+    price?: number;
+    description?: string;
+    tip?: string;
+    winRate?: number;
+    pickRate?: number;
+    tag?: string;
+  }>;
+  optionalItems?: Array<{
+    id: string | number;
+    name: string;
+    iconUrl: string;
+    price?: number;
+    description?: string;
+    tag?: string;
+    winRate?: number;
+  }>;
+  startingItems?: Array<{
+    id: string | number;
+    name: string;
+    iconUrl: string;
+    price?: number;
+    description?: string;
+  }>;
+  augmentIds: string[];
 }
 
 export interface NetworkInfo {
@@ -328,8 +483,13 @@ export interface CCHappyHeroData {
 
 export interface HeroModulesPayload {
   championId: number;
+  ddragonVersion?: string;
   aramhex: HeroHexDetail | null;
   cchappy: CCHappyHeroData | null;
+  opgg?: OpggHeroBuildData | null;
+  championSpells?: ChampionSpellMeta[];
+  itemMeta?: Record<string, RichItemMeta>;
+  playstyles?: PlaystyleOptionPayload[];
 }
 
 export type CanvasWidgetType =
@@ -357,7 +517,7 @@ export interface CanvasLayouts {
   landscape: CanvasWidgetConfig[];
 }
 
-export type LocalDataSyncStage = 'idle' | 'champions' | 'aramhex' | 'cchappy' | 'done' | 'error';
+export type LocalDataSyncStage = 'idle' | 'champions' | 'aramhex' | 'cchappy' | 'opgg' | 'done' | 'error';
 
 export interface LocalDataStatus {
   offlineMode: boolean;
@@ -367,10 +527,16 @@ export interface LocalDataStatus {
   ddragonVersion: string;
   winRatePatch: string;
   aramhexPatch: string;
+  aramhexSnapshotAt?: string;
+  aramhexMatches?: number;
   aramhexAugmentCount: number;
   fatedWeaponHeroCount: number;
   cchappyCachedCount: number;
   cchappyTotalCount: number;
+  opggCachedCount?: number;
+  opggPatch?: string;
+  lastPatchCheckAt?: number | null;
+  autoRefreshIntervalMin?: number;
   totalSizeBytes: number;
   lastFullSyncAt: number | null;
   syncing: boolean;

@@ -367,6 +367,8 @@ export function App() {
                 onSetRarity={(rarity, source) => {
                   void setRarity(rarity, source);
                 }}
+                onChangeGuide={setBuildGuide}
+                onRefreshData={refreshWinRates}
                 onOpenSites={() => setModal('sites')}
               />
             </>

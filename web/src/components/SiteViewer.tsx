@@ -23,6 +23,8 @@ interface SiteViewerProps {
   onBackToTierList: () => void;
   onRequestHeroModules: (championId: number) => void;
   onSetRarity: (rarity: AugmentRarity | null, source?: RaritySource) => void;
+  onChangeGuide?: (payload: { guideIndex?: number | null; step?: 1 | -1 }) => Promise<void>;
+  onRefreshData?: () => Promise<void>;
   onOpenSites: () => void;
 }
 
@@ -44,6 +46,8 @@ export function SiteViewer({
   onBackToTierList,
   onRequestHeroModules,
   onSetRarity,
+  onChangeGuide,
+  onRefreshData,
   onOpenSites,
 }: SiteViewerProps) {
   const [loadingFrame, setLoadingFrame] = useState(false);
@@ -81,6 +85,8 @@ export function SiteViewer({
         onRequestModules={onRequestHeroModules}
         onBackToTierList={onBackToTierList}
         onSetRarity={(rarity, source) => onSetRarity(rarity, source)}
+        onChangeGuide={onChangeGuide}
+        onRefreshData={onRefreshData}
       />
     );
   }

@@ -145,6 +145,7 @@ function mapAugments(list: unknown, fallbackRarity?: AugmentRarity): CCHappyAugm
 
 interface CachedCCHappyFile {
   schemaVersion?: number;
+  patch?: string;
   fetchedAt: number;
   data: CCHappyHeroData;
 }
@@ -154,6 +155,7 @@ export class CCHappyStore {
   private readonly memory = new Map<string, CachedCCHappyFile>();
   private readonly inFlight = new Map<string, Promise<CCHappyHeroData | null>>();
   private offlineMode = false;
+  private expectedPatch = '';
 
   constructor(dataDir?: string) {
     const resolvedDir =
@@ -166,6 +168,21 @@ export class CCHappyStore {
 
   setOfflineMode(enabled: boolean): void {
     this.offlineMode = Boolean(enabled);
+  }
+
+  setExpectedPatch(patch: string): void {
+    const m = String(patch || '').trim().match(/^(\d+\.\d+)/);
+    const norm = m ? m[1] : String(patch || '').trim();
+    if (norm) this.expectedPatch = norm;
+  }
+
+  private isEntryFresh(entry: CachedCCHappyFile): boolean {
+    if (entry.schemaVersion !== CCHAPPY_SCHEMA_VERSION) return false;
+    if (Date.now() - (entry.fetchedAt || 0) >= CCHAPPY_TTL_MS) return false;
+    if (this.expectedPatch && entry.patch && entry.patch !== this.expectedPatch) {
+      return false;
+    }
+    return true;
   }
 
   getCacheDir(): string {
@@ -184,7 +201,7 @@ export class CCHappyStore {
   async getHeroData(champion: ChampionInfo): Promise<CCHappyHeroData | null> {
     const slug = champion.slug;
     const mem = this.memory.get(slug);
-    if (mem && (this.offlineMode || Date.now() - mem.fetchedAt < CCHAPPY_TTL_MS)) {
+    if (mem && (this.offlineMode || this.isEntryFresh(mem))) {
       return mem.data;
     }
 
@@ -195,11 +212,7 @@ export class CCHappyStore {
         const parsed = JSON.parse(raw) as CachedCCHappyFile;
         if (parsed?.data) {
           this.memory.set(slug, parsed);
-          if (
-            this.offlineMode ||
-            (parsed.schemaVersion === CCHAPPY_SCHEMA_VERSION &&
-              Date.now() - (parsed.fetchedAt || 0) < CCHAPPY_TTL_MS)
-          ) {
+          if (this.offlineMode || this.isEntryFresh(parsed)) {
             return parsed.data;
           }
           staleData = parsed.data;
@@ -315,6 +328,7 @@ export class CCHappyStore {
 
       const entry: CachedCCHappyFile = {
         schemaVersion: CCHAPPY_SCHEMA_VERSION,
+        patch: this.expectedPatch || undefined,
         fetchedAt: Date.now(),
         data: result,
       };

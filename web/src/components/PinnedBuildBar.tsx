@@ -7,6 +7,8 @@ import {
 } from '../../../shared/augmentStages';
 import {
   buildPlaystyleOptions,
+  getNextLevelSkillHint,
+  isBootItem,
   isFatedWeaponActive,
   resolveActivePlaystyleIndex,
   selectFatedWeaponRecommendations,
@@ -20,6 +22,7 @@ import type {
   LiveState,
   RaritySource,
 } from '../../../shared/types';
+import { ItemChipWithTooltip } from './ItemChipWithTooltip';
 
 const RARITY_LABELS: Record<AugmentRarity, string> = {
   prismatic: '棱彩',
@@ -68,11 +71,20 @@ export function PinnedBuildBar({
 
   const cchappy = modules?.cchappy ?? null;
   const aramhex = modules?.aramhex ?? null;
+  const opgg = modules?.opgg ?? null;
+  const itemMeta = modules?.itemMeta;
 
-  const options = useMemo(
-    () => buildPlaystyleOptions(aramhex, cchappy),
-    [aramhex, cchappy],
-  );
+  const options = useMemo(() => {
+    if (modules?.playstyles && modules.playstyles.length > 0) {
+      return modules.playstyles;
+    }
+    return buildPlaystyleOptions(aramhex, cchappy, opgg, itemMeta, {
+      preferDataFirst: true,
+      includeOpggReference: true,
+      championId: champion?.id,
+      ddragonVersion: modules?.ddragonVersion,
+    });
+  }, [aramhex, cchappy, champion?.id, itemMeta, modules?.ddragonVersion, modules?.playstyles, opgg]);
 
   const activeGuideIdx = useMemo(
     () => resolveActivePlaystyleIndex(options, state.selectedGuideIndex, state.pickedAugmentIds),
@@ -126,8 +138,15 @@ export function PinnedBuildBar({
   const activeOption = options[activeGuideIdx] ?? null;
   const guideLabel = activeOption ? activeOption.name : '加载出装中';
   const skillText = activeOption?.skillText ?? '';
+  const nextSkillHint =
+    state.phase === 'InGame' && champion.id === state.currentChampionId
+      ? getNextLevelSkillHint(activeOption?.skillOrder, state.playerLevel)
+      : null;
   const spells = activeOption?.spells ?? [];
-  const items = activeOption?.items ?? [];
+  const primaryBoot = activeOption?.boots?.[0] ?? null;
+  const items = (activeOption?.items ?? []).filter(
+    (it) => !primaryBoot || !isBootItem(it.id, itemMeta?.[String(it.id)]?.types),
+  );
   const totalGuides = options.length;
 
   const ocrMissingWin =
@@ -171,7 +190,29 @@ export function PinnedBuildBar({
             <span className="pinned-playstyle-btn">{guideLabel}</span>
           )}
 
-          {skillText && <span className="cw-skill-chip">{skillText}</span>}
+          {skillText && (
+            <span
+              className="cw-skill-chip"
+              title={
+                activeOption?.skillPriority?.length
+                  ? `加点优先级：${activeOption.skillPriority.join(' > ')}`
+                  : skillText
+              }
+            >
+              {activeOption?.skillPriority?.length
+                ? activeOption.skillPriority.join('▸')
+                : skillText}
+            </span>
+          )}
+
+          {nextSkillHint && (
+            <span
+              className={`pinned-next-skill key-${nextSkillHint.key.toLowerCase()}`}
+              title={`当前 Lv.${nextSkillHint.level} 推荐升级 ${nextSkillHint.key}`}
+            >
+              Lv.{nextSkillHint.level}升<b>{nextSkillHint.key}</b>
+            </span>
+          )}
 
           {(activeOption?.enhanceFirstSkill || activeOption?.enhanceSecondSkill) && (
             <span
@@ -230,6 +271,17 @@ export function PinnedBuildBar({
             </div>
           )}
 
+          {primaryBoot && (
+            <div className="pinned-sub-items">
+              <span className="pinned-gear-tag boot">鞋</span>
+              <ItemChipWithTooltip
+                item={primaryBoot}
+                meta={itemMeta?.[String(primaryBoot.id)]}
+                variant="compact"
+              />
+            </div>
+          )}
+
           <div className="pinned-items">
             {items.map((it, idx) => {
               const coreCutoff = activeOption?.coreCount ?? 0;
@@ -237,11 +289,11 @@ export function PinnedBuildBar({
               return (
                 <span key={`${it.id}-${idx}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                   {coreCutoff > 0 && idx === coreCutoff && <span className="pinned-item-sep" title="后3件高胜率补装推荐" />}
-                  <img
-                    src={it.iconUrl}
-                    alt={it.name}
-                    className={isFollowup ? 'followup' : ''}
-                    title={isFollowup ? `高胜率补装 · ${it.name}` : it.name}
+                  <ItemChipWithTooltip
+                    item={it}
+                    meta={itemMeta?.[String(it.id)]}
+                    variant="compact"
+                    className={isFollowup ? 'is-followup' : ''}
                   />
                 </span>
               );
@@ -252,11 +304,11 @@ export function PinnedBuildBar({
             <div className="pinned-sub-items">
               <span className="pinned-gear-tag opt">备选</span>
               {activeOption?.optionalItems?.slice(0, 3).map((it, idx) => (
-                <img
+                <ItemChipWithTooltip
                   key={`opt-${it.id}-${idx}`}
-                  src={it.iconUrl}
-                  alt={it.name}
-                  title={`备选装备 · ${it.name}`}
+                  item={it}
+                  meta={itemMeta?.[String(it.id)]}
+                  variant="compact"
                 />
               ))}
             </div>

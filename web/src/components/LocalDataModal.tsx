@@ -35,10 +35,11 @@ function formatTime(ts: number | null): string {
 
 const STAGE_LABEL: Record<string, string> = {
   idle: '就绪',
-  champions: '正在同步全英雄基础与胜率榜...',
-  aramhex: '正在同步 AramHex 海克斯与命定武器数据...',
-  cchappy: '正在批量下载全英雄 CCHappy 攻略到本地...',
-  done: '全量本地化同步已完成',
+  champions: '正在同步 Data Dragon 英雄、装备词条与胜率榜...',
+  aramhex: '正在同步 AramHex 海克斯、鞋子与命定武器数据...',
+  cchappy: '正在批量下载全英雄高玩攻略到本地...',
+  opgg: '正在批量同步全英雄 OP.GG 实时加点与出装数据...',
+  done: '全量三核本地化同步已完成',
   error: '同步遇到异常',
 };
 

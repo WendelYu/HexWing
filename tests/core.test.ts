@@ -21,8 +21,12 @@ import {
 import {
   buildPlaystyleOptions,
   cyclePlaystyleIndex,
+  getItemExclusionGroups,
+  getNextLevelSkillHint,
   isFatedWeaponActive,
+  normalizeBaseItemId,
   resolveActivePlaystyleIndex,
+  resolveVerifiedSkills,
   selectFatedWeaponRecommendations,
 } from '../shared/buildGuides.js';
 import { evaluateSummonerSpellReminder } from '../shared/summonerSpells.js';
@@ -47,12 +51,20 @@ import {
 } from '../server/augmentMatcher.js';
 import { CCHappyStore, decodeNuxtPayload } from '../server/cchappy.js';
 import { ChampionRegistry } from '../server/champions.js';
-import { computeAugmentTier, HexDataStore } from '../server/hexData.js';
+import { cleanRiotRichText } from '../server/ddragonMeta.js';
+import {
+  computeAugmentTier,
+  computeItemRecommendationScore,
+  extractCompactBootsAndStarters,
+  HexDataStore,
+} from '../server/hexData.js';
 import { HotkeyStore, validateHotkeyAccelerator } from '../server/hotkeys.js';
 import { LayoutStore } from '../server/layouts.js';
 import { LocalDataManager } from '../server/localData.js';
 import { DiagnosticLogger, redactSecrets } from '../server/logger.js';
 import { parseLcuCommandLine, parseLockfile } from '../server/lol/lcu.js';
+import { parseOpggAramPayload } from '../server/opgg.js';
+import { parseRichGuideNote } from '../web/src/components/RichGuideNote.js';
 import {
   buildMatchDetail,
   buildRecentLiveBattleFromDetail,
@@ -2624,6 +2636,304 @@ test('Server exposes /api/live-battle and /api/clipboard/image native poster cop
     const clipJson = (await clipRes.json()) as { ok?: boolean };
     assert.equal(clipJson.ok, true);
     assert.ok(copiedDataUrl.startsWith('data:image/png;base64,'));
+  } finally {
+    await srv.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('parseOpggAramPayload parses skill masteries, 1-15 orders, evolves, boots and core items', () => {
+  const raw = {
+    meta: { version: '16.24', cached_at: '2026-12-14 22:00:00' },
+    data: {
+      skill_masteries: [
+        {
+          ids: ['Q', 'W', 'E'],
+          play: 10000,
+          win: 5450,
+          pick_rate: 0.839,
+          builds: [
+            {
+              order: ['Q', 'W', 'E', 'Q', 'Q', 'R', 'Q', 'W', 'Q', 'W', 'R', 'W', 'W', 'E', 'E'],
+              play: 7200,
+              win: 3960,
+              pick_rate: 0.72,
+            },
+          ],
+        },
+      ],
+      skills: [
+        {
+          order: ['Q', 'W', 'E', 'Q', 'Q', 'R', 'Q', 'W', 'Q', 'W', 'R', 'W', 'W', 'E', 'E'],
+          play: 7200,
+          win: 3960,
+          pick_rate: 0.72,
+        },
+      ],
+      skill_evolves: [{ ids: ['W', 'Q', 'E'], play: 5000, win: 2600, pick_rate: 0.55 }],
+      starter_items: [{ ids: [1038, 2003, 2003], play: 4000, win: 2100, pick_rate: 0.4 }],
+      boots: [{ ids: [3006], play: 9000, win: 4800, pick_rate: 0.9 }],
+      core_items: [{ ids: [3032, 3085, 3031], play: 3000, win: 1680, pick_rate: 0.3 }],
+      last_items: [{ ids: [3036], play: 5000, win: 2700, pick_rate: 0.5 }],
+      summoner_spells: [{ ids: [4, 7], play: 6000, win: 3200, pick_rate: 0.6 }],
+    },
+  };
+
+  const parsed = parseOpggAramPayload(222, raw);
+  assert.ok(parsed);
+  assert.equal(parsed.patch, '16.24');
+  assert.deepEqual(parsed.skillMasteries[0].ids, ['Q', 'W', 'E']);
+  assert.equal(parsed.skillMasteries[0].builds[0].order.length, 15);
+  assert.deepEqual(parsed.skillEvolves?.[0].ids, ['W', 'Q', 'E']);
+  assert.equal(parsed.boots[0].id, '3006');
+  assert.deepEqual(parsed.coreItems[0].ids, ['3032', '3085', '3031']);
+});
+
+test('resolveVerifiedSkills calibrates wrong guide skills, sanitizes invalid R, and allows Udyr R', () => {
+  const jinxOpgg = parseOpggAramPayload(222, {
+    meta: { version: '16.24' },
+    data: {
+      skill_masteries: [
+        {
+          ids: ['Q', 'W', 'E'],
+          play: 10000,
+          win: 5450,
+          pick_rate: 0.839,
+          builds: [
+            {
+              order: ['Q', 'W', 'E', 'Q', 'Q', 'R', 'Q', 'W', 'Q', 'W', 'R', 'W', 'W', 'E', 'E'],
+              play: 7000,
+              win: 3800,
+              pick_rate: 0.7,
+            },
+          ],
+        },
+        {
+          ids: ['Q', 'E', 'W'],
+          play: 1200,
+          win: 600,
+          pick_rate: 0.1,
+          builds: [
+            {
+              order: ['Q', 'W', 'E', 'Q', 'Q', 'R', 'Q', 'E', 'Q', 'E', 'R', 'E', 'E', 'W', 'W'],
+              play: 800,
+              win: 400,
+              pick_rate: 0.66,
+            },
+          ],
+        },
+      ],
+      skills: [],
+      starter_items: [],
+      boots: [],
+      core_items: [],
+      last_items: [],
+      summoner_spells: [],
+    },
+  })!;
+
+  // Standard guide typo (Jinx 主Q副E) is auto-calibrated to dominant 83.9% OP.GG Q>W>E
+  const calibrated = resolveVerifiedSkills({
+    championId: 222,
+    opgg: jinxOpgg,
+    preferredPrimary: 'Q',
+    preferredSecondary: 'E',
+    isAlternatePlaystyle: false,
+  });
+  assert.equal(calibrated.skillText, '主Q副W');
+  assert.deepEqual(calibrated.skillPriority, ['Q', 'W', 'E']);
+  assert.ok(calibrated.skillCorrectionNote?.includes('校准'));
+  assert.deepEqual(getNextLevelSkillHint(calibrated.skillOrder, 6), { level: 6, key: 'R' });
+  assert.deepEqual(getNextLevelSkillHint(calibrated.skillOrder, 8), { level: 8, key: 'W' });
+
+  // Invalid secondary R on non-Udyr (Ezreal 术士低音流 主Q副R) is sanitized
+  const sanitized = resolveVerifiedSkills({
+    championId: 81,
+    opgg: jinxOpgg,
+    preferredPrimary: 'Q',
+    preferredSecondary: 'R',
+    isAlternatePlaystyle: true,
+  });
+  assert.equal(sanitized.skillText, '主Q副W');
+  assert.ok(sanitized.skillCorrectionNote?.includes('修正'));
+
+  // Valid alternate playstyle preserves its explicit pair and matches OP.GG order
+  const alt = resolveVerifiedSkills({
+    championId: 222,
+    opgg: jinxOpgg,
+    preferredPrimary: 'Q',
+    preferredSecondary: 'E',
+    isAlternatePlaystyle: true,
+  });
+  assert.equal(alt.skillText, '主Q副E');
+  assert.equal(alt.skillOrder?.[7], 'E');
+
+  // Udyr (77) IS allowed to max R
+  const udyr = resolveVerifiedSkills({
+    championId: 77,
+    opgg: null,
+    preferredPrimary: 'R',
+    preferredSecondary: 'W',
+    isAlternatePlaystyle: false,
+  });
+  assert.equal(udyr.skillText, '主R副W');
+});
+
+test('buildPlaystyleOptions enforces mutual exclusion, archetype coherence, deduplicates cores, and filters components', () => {
+  assert.equal(normalizeBaseItemId('126697'), '6697');
+  assert.ok(getItemExclusionGroups('3078').includes('sheen'));
+  assert.ok(getItemExclusionGroups('3508').includes('sheen'));
+  assert.ok(getItemExclusionGroups('3036').includes('last_whisper'));
+  assert.ok(getItemExclusionGroups('3033').includes('last_whisper'));
+
+  // AP Burst Lux must NOT receive Enchanter support items or duplicate Lost Chapter items
+  const luxAram: HeroHexDetail = {
+    championId: 99,
+    patch: '16.24',
+    equipGames: 500000,
+    augments: { prismatic: [], gold: [], silver: [] },
+    coreBuilds: [
+      {
+        items: [
+          { id: '6655', name: '卢登的回声', iconUrl: 'i6655', types: ['SpellDamage', 'Mana'] },
+          { id: '3089', name: '灭世者的死亡之帽', iconUrl: 'i3089', types: ['SpellDamage'] },
+          { id: '4645', name: '影焰', iconUrl: 'i4645', types: ['SpellDamage', 'MagicPenetration'] },
+        ],
+        winRate: 0.541,
+        pickRate: 0.12,
+        games: 15000,
+      },
+      // Same unordered 3-item set swapped — must be deduplicated!
+      {
+        items: [
+          { id: '6655', name: '卢登的回声', iconUrl: 'i6655', types: ['SpellDamage', 'Mana'] },
+          { id: '4645', name: '影焰', iconUrl: 'i4645', types: ['SpellDamage', 'MagicPenetration'] },
+          { id: '3089', name: '灭世者的死亡之帽', iconUrl: 'i3089', types: ['SpellDamage'] },
+        ],
+        winRate: 0.51,
+        pickRate: 0.17,
+        games: 19000,
+      },
+      // Distinct 2nd core (Burn Lux)
+      {
+        items: [
+          { id: '2503', name: '黯炎火炬', iconUrl: 'i2503', types: ['SpellDamage', 'Mana'] },
+          { id: '4645', name: '影焰', iconUrl: 'i4645', types: ['SpellDamage', 'MagicPenetration'] },
+          { id: '3089', name: '灭世者的死亡之帽', iconUrl: 'i3089', types: ['SpellDamage'] },
+        ],
+        winRate: 0.495,
+        pickRate: 0.05,
+        games: 5700,
+      },
+    ],
+    spells: [],
+    topItems: [
+      { id: '6616', name: '流水法杖', iconUrl: 'i6616', winRate: 0.56, delta: 0.06, games: 4500, pickRate: 0.009, lowSample: false },
+      { id: '6621', name: '黎明核心', iconUrl: 'i6621', winRate: 0.55, delta: 0.05, games: 5000, pickRate: 0.01, lowSample: false },
+      { id: '3118', name: '残疫', iconUrl: 'i3118', winRate: 0.52, delta: 0.02, games: 60000, pickRate: 0.12, lowSample: false },
+      { id: '4646', name: '风暴狂涌', iconUrl: 'i4646', winRate: 0.51, delta: 0.01, games: 90000, pickRate: 0.18, lowSample: false },
+      { id: '3135', name: '虚空之杖', iconUrl: 'i3135', winRate: 0.505, delta: 0.005, games: 85000, pickRate: 0.17, lowSample: false },
+      { id: '3137', name: '蜕生', iconUrl: 'i3137', winRate: 0.504, delta: 0.004, games: 40000, pickRate: 0.08, lowSample: false },
+      { id: '4628', name: '视界专注', iconUrl: 'i4628', winRate: 0.502, delta: 0.002, games: 70000, pickRate: 0.14, lowSample: false },
+      { id: '2504', name: '败魔', iconUrl: 'i2504', winRate: 0.54, delta: 0.04, games: 3000, pickRate: 0.006, lowSample: false },
+    ],
+    boots: [
+      { id: '3020', name: '法师之靴', iconUrl: 'i3020', winRate: 0.49, delta: 0, games: 380000, pickRate: 0.76, lowSample: false },
+    ],
+  };
+
+  const opts = buildPlaystyleOptions(luxAram, null, null, undefined, {
+    preferDataFirst: true,
+    championId: 99,
+  });
+  assert.equal(opts.length, 2);
+  // #2 should be the distinct 黯炎火炬 core, NOT the swapped 卢登+影焰+帽子 duplicate
+  assert.equal(opts[1].items[0].id, '2503');
+  const build1Ids = opts[0].items.map((i) => String(i.id));
+  assert.equal(build1Ids.includes('6616'), false, 'AP Lux must not get Enchanter 流水法杖');
+  assert.equal(build1Ids.includes('6621'), false, 'AP Lux must not get Enchanter 黎明核心');
+  assert.equal(build1Ids.includes('2504'), false, 'AP Lux must not get Tank 败魔');
+  assert.equal(build1Ids.includes('3118'), false, 'AP Lux with 卢登 must not stack 2nd Lost Chapter item 残疫');
+  // Mutual exclusion: must not put both 虚空之杖(3135) and 蜕生(3137) in the same 6-slot build
+  assert.ok(!(build1Ids.includes('3135') && build1Ids.includes('3137')));
+  assert.equal(opts[0].boots?.[0]?.id, '3020');
+});
+
+test('extractCompactBootsAndStarters, computeItemRecommendationScore, cleanRiotRichText, and parseRichGuideNote work accurately', () => {
+  const { heroBoots, heroStarters } = extractCompactBootsAndStarters(
+    {
+      '81': {
+        '3008': { games: 240000, wins: 120000, win_rate: 0.5 },
+        '3158': { games: 370000, wins: 168000, win_rate: 0.454 },
+        '1001': { games: 130000, wins: 60000, win_rate: 0.46 }, // Basic 300g boots excluded
+        '3177': { games: 180000, wins: 88000, win_rate: 0.488 },
+      },
+    },
+    {
+      '3008': { name: '暴食胫甲', total: 1100, types: ['Boots', 'LifeSteal'] },
+      '3158': { name: '明朗之靴', total: 900, types: ['Boots'] },
+      '1001': { name: '鞋子', total: 300, types: ['Boots'] },
+      '3177': { name: '守护者之刃', total: 950, types: ['Damage', 'Lane'] },
+    },
+  );
+  assert.equal(heroBoots['81'].length, 2);
+  assert.equal(heroStarters['81'][0].id, '3177');
+
+  // High-pick mainstream item beats low-pick 0.3% survivorship-bias anomaly
+  const mainstreamScore = computeItemRecommendationScore(0.486, 120000, 0.47, 1500000);
+  const flukeScore = computeItemRecommendationScore(0.494, 5000, 0.47, 1500000);
+  assert.ok(mainstreamScore > flukeScore);
+
+  const cleaned = cleanRiotRichText(
+    '<mainText><stats><attention>75</attention>攻击力<br><attention>25%</attention>暴击几率</stats><br><passive>无尽</passive>暴击伤害提升。</mainText>',
+  );
+  assert.equal(cleaned.statsText, '75攻击力 · 25%暴击几率');
+  assert.ok(cleaned.description?.includes('【无尽】'));
+
+  const parsedLines = parseRichGuideNote(
+    '**核心推荐**\n可出 ![装备:无尽之刃](https://example.com/3031.png) 提升暴击',
+  );
+  assert.equal(parsedLines.length, 2);
+  assert.deepEqual(parsedLines[0][0], { type: 'bold', value: '核心推荐' });
+  assert.deepEqual(parsedLines[1][1], {
+    type: 'item',
+    name: '无尽之刃',
+    url: 'https://example.com/3031.png',
+  });
+});
+
+test('Server /api/heroes/:id/modules returns unified playstyles and /api/local-data/status exposes auto-refresh metadata', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'hexwing-modules-'));
+  writeFileSync(
+    path.join(tmpDir, 'local-data-config.json'),
+    JSON.stringify({ offlineMode: true, lastFullSyncAt: null }),
+  );
+  const srv = await startHexWingServer({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: tmpDir,
+    disableWatchers: true,
+    printQr: false,
+  });
+  try {
+    const modRes = await fetch(`${srv.localUrl}/api/heroes/901/modules`);
+    assert.equal(modRes.status, 200);
+    const modJson = (await modRes.json()) as {
+      championId: number;
+      ddragonVersion?: string;
+      playstyles?: unknown[];
+    };
+    assert.equal(modJson.championId, 901);
+    assert.ok(modJson.ddragonVersion);
+    assert.ok(Array.isArray(modJson.playstyles));
+
+    const stRes = await fetch(`${srv.localUrl}/api/local-data/status`);
+    assert.equal(stRes.status, 200);
+    const stJson = (await stRes.json()) as {
+      status: { autoRefreshIntervalMin?: number; opggCachedCount?: number };
+    };
+    assert.equal(stJson.status.autoRefreshIntervalMin, 30);
+    assert.equal(typeof stJson.status.opggCachedCount, 'number');
   } finally {
     await srv.close();
     rmSync(tmpDir, { recursive: true, force: true });

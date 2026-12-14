@@ -303,9 +303,16 @@ export function ChampionTierHub({
                   }}
                 >
                   <div className="tier-col-rank">
-                    <span className={`tier-rank-num ${(champ.rank ?? 999) <= 10 ? 'top10' : ''}`}>
-                      #{champ.rank ?? idx + 1}
-                    </span>
+                    {(() => {
+                      const rk = champ.rank ?? idx + 1;
+                      const medalCls =
+                        rk === 1 ? 'medal-1' : rk === 2 ? 'medal-2' : rk === 3 ? 'medal-3' : rk <= 10 ? 'top10' : '';
+                      return (
+                        <span className={`tier-rank-num ${medalCls}`}>
+                          {rk <= 3 ? `★ #${rk}` : `#${rk}`}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <div className="tier-col-grade">

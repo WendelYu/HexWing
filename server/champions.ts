@@ -4,8 +4,8 @@ import type { ChampionInfo, ChampionsPayload } from '../shared/types.js';
 import { toKebabSlug } from '../shared/urlBuilder.js';
 import { fetchAramHexJson, fetchJsonWithTimeout } from './aramhexFetch.js';
 
-const DDRAGON_TTL_MS = 24 * 60 * 60 * 1000;
-const WINRATES_TTL_MS = 12 * 60 * 60 * 1000;
+const DDRAGON_TTL_MS = 12 * 60 * 60 * 1000;
+const WINRATES_TTL_MS = 6 * 60 * 60 * 1000;
 
 interface CachedChampionsFile {
   version: string;
@@ -33,7 +33,7 @@ interface DDragonChampionRaw {
   title: string;
 }
 
-const FALLBACK_VERSION = '16.23.1';
+const FALLBACK_VERSION = '16.24.1';
 const FALLBACK_SEED: Array<[number, string, string, string]> = [
   [901, 'Smolder', '斯莫德', '炽炎雏龙'],
   [62, 'MonkeyKing', '孙悟空', '齐天大圣'],
@@ -81,6 +81,24 @@ export class ChampionRegistry {
   private readonly championsCachePath: string;
   private readonly winRatesCachePath: string;
   private offlineMode = false;
+  private updateListeners = new Set<() => void>();
+
+  onUpdated(listener: () => void): () => void {
+    this.updateListeners.add(listener);
+    return () => {
+      this.updateListeners.delete(listener);
+    };
+  }
+
+  private emitUpdated(): void {
+    for (const listener of this.updateListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore listener errors.
+      }
+    }
+  }
 
   constructor(options?: ChampionInfo[] | { dataDir?: string; initialChampions?: ChampionInfo[] }) {
     const resolvedOptions = Array.isArray(options) ? { initialChampions: options } : options ?? {};
@@ -230,6 +248,66 @@ export class ChampionRegistry {
       'utf8',
     );
     console.log(`[Champions] 已同步 Data Dragon ${latestVersion} 共 ${list.length} 个英雄`);
+    this.emitUpdated();
+  }
+
+  /**
+   * Lightweight check against Data Dragon versions.json & AramHex latest.json.
+   * Only downloads full files if remote patch/version actually advanced.
+   */
+  async checkAndRefreshIfNewer(): Promise<{
+    championsUpdated: boolean;
+    winRatesUpdated: boolean;
+    version: string;
+    winRatePatch: string;
+  }> {
+    let championsUpdated = false;
+    let winRatesUpdated = false;
+    if (this.offlineMode) {
+      return {
+        championsUpdated,
+        winRatesUpdated,
+        version: this.version,
+        winRatePatch: this.winRatePatch,
+      };
+    }
+
+    try {
+      const versions = await fetchJsonWithTimeout<string[]>(
+        'https://ddragon.leagueoflegends.com/api/versions.json',
+        8000,
+      );
+      if (versions[0] && versions[0] !== this.version) {
+        await this.fetchDDragonChampions();
+        championsUpdated = true;
+      }
+    } catch {
+      // Non-fatal check failure.
+    }
+
+    try {
+      const { data: latest } = await fetchAramHexJson<{ path: string; patch?: string }>(
+        'latest.json',
+        8000,
+      );
+      if (latest?.path) {
+        const patchMatch = latest.path.match(/patches\/([^/]+)/);
+        const remotePatch = latest.patch || patchMatch?.[1] || latest.path;
+        if (remotePatch && remotePatch !== this.winRatePatch) {
+          await this.refreshWinRates();
+          winRatesUpdated = true;
+        }
+      }
+    } catch {
+      // Non-fatal check failure.
+    }
+
+    return {
+      championsUpdated,
+      winRatesUpdated,
+      version: this.version,
+      winRatePatch: this.winRatePatch,
+    };
   }
 
   async refreshWinRates(): Promise<{ patch: string; count: number }> {
@@ -261,6 +339,7 @@ export class ChampionRegistry {
     );
     const count = Object.keys(heroes).length;
     console.log(`[WinRates] 已同步 aramhex-data (${patch}) 共 ${count} 条海克斯胜率`);
+    this.emitUpdated();
     return { patch, count };
   }
 
